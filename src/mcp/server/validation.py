@@ -78,8 +78,6 @@ def validate_tool_use_result_messages(messages: list[SamplingMessage]) -> None:
         has_previous_tool_use = bool(previous_content and any(c.type == "tool_use" for c in previous_content))
 
         if has_tool_results:
-            # Per spec: "SamplingMessage with tool result content blocks
-            # MUST NOT contain other content types."
             if any(c.type != "tool_result" for c in content):
                 raise ValueError("A message with tool_result content must contain only tool_result content")
             if previous_content is None:
