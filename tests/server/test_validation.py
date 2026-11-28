@@ -159,3 +159,53 @@ def test_validate_tool_use_result_messages_no_error_when_tool_result_matches_too
         ),
     ]
     validate_tool_use_result_messages(messages)  # Should not raise
+
+
+def test_validate_tool_use_result_messages_raises_when_intermediate_result_mixed_with_text() -> None:
+    """Every tool_result message must contain only tool_result content, not just the last one."""
+    messages = [
+        SamplingMessage(
+            role="assistant",
+            content=ToolUseContent(type="tool_use", id="tool-1", name="test", input={}),
+        ),
+        SamplingMessage(
+            role="user",
+            content=[
+                ToolResultContent(type="tool_result", tool_use_id="tool-1"),
+                TextContent(type="text", text="extra"),
+            ],
+        ),
+        SamplingMessage(role="assistant", content=TextContent(type="text", text="done")),
+    ]
+    with pytest.raises(ValueError, match="only tool_result content"):
+        validate_tool_use_result_messages(messages)
+
+
+def test_validate_tool_use_result_messages_raises_when_intermediate_result_ids_do_not_match() -> None:
+    """Intermediate tool_result IDs must match the preceding tool_use IDs."""
+    messages = [
+        SamplingMessage(
+            role="assistant",
+            content=ToolUseContent(type="tool_use", id="tool-1", name="test", input={}),
+        ),
+        SamplingMessage(role="user", content=ToolResultContent(type="tool_result", tool_use_id="tool-2")),
+        SamplingMessage(role="assistant", content=TextContent(type="text", text="done")),
+    ]
+    with pytest.raises(ValueError, match="do not match"):
+        validate_tool_use_result_messages(messages)
+
+
+def test_validate_tool_use_result_messages_allows_multiple_tool_rounds() -> None:
+    messages = [
+        SamplingMessage(
+            role="assistant",
+            content=ToolUseContent(type="tool_use", id="tool-1", name="test", input={}),
+        ),
+        SamplingMessage(role="user", content=ToolResultContent(type="tool_result", tool_use_id="tool-1")),
+        SamplingMessage(
+            role="assistant",
+            content=ToolUseContent(type="tool_use", id="tool-2", name="test", input={}),
+        ),
+        SamplingMessage(role="user", content=ToolResultContent(type="tool_result", tool_use_id="tool-2")),
+    ]
+    validate_tool_use_result_messages(messages)
