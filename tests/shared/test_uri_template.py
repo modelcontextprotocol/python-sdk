@@ -868,6 +868,63 @@ def test_roundtrip_expand_then_match(template: str, variables: dict[str, str | l
     assert t.match(uri) == variables
 
 
+def test_match_non_exploded_path_list_returns_a_joined_string() -> None:
+    """A list expanded through `items{/ids}` matches as one string, and that string re-encodes.
+
+    `expand()` comma-joins the items. `match()` returns `"a,b"`, and expanding
+    that match percent-encodes the comma, so the URI is `items/a%2Cb`. Pinned
+    current behavior: RFC 6570 specifies expansion, and a comma may be scalar
+    content, so matching does not split it back into a list.
+    """
+    template = UriTemplate.parse("items{/ids}")
+    uri = template.expand({"ids": ["a", "b"]})
+    assert uri == "items/a,b"
+    matched = template.match(uri)
+    assert isinstance(matched, dict)
+    assert matched == {"ids": "a,b"}
+    assert template.expand(matched) == "items/a%2Cb"
+
+
+def test_match_non_exploded_simple_list_expansion_is_not_a_match() -> None:
+    """`items/{ids}` does not match the URI produced by expanding a list.
+
+    Simple expansion stops at a comma, so `items/a,b` — the expansion of
+    `["a", "b"]` — is not a match. Pinned current behavior, same limit as
+    the non-exploded path form, with a different result: no match at all.
+    """
+    template = UriTemplate.parse("items/{ids}")
+    uri = template.expand({"ids": ["a", "b"]})
+    assert uri == "items/a,b"
+    assert template.match(uri) is None
+
+
+def test_match_keeps_a_scalar_comma_and_an_exploded_list_item() -> None:
+    """A comma inside one value stays there, and an exploded list stays a list.
+
+    The scalar `"a,b"` expands to `items/a%2Cb` and matches back to that
+    string on both `items{/ids}` and `items/{ids}`. `items{/ids*}` expanded
+    with `["a,b", "c"]` matches back to the same list; the encoded comma
+    stays inside the first item and the slash is the list boundary.
+    """
+    for template_text in ("items{/ids}", "items/{ids}"):
+        template = UriTemplate.parse(template_text)
+        uri = template.expand({"ids": "a,b"})
+        assert uri == "items/a%2Cb", template_text
+        matched = template.match(uri)
+        assert isinstance(matched, dict)
+        assert matched == {"ids": "a,b"}
+        assert template.expand(matched) == uri
+
+    exploded = UriTemplate.parse("items{/ids*}")
+    values: dict[str, list[str]] = {"ids": ["a,b", "c"]}
+    exploded_uri = exploded.expand(values)
+    assert exploded_uri == "items/a%2Cb/c"
+    exploded_match = exploded.match(exploded_uri)
+    assert isinstance(exploded_match, dict)
+    assert exploded_match == values
+    assert exploded.expand(exploded_match) == exploded_uri
+
+
 def test_match_simple_var_accepts_empty() -> None:
     # RFC 6570 §3.2.2: {var} with var="" expands to nothing, so the inverse
     # must accept it. v1.x's [^/]+ regex did not — see migration guide.
@@ -924,7 +981,12 @@ def _random_value(rng: random.Random) -> str:
 
 
 def _random_values(specs: list[tuple[str, bool]], rng: random.Random) -> dict[str, str | list[str]]:
-    """Draw a value for every variable: a string, or a non-empty list for explode variables."""
+    """Draw a string for each variable, or a non-empty list only when that variable is exploded.
+
+    `expand()` also accepts a list for a non-exploded variable. This generator
+    never draws one, so the inversion property does not cover every value
+    `expand()` accepts.
+    """
     return {
         name: [_random_value(rng) for _ in range(rng.randint(1, 3))] if explode else _random_value(rng)
         for name, explode in specs
@@ -954,8 +1016,11 @@ def test_match_inverts_expand_for_every_parseable_template() -> None:
 
     Exact equality with the original values is not required: a different
     pre-image (e.g. an explode list that flattens) is a correct answer as long
-    as it re-expands identically. SDK-defined contract — RFC 6570 specifies
-    only expansion, so `match()` is the inverse the SDK promises.
+    as it re-expands identically. The drawn values are strings, or lists only
+    for exploded variables, so the property does not cover every value
+    `expand()` accepts — a list passed to a non-exploded variable is one such
+    value. SDK-defined contract — RFC 6570 specifies only expansion, so
+    `match()` is the inverse the SDK promises.
     """
     rng = random.Random(_PROPERTY_SEED)
     accepted = 0

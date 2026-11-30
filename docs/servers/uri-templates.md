@@ -72,7 +72,30 @@ ignored, and omitted params fall through to your function defaults. So
 If you want each path segment as a separate list item rather than one
 string with slashes, use `{/name*}`. With `shelves://browse{/path*}`, a
 client reading `shelves://browse/fiction/sci-fi` calls
-`browse_shelf(["fiction", "sci-fi"])`.
+`browse_shelf(["fiction", "sci-fi"])`. Use this exploded form when the
+handler takes a list.
+
+`expand()` accepts a list for any variable. A non-exploded variable
+comma-joins the items, which is the expansion RFC 6570 specifies.
+`match()` returns that text as one string. A comma in the URI may be
+the join between list items or text inside a single value, and
+matching has no way to decide which. RFC 6570 specifies expansion
+rather than a general inverse, so the SDK does not split on those
+commas.
+
+`items{/ids}` expanded with `["a", "b"]` produces `items/a,b`.
+Matching that URI returns `{"ids": "a,b"}`. Expanding the match
+percent-encodes the comma and produces `items/a%2Cb`. The simple form
+stops at the comma: `items/{ids}` expanded with the same list is also
+`items/a,b`, and that URI does not match the template.
+
+A comma that belongs to one scalar still round-trips. Expanding
+`{"ids": "a,b"}` through `items{/ids}` or `items/{ids}` produces
+`items/a%2Cb`, and matching that URI returns `{"ids": "a,b"}`.
+
+The exploded form keeps the list, including a comma inside one item.
+`items{/ids*}` expanded with `["a,b", "c"]` produces `items/a%2Cb/c`,
+and matching returns `{"ids": ["a,b", "c"]}`.
 
 ### Template reference
 
@@ -256,6 +279,8 @@ Three things are happening in the highlighted lines:
 
 * `{name}` matches one segment; `{+name}` keeps the slashes; `{?a,b}`
   pulls from the query string; `{/name*}` splits segments into a list.
+* A non-exploded variable comma-joins a list on expand and returns one
+  string on match. Use `{/name*}` when the handler takes a list.
 * Two variables with nothing between them, or a second multi-segment
   variable, are rejected at parse time. A parameter bound to a trailing
   `{?...}`/`{&...}` query variable must declare a Python default.
