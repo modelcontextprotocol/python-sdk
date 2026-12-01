@@ -548,7 +548,11 @@ class ClientSession:
         """Send a request and wait for its typed result.
 
         Args:
+            request: The request to send, carrying its method and params.
+            result_type: Pydantic adapter used to validate the typed result.
+            request_read_timeout_seconds: Per-request read timeout override.
             metadata: Streamable HTTP resumption hints.
+            progress_callback: Called with progress notifications for this request.
 
         Raises:
             MCPError: Error response, read timeout, or connection closed.
@@ -942,8 +946,10 @@ class ClientSession:
         """Send a resources/read request.
 
         Args:
+            uri: The URI of the resource to read.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When `False` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when `True`, it is returned
                 so the caller can resolve the requests and retry.
@@ -1070,8 +1076,13 @@ class ClientSession:
         the tool before calling it to enable header emission.
 
         Args:
+            name: The name of the tool to call.
+            arguments: Arguments to pass to the tool.
+            read_timeout_seconds: Per-request read timeout override.
+            progress_callback: Called with progress notifications for this call.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When ``False`` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when ``True``, it is returned
                 so the caller can resolve the requests and retry.
@@ -1227,8 +1238,11 @@ class ClientSession:
         """Send a prompts/get request.
 
         Args:
+            name: The name of the prompt to retrieve.
+            arguments: Arguments to bind to the prompt template.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When `False` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when `True`, it is returned
                 so the caller can resolve the requests and retry.
