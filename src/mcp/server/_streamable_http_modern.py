@@ -25,7 +25,7 @@ import json
 import logging
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
 
 import anyio
 from anyio.streams.memory import MemoryObjectSendStream
@@ -362,6 +362,11 @@ async def _mcp_param_rejection(
     return validate_mcp_param_headers(input_schema, arguments, request.headers)
 
 
+def _reject_nonstandard_json_constant(value: str) -> NoReturn:
+    """Reject NaN/Infinity, which are outside RFC 8259's number grammar."""
+    raise ValueError(f"Non-standard JSON constant: {value}")
+
+
 async def handle_modern_request(
     app: Server[Any],
     security_settings: TransportSecuritySettings | None,
@@ -399,7 +404,7 @@ async def handle_modern_request(
 
     body = await request.body()
     try:
-        decoded = json.loads(body)
+        decoded = json.loads(body, parse_constant=_reject_nonstandard_json_constant)
     except (ValueError, RecursionError):
         # Not just JSONDecodeError: oversized integer literals raise bare ValueError, deep nesting RecursionError.
         rej = JSONRPCError(jsonrpc="2.0", id=None, error=ErrorData(code=PARSE_ERROR, message="Parse error"))
