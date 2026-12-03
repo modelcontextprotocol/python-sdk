@@ -103,18 +103,21 @@ def _parse_file_path(file_spec: str) -> tuple[Path, str | None]:
     # side is an existing file.
     search_from = 2 if has_windows_drive else 0
     file_str, server_object = file_spec, None
-    colon = file_spec.find(":", search_from)
-    while colon != -1:
-        candidate = file_spec[:colon]
-        if Path(candidate).expanduser().is_file():
-            file_str, server_object = candidate, file_spec[colon + 1 :]
-            break
-        colon = file_spec.find(":", colon + 1)
-    else:
-        # No split left an existing file; fall back to the last-colon split so
-        # a missing file reports the same path as before.
-        if ":" in file_spec[search_from:]:
-            file_str, server_object = file_spec.rsplit(":", 1)
+    # If the whole spec is an existing file, there is no object suffix to
+    # split off — the colon is just part of the file path.
+    if not Path(file_spec).expanduser().is_file():
+        colon = file_spec.find(":", search_from)
+        while colon != -1:
+            candidate = file_spec[:colon]
+            if Path(candidate).expanduser().is_file():
+                file_str, server_object = candidate, file_spec[colon + 1 :]
+                break
+            colon = file_spec.find(":", colon + 1)
+        else:
+            # No split left an existing file; fall back to the last-colon split so
+            # a missing file reports the same path as before.
+            if ":" in file_spec[search_from:]:
+                file_str, server_object = file_spec.rsplit(":", 1)
 
     # Resolve the file path
     file_path = Path(file_str).expanduser().resolve()

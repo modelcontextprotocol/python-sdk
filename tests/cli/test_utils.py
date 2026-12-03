@@ -35,6 +35,7 @@ def test_parse_file_path_accepts_valid_specs(tmp_path: Path, spec: str, expected
     assert obj == expected_obj
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="':' is not allowed in Windows directory names")
 def test_parse_file_path_with_colon_in_directory(tmp_path: Path):
     """Should split after the file path when a directory name contains a colon."""
     file = tmp_path / "we:ird" / "server.py"
@@ -43,6 +44,17 @@ def test_parse_file_path_with_colon_in_directory(tmp_path: Path):
     path, obj = _parse_file_path(f"{file}:app")
     assert path == file.resolve()
     assert obj == "app"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="':' is not allowed in Windows directory names")
+def test_parse_file_path_with_colon_in_directory_no_object(tmp_path: Path):
+    """Should accept an existing colon-containing file passed without a suffix."""
+    file = tmp_path / "we:ird" / "server.py"
+    file.parent.mkdir()
+    file.write_text("x = 1", encoding="utf-8")
+    path, obj = _parse_file_path(str(file))
+    assert path == file.resolve()
+    assert obj is None
 
 
 def test_parse_file_path_missing_with_module_object(tmp_path: Path):
