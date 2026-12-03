@@ -97,6 +97,44 @@ async def test_stdio_server_invalid_utf8(monkeypatch: pytest.MonkeyPatch) -> Non
                 assert second.message == valid
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "literal",
+    [
+        pytest.param("NaN", id="nan"),
+        pytest.param("Infinity", id="infinity"),
+        pytest.param("-Infinity", id="neg-infinity"),
+    ],
+)
+async def test_stdio_server_rejects_non_finite_json_constants(literal: str) -> None:
+    """A stdin line containing NaN/Infinity/-Infinity surfaces as an in-stream exception
+    instead of dispatching, and the stream stays alive for the next valid message.
+
+    Follows #3965: the line is parsed with pydantic_core.from_json, whose default
+    allow_inf_nan=True accepted the non-standard literals as Python floats.
+    """
+    stdin = io.StringIO()
+    stdout = io.StringIO()
+    stdin.write('{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"x": ' + literal + "}}\n")
+    valid = JSONRPCRequest(jsonrpc="2.0", id=2, method="ping")
+    stdin.write(valid.model_dump_json(by_alias=True, exclude_none=True) + "\n")
+    stdin.seek(0)
+
+    with anyio.fail_after(5):
+        async with stdio_server(stdin=anyio.AsyncFile(stdin), stdout=anyio.AsyncFile(stdout)) as (
+            read_stream,
+            write_stream,
+        ):
+            await write_stream.aclose()
+            async with read_stream:
+                first = await read_stream.receive()
+                assert isinstance(first, Exception)
+
+                second = await read_stream.receive()
+                assert isinstance(second, SessionMessage)
+                assert second.message == valid
+
+
 @contextmanager
 def _pipe_planted_on_fd0(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[int, int]]:
     """Plants a fresh pipe on fd 0 and rebinds sys.stdin over it; yields (read_fd, write_fd).

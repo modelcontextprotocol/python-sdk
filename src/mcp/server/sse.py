@@ -44,6 +44,7 @@ from uuid import UUID, uuid4
 
 import anyio
 import mcp_types as types
+import pydantic_core
 from pydantic import ValidationError
 from sse_starlette import EventSourceResponse
 from starlette.requests import Request
@@ -269,9 +270,13 @@ class SseServerTransport:
         logger.debug(f"Received JSON: {body}")
 
         try:
-            message = types.jsonrpc_message_adapter.validate_json(body, by_name=False)
+            # allow_inf_nan=False: NaN/Infinity/-Infinity are not valid JSON (RFC 8259);
+            # pydantic-core accepts them by default and they would reach tool handlers
+            # as non-finite floats. Reject them here like any other malformed body.
+            raw_message = pydantic_core.from_json(body, allow_inf_nan=False)
+            message = types.jsonrpc_message_adapter.validate_python(raw_message, by_name=False)
             logger.debug(f"Validated client message: {message}")
-        except ValidationError as err:
+        except (ValidationError, ValueError) as err:
             logger.exception("Failed to parse message")
             response = Response("Could not parse message", status_code=400)
             await response(scope, receive, send)

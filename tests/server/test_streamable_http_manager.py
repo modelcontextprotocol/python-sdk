@@ -14,6 +14,7 @@ import pytest
 from mcp_types import (
     INTERNAL_ERROR,
     INVALID_REQUEST,
+    PARSE_ERROR,
     CallToolRequestParams,
     CallToolResult,
     ListToolsResult,
@@ -37,6 +38,7 @@ from mcp.server.streamable_http_manager import (
     DEFAULT_SESSION_IDLE_TIMEOUT,
     StreamableHTTPSessionManager,
 )
+from mcp.server.transport_security import TransportSecuritySettings
 from tests.interaction.transports import StreamingASGITransport
 
 # The in-process app is mounted at this origin purely so URLs are well-formed; nothing listens here.
@@ -432,6 +434,55 @@ async def test_e2e_streamable_http_server_cleanup():
         Client(streamable_http_client(f"http://{host}/mcp", http_client=http_client), mode="legacy") as client,
     ):
         await client.list_tools()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "literal",
+    [
+        pytest.param("NaN", id="nan"),
+        pytest.param("Infinity", id="infinity"),
+        pytest.param("-Infinity", id="neg-infinity"),
+    ],
+)
+async def test_legacy_streamable_http_rejects_non_finite_json_constants(literal: str) -> None:
+    """A legacy Streamable HTTP tools/call whose arguments contain NaN/Infinity/-Infinity
+    is rejected as a parse error (HTTP 400, -32700) and never reaches the tool handler.
+
+    Follows #3965: the legacy path parses with pydantic_core.from_json, whose default
+    allow_inf_nan=True accepted the non-standard literals as Python floats.
+    """
+    seen: list[dict[str, Any]] = []
+
+    async def handle_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams | None) -> CallToolResult:
+        assert params is not None
+        seen.append(params.arguments or {})
+        return CallToolResult(content=[])
+
+    app = Server("test-server", on_call_tool=handle_call_tool)
+    mcp_app = app.streamable_http_app(
+        json_response=True,
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(allowed_hosts=["test"]),
+    )
+    # The literal must appear raw in the body; json.dumps would quote it as a string.
+    body = (
+        b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", '
+        b'"params": {"name": "probe", "arguments": {"x": ' + literal.encode() + b"}}}"
+    )
+    headers = {
+        "mcp-protocol-version": "2025-06-18",
+        "accept": "application/json, text/event-stream",
+        "content-type": "application/json",
+    }
+    async with (
+        mcp_app.router.lifespan_context(mcp_app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=mcp_app), base_url="http://test") as client,
+    ):
+        response = await client.post("/mcp", content=body, headers=headers)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == PARSE_ERROR
+    assert seen == []
 
 
 class _IdleTimeoutObserver(logging.Handler):
