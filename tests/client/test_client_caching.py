@@ -1572,3 +1572,24 @@ async def test_a_closed_client_raises_on_every_cacheable_verb_instead_of_serving
         await client.read_resource("memo://a")
 
     assert len(fetched) == 5  # nothing was served from the cache and nothing reached the server
+
+
+async def test_a_client_that_exits_with_an_exception_no_longer_serves_cached_tools() -> None:
+    """SDK-defined: an exceptional exit propagates the error and ends cache access."""
+    server, fetches = _varying_tools_server()
+    client = Client(server, cache=CacheConfig(clock=_ManualClock()))
+    failure = RuntimeError("application error")
+
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(RuntimeError, check=lambda exc: exc is failure), flatten_subgroups=True, allow_unwrapped=True
+    ):
+        async with client:
+            assert _tool_names(await client.list_tools()) == ["t0"]
+            assert _tool_names(await client.list_tools()) == ["t0"]
+            assert fetches == [None]
+            raise failure
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await client.list_tools()
+    assert str(exc_info.value) == snapshot("Client must be used within an async context manager")
+    assert fetches == [None]
