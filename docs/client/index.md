@@ -23,7 +23,7 @@ That serves it at `http://localhost:8000/mcp`. The client is its own program. Sa
 ```
 
 * `Client("http://localhost:8000/mcp")` is given a **URL**, so it connects over Streamable HTTP to the server you just started.
-* `async with` is the **lifecycle**. Entering it connects and negotiates; leaving it disconnects. There is no `connect()` / `close()` pair, and a `Client` cannot be reused after the block ends.
+* `async with` is the **lifecycle**. Entering the block connects and negotiates. Leaving it disconnects, including when an exception escapes the block. Create a new `Client` for another connection.
 * Inside the block the connection facts are already there as plain properties.
 
 ### What you can pass to `Client`
