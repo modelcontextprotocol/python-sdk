@@ -126,7 +126,7 @@ async def test_stdio_server_rejects_non_finite_json_constants(literal: str) -> N
             write_stream,
         ):
             await write_stream.aclose()
-            async with read_stream:
+            async with read_stream:  # pragma: no branch
                 first = await read_stream.receive()
                 assert isinstance(first, Exception)
 

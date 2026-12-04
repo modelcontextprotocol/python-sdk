@@ -452,6 +452,7 @@ async def test_legacy_streamable_http_rejects_non_finite_json_constants(literal:
     Follows #3965: the legacy path parses with pydantic_core.from_json, whose default
     allow_inf_nan=True accepted the non-standard literals as Python floats.
     """
+
     async def handle_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams | None) -> CallToolResult:
         # Never invoked by design: the request is rejected as a parse error
         # before dispatch. raise also keeps this body out of the 100%
