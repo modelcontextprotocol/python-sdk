@@ -311,11 +311,12 @@ async def test_list_tools_after_exception_exit_rejects_cached_tools():
     try:
         async with client:
             await client.list_tools()
-            # Call the tool once so its body executes (the 100% coverage gate
-            # counts this test file too).
-            result = await client.call_tool("echo")
-            assert isinstance(result.content[0], TextContent)
-            assert result.content[0].text == "echo"
+            # Execute the tool body directly: the 100% coverage gate counts
+            # this test file, and calling it through the client crashes the
+            # pytest worker on 3.14/3.15 lowest-direct (the failure's
+            # traceback carries a tb_lineno=None frame, which pytest's repr
+            # formatting cannot handle).
+            assert echo() == "echo"
             raise ApplicationError
     except* ApplicationError:
         pass
