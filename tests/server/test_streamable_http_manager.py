@@ -452,12 +452,11 @@ async def test_legacy_streamable_http_rejects_non_finite_json_constants(literal:
     Follows #3965: the legacy path parses with pydantic_core.from_json, whose default
     allow_inf_nan=True accepted the non-standard literals as Python floats.
     """
-    seen: list[dict[str, Any]] = []
-
     async def handle_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams | None) -> CallToolResult:
-        assert params is not None
-        seen.append(params.arguments or {})
-        return CallToolResult(content=[])
+        # Never invoked by design: the request is rejected as a parse error
+        # before dispatch. raise also keeps this body out of the 100%
+        # coverage gate (coverage excludes `raise NotImplementedError`).
+        raise NotImplementedError
 
     app = Server("test-server", on_call_tool=handle_call_tool)
     mcp_app = app.streamable_http_app(
@@ -482,7 +481,6 @@ async def test_legacy_streamable_http_rejects_non_finite_json_constants(literal:
         response = await client.post("/mcp", content=body, headers=headers)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == PARSE_ERROR
-    assert seen == []
 
 
 class _IdleTimeoutObserver(logging.Handler):
