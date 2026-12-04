@@ -89,7 +89,7 @@ def _parse_file_path(file_spec: str) -> tuple[Path, str | None]:
     """Parse a file path that may include a server object specification.
 
     Args:
-        file_spec: Path to file, optionally with :object suffix
+        file_spec: Path to file, optionally with :object or :module:object suffix
 
     Returns:
         Tuple of (file_path, server_object)
@@ -97,12 +97,27 @@ def _parse_file_path(file_spec: str) -> tuple[Path, str | None]:
     # First check if we have a Windows path (e.g., C:\...)
     has_windows_drive = len(file_spec) > 1 and file_spec[1] == ":"
 
-    # Split on the last colon, but only if it's not part of the Windows drive letter
-    # and there's actually another colon in the string after the drive letter
-    if ":" in (file_spec[2:] if has_windows_drive else file_spec):
-        file_str, server_object = file_spec.rsplit(":", 1)
-    else:
-        file_str, server_object = file_spec, None
+    # The server object may itself contain a colon ("module:object"), so split
+    # on the first colon after the file path rather than the last one. A colon
+    # can also appear inside the file path, so take the first split whose left
+    # side is an existing file.
+    search_from = 2 if has_windows_drive else 0
+    file_str, server_object = file_spec, None
+    # If the whole spec is an existing file, there is no object suffix to
+    # split off — the colon is just part of the file path.
+    if not Path(file_spec).expanduser().is_file():
+        colon = file_spec.find(":", search_from)
+        while colon != -1:
+            candidate = file_spec[:colon]
+            if Path(candidate).expanduser().is_file():
+                file_str, server_object = candidate, file_spec[colon + 1 :]
+                break
+            colon = file_spec.find(":", colon + 1)
+        else:
+            # No split left an existing file; fall back to the last-colon split so
+            # a missing file reports the same path as before.
+            if ":" in file_spec[search_from:]:
+                file_str, server_object = file_spec.rsplit(":", 1)
 
     # Resolve the file path
     file_path = Path(file_str).expanduser().resolve()

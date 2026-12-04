@@ -23,6 +23,7 @@ def _set_mcp_version(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     [
         ("server.py", None),
         ("foo.py:srv_obj", "srv_obj"),
+        ("entry.py:pkg_srv:app", "pkg_srv:app"),
     ],
 )
 def test_parse_file_path_accepts_valid_specs(tmp_path: Path, spec: str, expected_obj: str | None):
@@ -32,6 +33,36 @@ def test_parse_file_path_accepts_valid_specs(tmp_path: Path, spec: str, expected
     path, obj = _parse_file_path(f"{file}:{expected_obj}" if ":" in spec else str(file))
     assert path == file.resolve()
     assert obj == expected_obj
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="':' is not allowed in Windows directory names")
+# lax no cover: Windows CI jobs enforce 100% coverage per job and skip this test.
+def test_parse_file_path_with_colon_in_directory(tmp_path: Path):  # pragma: lax no cover
+    """Should split after the file path when a directory name contains a colon."""
+    file = tmp_path / "we:ird" / "server.py"
+    file.parent.mkdir()
+    file.write_text("x = 1", encoding="utf-8")
+    path, obj = _parse_file_path(f"{file}:app")
+    assert path == file.resolve()
+    assert obj == "app"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="':' is not allowed in Windows directory names")
+# lax no cover: Windows CI jobs enforce 100% coverage per job and skip this test.
+def test_parse_file_path_with_colon_in_directory_no_object(tmp_path: Path):  # pragma: lax no cover
+    """Should accept an existing colon-containing file passed without a suffix."""
+    file = tmp_path / "we:ird" / "server.py"
+    file.parent.mkdir()
+    file.write_text("x = 1", encoding="utf-8")
+    path, obj = _parse_file_path(str(file))
+    assert path == file.resolve()
+    assert obj is None
+
+
+def test_parse_file_path_missing_with_module_object(tmp_path: Path):
+    """Should system exit if a file with a module:object suffix is missing."""
+    with pytest.raises(SystemExit):
+        _parse_file_path(f"{tmp_path / 'missing.py'}:mod:obj")
 
 
 def test_parse_file_path_missing(tmp_path: Path):
