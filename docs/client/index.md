@@ -88,6 +88,49 @@ The second tool, `lookup_book`, was registered without a `title=`, so its `tool.
     the `name` if not. `from mcp.shared.metadata_utils import get_display_name` does exactly that,
     for tools, resources, resource templates and prompts.
 
+## Checking the server's advertised interface
+
+Use `ServerPolicy` to specify allowed changes in what the server advertises.
+
+```python
+from mcp.client import Client, ServerPolicy
+
+# approved_tools maps each tool name to the definition you reviewed.
+policy = ServerPolicy(tool_rule=lambda tool: tool == approved_tools.get(tool.name))
+client = Client(url, server_policy=policy)
+```
+
+Rules can check server info, instructions, capabilities, tools, prompts, resources, and resource
+templates. A server-level mismatch blocks new client-initiated calls. An
+entry-level mismatch blocks only that entry while other approved entries remain usable.
+Rejected tools and prompts cannot be called by name. Note that hiding a resource does not prevent reads of its URI.
+If you set `mode` to a protocol version such as `"2026-07-28"`, the client does not ask the server for its
+info, instructions, or capabilities. In that case, `server_info_rule`, `instructions_rule`, and
+`capabilities_rule` check the values in `prior_discover`. Without `prior_discover`, they check empty values.
+In the current version, a subscription prepared before the client rejects the server can still open,
+and legacy server-initiated callbacks can still run. A future version may also block both after rejection.
+
+!!! tip
+    Python's `==` is not robust as a security check (for example, it treats `true`, `1`, and `1.0` as equal). As such, it
+    can miss a server changing those values in a schema. The version below uses sorted JSON instead.
+    If you wish to hash or sign approvals (or compare them across languages), a standard canonical form such as
+    RFC 8785 ([`rfc8785`](https://pypi.org/project/rfc8785/) package) is a more robust choice.
+
+```python
+import json
+
+from mcp.client import ServerPolicy
+from mcp.types import Tool
+
+
+def canonical(tool: Tool) -> str:
+    return json.dumps(tool.model_dump(mode="json", by_alias=True, exclude_none=True), sort_keys=True)
+
+
+# approved_tools maps each tool name to canonical(tool) for the definition you reviewed.
+policy = ServerPolicy(tool_rule=lambda tool: canonical(tool) == approved_tools.get(tool.name))
+```
+
 ## Calling a tool
 
 `call_tool(name, arguments)` runs the tool and gives you back a `CallToolResult`.

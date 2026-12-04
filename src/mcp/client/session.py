@@ -38,6 +38,7 @@ from mcp_types.version import (
 from pydantic import BaseModel, Discriminator, Tag, TypeAdapter, ValidationError
 from typing_extensions import TypeVar, deprecated
 
+from mcp.client._policy import ServerPolicy, SessionPolicy
 from mcp.client._transport import ReadStream, WriteStream
 from mcp.client.extension import NotificationBinding, ResultClaim, UnexpectedClaimedResult
 from mcp.client.subscriptions import ListenRoute
@@ -192,6 +193,9 @@ def _make_modern_stamp(
 
 
 ReceiveResultT = TypeVar("ReceiveResultT", bound=BaseModel)
+_MethodT = TypeVar("_MethodT", bound=str)
+_PageT = TypeVar("_PageT", bound=types.CacheableResult)
+_ToolPageT = TypeVar("_ToolPageT", bound=types.ListToolsResult)
 
 
 @dataclass(kw_only=True)
@@ -419,6 +423,7 @@ class ClientSession:
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
         notification_bindings: Sequence[NotificationBinding[Any]] | None = None,
         dispatcher: Dispatcher[Any] | None = None,
+        server_policy: ServerPolicy | None = None,
     ) -> None:
         self._session_read_timeout_seconds = read_timeout_seconds
         self._client_info = client_info or DEFAULT_CLIENT_INFO
@@ -437,6 +442,7 @@ class ClientSession:
         self._logging_callback = logging_callback or _default_logging_callback
         self._log_level: types.LoggingLevel | None = log_level
         self._message_handler = message_handler or _default_message_handler
+        self._policy = SessionPolicy(server_policy) if server_policy is not None else None
         self._tool_output_schemas: dict[str, dict[str, Any] | None] = {}
         # Compiled output-schema validators, derived from `_tool_output_schemas` and owned by
         # `_absorb_tool_listing`, which evicts a tool's entry whenever its schema changes.
@@ -552,6 +558,7 @@ class ClientSession:
 
         Raises:
             MCPError: Error response, read timeout, or connection closed.
+            PermissionError: Client policy blocked the request because the server, tool or prompt was not approved.
             RuntimeError: Called before entering the context manager.
             ValueError: The request declares `name_param` but its params carry no string name.
             pydantic.ValidationError: The server returned a result that does not
@@ -559,6 +566,13 @@ class ClientSession:
         """
         data = request.model_dump(by_alias=True, mode="json", exclude_none=True)
         method: str = data["method"]
+        if self._policy is not None and method not in {"initialize", "server/discover"}:
+            self._policy.require_server()
+            if (approved := self._policy.names.get(method)) is not None and data["params"]["name"] not in approved:
+                raise PermissionError(
+                    f"Client policy blocked {method} for {data['params']['name']!r}: "
+                    "no approved definition in this session. The request was not sent."
+                )
         opts: CallOptions = {}
         self._stamp(data, opts)
         # The stamp runs first, so its NAME_BEARING_METHODS rows win; a missing name fails loud.
@@ -605,8 +619,13 @@ class ClientSession:
 
         Fire-and-forget: after the connection has closed, the notification is
         dropped with a debug log instead of raising.
+
+        Raises:
+            PermissionError: The server policy rejected the server info, instructions, or capabilities.
         """
         data = notification.model_dump(by_alias=True, mode="json", exclude_none=True)
+        if self._policy is not None:
+            self._policy.require_server()
         opts: CallOptions = {}
         self._stamp(data, opts)
         await self._dispatcher.notify(data["method"], data.get("params"), opts)
@@ -679,6 +698,7 @@ class ClientSession:
         `discover_result` is ever non-None.
 
         Raises:
+            PermissionError: The server policy rejects the server info, instructions, or capabilities.
             RuntimeError: `result` is a `DiscoverResult` whose `supported_versions`
                 shares nothing with this client's `MODERN_PROTOCOL_VERSIONS`.
         """
@@ -691,6 +711,8 @@ class ClientSession:
                     f"(server: {result.supported_versions}, client: {list(MODERN_PROTOCOL_VERSIONS)})"
                 )
             version = mutual[-1]
+            if self._policy is not None:
+                self._policy.accept_server(_parse_server_info_stamp(result), result.instructions, result.capabilities)
             client_info = self._client_info.model_dump(by_alias=True, mode="json", exclude_none=True)
             capabilities = self._build_capabilities(version).model_dump(by_alias=True, mode="json", exclude_none=True)
             self._stamp = _make_modern_stamp(
@@ -701,6 +723,8 @@ class ClientSession:
             self._initialize_result = None
         else:
             version = result.protocol_version
+            if self._policy is not None:
+                self._policy.accept_server(result.server_info, result.instructions, result.capabilities)
             self._stamp = _make_handshake_stamp(version)
             self._initialize_result = result
             self._discover_result = None
@@ -767,6 +791,7 @@ class ClientSession:
         Raises:
             MCPError: The server rejected `server/discover`, the probe timed
                 out, or the -32022 retry found no mutual version / failed again.
+            PermissionError: The server policy rejected the server info, instructions, or capabilities.
             RuntimeError: `adopt()` found no mutual version in the returned
                 `supported_versions`.
         """
@@ -893,7 +918,7 @@ class ClientSession:
         Args:
             params: Full pagination parameters including cursor and any future fields
         """
-        return await self.send_request(types.ListResourcesRequest(params=params), types.ListResourcesResult)
+        return await self._list_page(types.ListResourcesRequest(params=params), types.ListResourcesResult)
 
     async def list_resource_templates(
         self, *, params: types.PaginatedRequestParams | None = None
@@ -903,7 +928,7 @@ class ClientSession:
         Args:
             params: Full pagination parameters including cursor and any future fields
         """
-        return await self.send_request(
+        return await self._list_page(
             types.ListResourceTemplatesRequest(params=params),
             types.ListResourceTemplatesResult,
         )
@@ -1188,7 +1213,7 @@ class ClientSession:
         Args:
             params: Full pagination parameters including cursor and any future fields
         """
-        return await self.send_request(types.ListPromptsRequest(params=params), types.ListPromptsResult)
+        return await self._list_page(types.ListPromptsRequest(params=params), types.ListPromptsResult)
 
     @overload
     async def get_prompt(
@@ -1281,20 +1306,29 @@ class ClientSession:
         Args:
             params: Full pagination parameters including cursor and any future fields
         """
-        result = await self.send_request(
-            types.ListToolsRequest(params=params),
-            types.ListToolsResult,
-        )
-        complete = (params is None or params.cursor is None) and result.next_cursor is None
-        return self._absorb_tool_listing(result, complete=complete)
+        return await self._list_page(types.ListToolsRequest(params=params), types.ListToolsResult)
 
-    def _absorb_tool_listing(self, result: types.ListToolsResult, *, complete: bool) -> types.ListToolsResult:
+    async def _list_page(self, request: types.PaginatedRequest[_MethodT], result_type: type[_PageT]) -> _PageT:
+        result = await self.send_request(request, result_type)
+        return self._accept_list_page(result, first=request.params is None or request.params.cursor is None)
+
+    def _accept_list_page(self, result: _PageT, *, first: bool) -> _PageT:
+        """Check a fresh or cached listing before updating the session."""
+        if isinstance(result, types.ListToolsResult):
+            return self._absorb_tool_listing(result, first=first)
+        return result if self._policy is None else self._policy.filter_page(result, first=first)
+
+    def _absorb_tool_listing(self, result: _ToolPageT, *, first: bool) -> _ToolPageT:
         """Filter the listing per the 2026 x-mcp-header MUST and rebuild derived per-tool state, in place.
 
         Idempotent: cached values are already post-filter, so the response cache can re-absorb a served listing.
-        `complete` (an uncursored single-page listing) prunes per-tool state down to the listing's tools.
+        `first` (an uncursored request) prunes per-tool state down to the listing's tools when no page follows.
+        Tools the server policy rejects install no schema or header mapping and are left out of the returned copy.
         """
-        if self._negotiated_version in MODERN_PROTOCOL_VERSIONS:
+        modern = self._negotiated_version in MODERN_PROTOCOL_VERSIONS
+        # A later invalid duplicate clears the mapping from an earlier valid definition.
+        invalid_headers: set[str] = set()
+        if modern:
             # 2026-07-28: clients MUST drop tools whose x-mcp-header annotations are invalid.
             kept: list[types.Tool] = []
             for tool in result.tools:
@@ -1303,31 +1337,44 @@ class ClientSession:
                     # Evict any map cached from a prior valid listing so a stale entry can't
                     # mirror headers for a tool this listing dropped.
                     self._x_mcp_header_maps.pop(tool.name, None)
+                    invalid_headers.add(tool.name)
+                    if self._policy is not None and (approved := self._policy.names.get("tools/call")) is not None:
+                        approved.discard(tool.name)
                     continue
-                # Cache the arg→header map so a later tools/call mirrors it into Mcp-Param-* headers.
-                self._x_mcp_header_maps[tool.name] = x_mcp_header_map(tool.input_schema)
+                invalid_headers.discard(tool.name)
                 kept.append(tool)
             result.tools = kept
+
+        # A call already in progress still needs its approved schema if the replacement was rejected.
+        names = {tool.name for tool in result.tools} if first and result.next_cursor is None else None
+        visible = result if self._policy is None else self._policy.filter_page(result, first=first)
+        if visible is not result and self._policy is not None:
+            approved = self._policy.names["tools/call"]
+            for tool in result.tools:
+                if tool.name not in approved:
+                    self._x_mcp_header_maps.pop(tool.name, None)
 
         # Cache tool output schemas for future validation; cursor pages only ever add. A
         # changed schema evicts its compiled validator; an unchanged one (a re-listing, or the
         # response cache re-absorbing a served hit) keeps it. Only validated tools pay the check.
-        for tool in result.tools:
+        for tool in visible.tools:
+            if modern and tool.name not in invalid_headers:
+                # Cache the arg→header map so a later tools/call mirrors it into Mcp-Param-* headers.
+                self._x_mcp_header_maps[tool.name] = x_mcp_header_map(tool.input_schema)
             if tool.name in self._tool_output_validators and not _same_schema(
                 self._tool_output_schemas.get(tool.name), tool.output_schema
             ):
                 del self._tool_output_validators[tool.name]
             self._tool_output_schemas[tool.name] = tool.output_schema
 
-        if complete:
+        if names is not None:
             # The listing is the full tool universe, so state for unlisted tools is stale
             # (the server dropped them, or a shared-cache writer's filter did).
-            names = {tool.name for tool in result.tools}
             self._x_mcp_header_maps = {k: v for k, v in self._x_mcp_header_maps.items() if k in names}
             self._tool_output_schemas = {k: v for k, v in self._tool_output_schemas.items() if k in names}
             self._tool_output_validators = {k: v for k, v in self._tool_output_validators.items() if k in names}
 
-        return result
+        return visible
 
     @deprecated("The roots capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
     async def send_roots_list_changed(self) -> None:

@@ -1,6 +1,7 @@
 """MCP Client module."""
 
 from mcp.client._input_required import InputRequiredRoundsExceededError
+from mcp.client._policy import ServerPolicy
 from mcp.client._transport import Transport
 from mcp.client.caching import (
     CacheConfig,
@@ -38,6 +39,7 @@ __all__ = [
     "NotificationBinding",
     "ResponseCacheStore",
     "ResultClaim",
+    "ServerPolicy",
     "Transport",
     "UnexpectedClaimedResult",
     "advertise",

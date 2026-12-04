@@ -46,6 +46,7 @@ from typing_extensions import deprecated
 
 from mcp.client._input_required import DEFAULT_INPUT_REQUIRED_MAX_ROUNDS, run_input_required_driver
 from mcp.client._memory import InMemoryTransport
+from mcp.client._policy import ServerPolicy
 from mcp.client._probe import negotiate_auto
 from mcp.client._transport import Transport
 from mcp.client.caching import CacheConfig, CacheMode, ClientResponseCache, InMemoryResponseCacheStore
@@ -371,6 +372,9 @@ class Client:
     `store` requires `target_id` when the server is not a URL (no identity can be
     derived)."""
 
+    server_policy: ServerPolicy | None = None
+    """Optional rules for accepting server information and the definitions returned by discovery."""
+
     _entered: bool = field(init=False, default=False)
     _session: ClientSession | None = field(init=False, default=None)
     _exit_stack: AsyncExitStack | None = field(init=False, default=None)
@@ -450,6 +454,7 @@ class Client:
             extensions=self._folded_extensions.ad,
             result_claims=self._folded_extensions.claims,
             notification_bindings=self._folded_extensions.bindings,
+            server_policy=self.server_policy,
         )
 
     async def __aenter__(self) -> Client:
@@ -490,10 +495,13 @@ class Client:
         This provides access to the full ClientSession API for advanced use cases.
 
         Raises:
+            PermissionError: The server policy rejected the server info, instructions, or capabilities.
             RuntimeError: If accessed before entering the context manager.
         """
         if self._session is None:
             raise RuntimeError("Client must be used within an async context manager")
+        if (policy := self._session._policy) is not None:  # pyright: ignore[reportPrivateUsage]
+            policy.require_server()
         return self._session
 
     def extension(self, extension_type: type[ClientExtensionBinding[_BoundT]]) -> _BoundT:
@@ -579,17 +587,19 @@ class Client:
         meta: RequestParamsMeta | None,
         cache_mode: CacheMode,
         send: Callable[[], Awaitable[_CacheableT]],
-        absorb: Callable[[_CacheableT], _CacheableT] | None = None,
+        fetch_page: Callable[[PaginatedRequestParams], Awaitable[_CacheableT]],
     ) -> _CacheableT:
         """Serve one of the four list verbs through the response cache.
 
-        `absorb` (tools/list only) re-applies session-side derived state to a served cache hit.
+        `fetch_page` fetches a first page without the session's listing checks, so a server policy can
+        check a fresh page here once, like a cache hit. A page is cached only if the policy accepts every entry.
         """
         cache = self._response_cache
         if cache is None or cache_mode == "bypass":
             return await send()
         # A closed (or never-entered) client must raise, never serve cached entries.
-        _ = self.session
+        session = self.session
+        policy = session._policy  # pyright: ignore[reportPrivateUsage]
         if meta is not None and cache_mode == "use":
             # meta (a progress token, tracing fields) expects a wire request; fetch and replace the entry.
             cache_mode = "refresh"
@@ -601,14 +611,29 @@ class Client:
                 if e.code == INVALID_PARAMS:
                     await cache.evict_method(method)
                 raise
-        if cache_mode == "use" and (hit := await cache.read(method, "")) is not None:
-            # The hit is a private deep copy, so absorption may mutate it freely.
-            served = cast(_CacheableT, hit)
-            return served if absorb is None else absorb(served)
-        gen = cache.capture(method, "")
-        result = await send()
-        await cache.write(method, "", result, gen, cache_mode)
-        return result
+        # The hit is a private deep copy, so absorption may mutate it freely.
+        hit = await cache.read(method, "") if cache_mode == "use" else None
+        gen = cache.capture(method, "") if hit is None else None
+        if hit is None and policy is None:
+            visible = await send()
+        else:
+            page = cast(_CacheableT, hit) if hit is not None else await fetch_page(PaginatedRequestParams(_meta=meta))
+            approved = False
+            try:
+                # A tools/list cache hit skips session.list_tools, so the session re-absorbs the served
+                # listing to rebuild its derived per-tool state. Hits are cursorless, but a
+                # cached page 1 can carry next_cursor - never prune on a partial listing.
+                visible = session._accept_list_page(page, first=True)  # pyright: ignore[reportPrivateUsage]
+                approved = visible is page
+            finally:
+                if policy is not None and not approved:
+                    # Other clients must not see a filtered page as the full listing.
+                    await cache.evict_method(method)
+            if not approved:
+                return visible
+        if gen is not None:
+            await cache.write(method, "", visible, gen, cache_mode)
+        return visible
 
     async def list_resources(
         self,
@@ -624,6 +649,7 @@ class Client:
             meta=meta,
             cache_mode=cache_mode,
             send=lambda: self.session.list_resources(params=PaginatedRequestParams(cursor=cursor, _meta=meta)),
+            fetch_page=lambda p: self.session.send_request(types.ListResourcesRequest(params=p), ListResourcesResult),
         )
 
     async def list_resource_templates(
@@ -640,6 +666,9 @@ class Client:
             meta=meta,
             cache_mode=cache_mode,
             send=lambda: self.session.list_resource_templates(params=PaginatedRequestParams(cursor=cursor, _meta=meta)),
+            fetch_page=lambda p: self.session.send_request(
+                types.ListResourceTemplatesRequest(params=p), ListResourceTemplatesResult
+            ),
         )
 
     async def read_resource(
@@ -819,6 +848,7 @@ class Client:
         Raises:
             InputRequiredRoundsExceededError: `input_required_max_rounds` exhausted.
             MCPError: A callback returned `ErrorData` for an embedded input request.
+            PermissionError: A tool rule is set, but this tool was not listed or did not pass the rule.
             pydantic.ValidationError: The server returned a result that does not
                 conform to the negotiated protocol version.
         """
@@ -880,6 +910,7 @@ class Client:
             meta=meta,
             cache_mode=cache_mode,
             send=lambda: self.session.list_prompts(params=PaginatedRequestParams(cursor=cursor, _meta=meta)),
+            fetch_page=lambda p: self.session.send_request(types.ListPromptsRequest(params=p), ListPromptsResult),
         )
 
     async def get_prompt(
@@ -912,6 +943,7 @@ class Client:
         Raises:
             InputRequiredRoundsExceededError: `input_required_max_rounds` exhausted.
             MCPError: A callback returned `ErrorData` for an embedded input request.
+            PermissionError: A prompt rule is set, but this prompt was not listed or did not pass the rule.
             pydantic.ValidationError: The server returned a result that does not
                 conform to the negotiated protocol version.
         """
@@ -978,12 +1010,7 @@ class Client:
             meta=meta,
             cache_mode=cache_mode,
             send=lambda: self.session.list_tools(params=PaginatedRequestParams(cursor=cursor, _meta=meta)),
-            # A cache hit skips session.list_tools, so the session re-absorbs the served
-            # listing to rebuild its derived per-tool state. Hits are cursorless, but a
-            # cached page 1 can carry next_cursor - never prune on a partial listing.
-            absorb=lambda hit: self.session._absorb_tool_listing(  # pyright: ignore[reportPrivateUsage]
-                hit, complete=hit.next_cursor is None
-            ),
+            fetch_page=lambda p: self.session.send_request(types.ListToolsRequest(params=p), ListToolsResult),
         )
 
     async def _relist_tool(self, name: str) -> None:
