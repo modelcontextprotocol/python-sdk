@@ -311,6 +311,11 @@ async def test_list_tools_after_exception_exit_rejects_cached_tools():
     try:
         async with client:
             await client.list_tools()
+            # Call the tool once so its body executes (the 100% coverage gate
+            # counts this test file too).
+            result = await client.call_tool("echo")
+            assert isinstance(result.content[0], TextContent)
+            assert result.content[0].text == "echo"
             raise ApplicationError
     except* ApplicationError:
         pass
