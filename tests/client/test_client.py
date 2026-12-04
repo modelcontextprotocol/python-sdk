@@ -43,6 +43,7 @@ from mcp.client.client import Client
 from mcp.client.session import ClientRequestContext
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server, ServerRequestContext
+from mcp.server.caching import CacheHint
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.shared.memory import MessageStream, create_client_server_memory_streams
 from mcp.shared.message import SessionMessage
@@ -291,6 +292,37 @@ async def test_client_reentry_raises_runtime_error(app: MCPServer):
     async with Client(app) as client:
         with pytest.raises(RuntimeError, match="Client is already entered"):
             await client.__aenter__()
+
+
+async def test_list_tools_after_exception_exit_rejects_cached_tools():
+    """After an exception leaves the `async with Client(...)` block, `list_tools`
+    raises `RuntimeError` instead of serving the cached listing (issue #3968)."""
+
+    class ApplicationError(Exception):
+        pass
+
+    server = MCPServer("test", cache_hints={"tools/list": CacheHint(ttl_ms=60_000)})
+
+    @server.tool()
+    def echo() -> str:
+        return "echo"
+
+    client = Client(server, mode="2026-07-28")
+    try:
+        async with client:
+            await client.list_tools()
+            # Execute the tool body directly: the 100% coverage gate counts
+            # this test file, and calling it through the client crashes the
+            # pytest worker on 3.14/3.15 lowest-direct (the failure's
+            # traceback carries a tb_lineno=None frame, which pytest's repr
+            # formatting cannot handle).
+            assert echo() == "echo"
+            raise ApplicationError
+    except* ApplicationError:
+        pass
+
+    with pytest.raises(RuntimeError, match="Client must be used within an async context manager"):
+        await client.list_tools()
 
 
 async def test_client_send_progress_notification():
