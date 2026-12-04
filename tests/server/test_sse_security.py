@@ -494,6 +494,52 @@ async def test_sse_round_trip_delivers_posted_messages_and_streams_responses():
             session.disconnect()
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "literal",
+    [
+        pytest.param("NaN", id="nan"),
+        pytest.param("Infinity", id="infinity"),
+        pytest.param("-Infinity", id="neg-infinity"),
+    ],
+)
+async def test_sse_rejects_non_finite_json_constants(literal: str) -> None:
+    """A POSTed message containing NaN/Infinity/-Infinity gets 400 and surfaces as an
+    in-stream exception, and the session stays alive for the next valid message.
+
+    Follows #3965: the body is parsed with pydantic_core.from_json, whose default
+    allow_inf_nan=True accepted the non-standard literals as Python floats.
+    """
+    transport = SseServerTransport("/messages/")
+    session = _SseSession(transport)
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(session.hold)
+            await session.ready.wait()
+
+            # The literal must appear raw in the body; json.dumps would quote it as a string.
+            body = (
+                b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", '
+                b'"params": {"name": "probe", "arguments": {"x": ' + literal.encode() + b"}}}"
+            )
+            scope, receive, send, sent = _sse_scope(
+                "POST", "/messages/", None, query_string=f"session_id={session.session_id}".encode(), body=body
+            )
+            await transport.handle_post_message(scope, receive, send)
+            assert _response_status(sent) == 400
+            assert isinstance(await session.next_read_item(), Exception)
+
+            # The session survives: a valid message still flows.
+            assert await _post_message(transport, session.session_id, None) == 202
+            received = await session.next_read_item()
+            assert isinstance(received, SessionMessage)
+            assert isinstance(received.message, JSONRPCRequest)
+            assert received.message.method == "ping"
+
+            session.disconnect()
+
+
 class _SseSession:
     """Drive an in-process SSE GET connection and surface what the server reads and the client receives.
 

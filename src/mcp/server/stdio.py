@@ -23,6 +23,7 @@ from typing import BinaryIO, Literal, TextIO
 import anyio
 import anyio.lowlevel
 import mcp_types as types
+import pydantic_core
 
 from mcp.os.win32.utilities import rebind_std_handle_to_fd
 from mcp.shared._context_streams import create_context_streams
@@ -186,7 +187,12 @@ async def stdio_server(stdin: anyio.AsyncFile[str] | None = None, stdout: anyio.
                 async with read_stream_writer:
                     async for line in stdin:
                         try:
-                            message = types.jsonrpc_message_adapter.validate_json(line, by_name=False)
+                            # allow_inf_nan=False: NaN/Infinity/-Infinity are not valid JSON
+                            # (RFC 8259); pydantic-core accepts them by default and they would
+                            # reach tool handlers as non-finite floats. Reject them here so the
+                            # line surfaces as an in-stream exception instead of dispatching.
+                            raw_message = pydantic_core.from_json(line, allow_inf_nan=False)
+                            message = types.jsonrpc_message_adapter.validate_python(raw_message, by_name=False)
                         except Exception as exc:
                             await read_stream_writer.send(exc)
                             continue

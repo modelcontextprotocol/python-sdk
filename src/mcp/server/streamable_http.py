@@ -578,7 +578,10 @@ class StreamableHTTPServerTransport:
             body = await request.body()
 
             try:
-                raw_message = pydantic_core.from_json(body)
+                # allow_inf_nan=False: NaN/Infinity/-Infinity are not valid JSON (RFC 8259);
+                # pydantic-core accepts them by default and they would reach tool handlers
+                # as non-finite floats. Reject them here so they take the PARSE_ERROR path.
+                raw_message = pydantic_core.from_json(body, allow_inf_nan=False)
             except ValueError as e:
                 response = self._create_error_response(f"Parse error: {str(e)}", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
                 await response(scope, receive, send)
