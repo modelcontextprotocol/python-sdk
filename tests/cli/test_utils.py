@@ -36,7 +36,8 @@ def test_parse_file_path_accepts_valid_specs(tmp_path: Path, spec: str, expected
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="':' is not allowed in Windows directory names")
-def test_parse_file_path_with_colon_in_directory(tmp_path: Path):
+# lax no cover: Windows CI jobs enforce 100% coverage per job and skip this test.
+def test_parse_file_path_with_colon_in_directory(tmp_path: Path):  # pragma: lax no cover
     """Should split after the file path when a directory name contains a colon."""
     file = tmp_path / "we:ird" / "server.py"
     file.parent.mkdir()
@@ -47,7 +48,8 @@ def test_parse_file_path_with_colon_in_directory(tmp_path: Path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="':' is not allowed in Windows directory names")
-def test_parse_file_path_with_colon_in_directory_no_object(tmp_path: Path):
+# lax no cover: Windows CI jobs enforce 100% coverage per job and skip this test.
+def test_parse_file_path_with_colon_in_directory_no_object(tmp_path: Path):  # pragma: lax no cover
     """Should accept an existing colon-containing file passed without a suffix."""
     file = tmp_path / "we:ird" / "server.py"
     file.parent.mkdir()
