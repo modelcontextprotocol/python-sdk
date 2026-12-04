@@ -1070,7 +1070,7 @@ codegen = [{ name = "datamodel-code-generator", specifier = "==0.81.0" }]
 dev = [
     { name = "blockbuster", marker = "python_full_version < '3.15'", specifier = ">=1.5.27" },
     { name = "blockbuster", marker = "python_full_version >= '3.15'", specifier = ">=1.5.29" },
-    { name = "coverage", extras = ["toml"], specifier = ">=7.10.7,<=7.13" },
+    { name = "coverage", extras = ["toml"], specifier = ">=7.13.0,<=7.13" },
     { name = "dirty-equals", specifier = ">=0.9.0" },
     { name = "inline-snapshot", specifier = ">=0.23.0" },
     { name = "logfire", specifier = ">=3.0.0" },

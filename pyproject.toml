@@ -71,7 +71,7 @@ dev = [
     "pytest-pretty>=1.2.0",
     "inline-snapshot>=0.23.0",
     "dirty-equals>=0.9.0",
-    "coverage[toml]>=7.10.7,<=7.13",
+    "coverage[toml]>=7.13.0,<=7.13",
     "pillow>=12.3; python_version >= '3.15'",
     "pillow>=12.0; python_version < '3.15'",
     "strict-no-cover",
