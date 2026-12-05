@@ -23,6 +23,7 @@ def _set_mcp_version(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     [
         ("server.py", None),
         ("foo.py:srv_obj", "srv_obj"),
+        ("foo.py:pkg.mod:srv_obj", "pkg.mod:srv_obj"),
     ],
 )
 def test_parse_file_path_accepts_valid_specs(tmp_path: Path, spec: str, expected_obj: str | None):
