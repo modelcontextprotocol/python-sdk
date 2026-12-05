@@ -107,6 +107,22 @@ def _extract_meta(params: Mapping[str, Any] | None) -> RequestParamsMeta | None:
         return None
 
 
+def _check_finite_floats(obj: Any) -> None:
+    import math
+
+    if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
+        raise ValueError(f"Tool result contains non-finite float ({obj!r}), which is not valid JSON.")
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _check_finite_floats(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _check_finite_floats(v)
+    elif isinstance(obj, BaseModel):
+        for name in obj.__class__.model_fields:
+            _check_finite_floats(getattr(obj, name))
+
+
 def _dump_result(result: Any) -> dict[str, Any]:
     if result is None:
         return {}
@@ -115,8 +131,10 @@ def _dump_result(result: Any) -> dict[str, Any]:
         # already raise in `_inner`; this catches middleware returning one.
         raise MCPError.from_error_data(result)
     if isinstance(result, BaseModel):
+        _check_finite_floats(result)
         return result.model_dump(by_alias=True, mode="json", exclude_none=True)
     if isinstance(result, dict):
+        _check_finite_floats(result)
         # Copied so callers own the returned dict: handlers and middleware may
         # retain the object they returned, and the outbound pipeline shapes the
         # wire form without reaching into anything the handler still holds.
