@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import anyio.to_thread
 import pydantic_core
 from mcp_types import INVALID_PARAMS, ContentBlock, Icon, InputRequiredResult, TextContent
-from pydantic import BaseModel, Field, TypeAdapter, validate_call
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, validate_call
 
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
-from mcp.server.mcpserver.utilities.func_metadata import func_metadata
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, func_metadata
 from mcp.server.mcpserver.utilities.types import Audio, Image
 from mcp.shared._callable_inspection import is_async_callable
 from mcp.shared.exceptions import MCPError
@@ -91,6 +91,7 @@ class Prompt(BaseModel):
     description: str | None = Field(None, description="Description of what the prompt does")
     arguments: list[PromptArgument] | None = Field(None, description="Arguments that can be passed to the prompt")
     fn: Callable[..., PromptResult | Awaitable[PromptResult]] = Field(exclude=True)
+    fn_metadata: FuncMetadata | None = Field(default=None, exclude=True)
     icons: list[Icon] | None = Field(default=None, description="Optional list of icons for this prompt")
     context_kwarg: str | None = Field(None, description="Name of the kwarg that should receive context", exclude=True)
 
@@ -151,6 +152,7 @@ class Prompt(BaseModel):
             description=description or fn.__doc__ or "",
             arguments=arguments,
             fn=fn,
+            fn_metadata=func_arg_metadata,
             icons=icons,
             context_kwarg=context_kwarg,
         )
@@ -170,17 +172,30 @@ class Prompt(BaseModel):
                 or if the prompt function raises it.
             ValueError: If rendering fails.
         """
-        # Validate required arguments
-        if self.arguments:
+        # Validate required and unknown arguments
+        provided_args = arguments or {}
+        if self.arguments is not None:
             required = {arg.name for arg in self.arguments if arg.required}
-            provided = set(arguments or {})
+            provided = set(provided_args)
             missing = required - provided
             if missing:
                 raise MCPError(code=INVALID_PARAMS, message=f"Missing required arguments: {missing}")
+            known = {arg.name for arg in self.arguments}
+            extra = provided - known
+            if extra:
+                raise MCPError(code=INVALID_PARAMS, message=f"Unknown arguments: {sorted(extra)}")
+
+        if self.fn_metadata is not None:
+            try:
+                validated_args = self.fn_metadata.validate_arguments(provided_args)
+            except ValidationError as exc:
+                raise MCPError(code=INVALID_PARAMS, message=f"Invalid arguments for prompt {self.name}") from exc
+        else:
+            validated_args = provided_args
 
         try:
             # Add context to arguments if needed
-            call_args = inject_context(self.fn, arguments or {}, context, self.context_kwarg)
+            call_args = inject_context(self.fn, validated_args, context, self.context_kwarg)
 
             fn = self.fn
             if is_async_callable(fn):

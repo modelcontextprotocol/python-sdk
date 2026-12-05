@@ -140,7 +140,29 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
             await client.get_prompt("repeat", {"phrase": "hi", "count": "many"})
 
     assert ran == []
-    assert exc_info.value.error == snapshot(ErrorData(code=0, message="Error rendering prompt repeat"))
+    assert exc_info.value.code == INVALID_PARAMS
+    assert exc_info.value.error == snapshot(ErrorData(code=-32602, message="Invalid arguments for prompt repeat"))
+
+
+@requirement("mcpserver:prompt:args-validation")
+async def test_get_prompt_with_an_extra_argument_is_rejected_before_the_function_runs(connect: Connect) -> None:
+    """An unknown argument is rejected with INVALID_PARAMS before the function runs."""
+    mcp = MCPServer("prompter")
+    ran: list[str] = []
+
+    @mcp.prompt()
+    def repeat(phrase: str, count: int) -> str:
+        """A registered prompt; unknown args reject the call before the function runs."""
+        ran.append(phrase)  # pragma: no cover
+        return phrase * count  # pragma: no cover
+
+    async with connect(mcp) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.get_prompt("repeat", {"phrase": "hi", "count": "2", "tone": "formal"})
+
+    assert ran == []
+    assert exc_info.value.code == INVALID_PARAMS
+    assert exc_info.value.error == snapshot(ErrorData(code=-32602, message="Unknown arguments: ['tone']"))
 
 
 @requirement("mcpserver:prompt:optional-args")

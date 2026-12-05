@@ -62,6 +62,21 @@ class TestRenderPrompt:
         assert exc_info.value.code == INVALID_PARAMS
 
     @pytest.mark.anyio
+    async def test_fn_with_wrong_type_or_extra_kwargs(self):
+        async def fn(max_words: int) -> str:  # pragma: no cover
+            return f"Limit: {max_words}"
+
+        prompt = Prompt.from_function(fn)
+
+        with pytest.raises(MCPError) as exc_info:
+            await prompt.render({"max_words": "ten"}, Context())
+        assert exc_info.value.code == INVALID_PARAMS
+
+        with pytest.raises(MCPError) as exc_info:
+            await prompt.render({"max_words": "10", "tone": "formal"}, Context())
+        assert exc_info.value.code == INVALID_PARAMS
+
+    @pytest.mark.anyio
     async def test_fn_returns_message(self):
         async def fn() -> UserMessage:
             return UserMessage(content="Hello, world!")
