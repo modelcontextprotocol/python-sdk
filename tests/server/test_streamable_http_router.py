@@ -1,11 +1,15 @@
 """Regression coverage for the StreamableHTTP per-session response router."""
 
+import json
+
 import anyio
+import anyio.lowlevel
 import pytest
-from mcp_types import JSONRPCMessage, JSONRPCResponse
+from mcp_types import JSONRPCMessage, JSONRPCNotification, JSONRPCResponse
 from starlette.types import Message, Scope
 
 from mcp.server.streamable_http import (
+    GET_STREAM_KEY,
     REQUEST_STREAM_BUFFER_SIZE,
     EventCallback,
     EventId,
@@ -13,6 +17,7 @@ from mcp.server.streamable_http import (
     EventStore,
     StreamableHTTPServerTransport,
     StreamId,
+    _request_stream_id,  # pyright: ignore[reportPrivateUsage]
 )
 from mcp.shared.message import SessionMessage
 
@@ -57,10 +62,10 @@ async def test_router_unconsumed_request_stream_does_not_block_siblings() -> Non
         # Model two concurrent POSTs at the point _handle_post_request has
         # registered the per-request stream but A's sse_writer has not yet
         # reached its first receive().
-        streams["A"] = anyio.create_memory_object_stream[EventMessage](REQUEST_STREAM_BUFFER_SIZE)
-        streams["B"] = anyio.create_memory_object_stream[EventMessage](REQUEST_STREAM_BUFFER_SIZE)
-        a_send, a_recv = streams["A"]
-        b_reader = streams["B"][1]
+        streams[_request_stream_id("A")] = anyio.create_memory_object_stream[EventMessage](REQUEST_STREAM_BUFFER_SIZE)
+        streams[_request_stream_id("B")] = anyio.create_memory_object_stream[EventMessage](REQUEST_STREAM_BUFFER_SIZE)
+        a_send, a_recv = streams[_request_stream_id("A")]
+        b_reader = streams[_request_stream_id("B")][1]
         b_received = anyio.Event()
 
         async def consume_b() -> None:
@@ -157,3 +162,127 @@ async def test_terminated_transport_answers_404() -> None:
 
     assert post.sent[0]["type"] == "http.response.start"
     assert post.sent[0]["status"] == 404
+
+
+class _AsgiGet:
+    """A standalone GET SSE request driven straight at `handle_request`."""
+
+    def __init__(self, headers: list[tuple[bytes, bytes]]) -> None:
+        self.scope: Scope = {"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": headers}
+        self.chunks: list[bytes] = []
+        self.started = anyio.Event()
+        self.chunk_arrived = anyio.Event()
+        self._disconnect = anyio.Event()
+
+    async def receive(self) -> Message:
+        await self._disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            self.started.set()
+        elif message["type"] == "http.response.body":
+            body = message.get("body", b"")
+            if body:
+                self.chunks.append(body)
+                self.chunk_arrived.set()
+
+    def close(self) -> None:
+        self._disconnect.set()
+
+
+@pytest.mark.anyio
+async def test_post_with_get_stream_key_id_does_not_displace_standalone_get_stream() -> None:
+    """A POST with JSON-RPC id matching `GET_STREAM_KEY` must not hijack or close the GET stream."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid", is_json_response_enabled=True)
+    get = _AsgiGet(
+        [
+            (b"accept", b"text/event-stream"),
+            (b"mcp-session-id", b"sid"),
+            (b"mcp-protocol-version", b"2025-11-25"),
+        ]
+    )
+    post = _AsgiPost(
+        json.dumps({"jsonrpc": "2.0", "id": GET_STREAM_KEY, "method": "tools/list", "params": {}}).encode(),
+        [
+            (b"accept", b"application/json"),
+            (b"content-type", b"application/json"),
+            (b"mcp-session-id", b"sid"),
+            (b"mcp-protocol-version", b"2025-11-25"),
+        ],
+    )
+
+    async with transport.connect() as (read_stream, write_stream):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(transport.handle_request, get.scope, get.receive, get.send)
+            with anyio.fail_after(5):
+                await get.started.wait()
+                while GET_STREAM_KEY not in transport._request_streams:
+                    await anyio.lowlevel.checkpoint()
+
+            post_done = anyio.Event()
+
+            async def run_post() -> None:
+                await transport.handle_request(post.scope, post.receive, post.send)
+                post_done.set()
+
+            tg.start_soon(run_post)
+            with anyio.fail_after(5):
+                await read_stream.receive()
+
+            # Unsolicited notification while the POST is in flight must go to the GET stream,
+            # not hijack the POST response.
+            await write_stream.send(SessionMessage(JSONRPCNotification(jsonrpc="2.0", method="notifications/first")))
+            await write_stream.send(
+                SessionMessage(JSONRPCResponse(jsonrpc="2.0", id=GET_STREAM_KEY, result={"ok": True}))
+            )
+
+            with anyio.fail_after(5):
+                await post_done.wait()
+                await get.chunk_arrived.wait()
+
+            # After the POST finishes, the standalone GET stream must still be registered and delivering.
+            get.chunk_arrived = anyio.Event()
+            await write_stream.send(SessionMessage(JSONRPCNotification(jsonrpc="2.0", method="notifications/second")))
+            with anyio.fail_after(5):
+                await get.chunk_arrived.wait()
+
+            get.close()
+
+    post_body = b"".join(m.get("body", b"") for m in post.sent if m["type"] == "http.response.body")
+    assert json.loads(post_body) == {"jsonrpc": "2.0", "id": GET_STREAM_KEY, "result": {"ok": True}}
+    sse_payload = b"".join(get.chunks)
+    assert b"notifications/first" in sse_payload
+    assert b"notifications/second" in sse_payload
+
+
+@pytest.mark.anyio
+async def test_concurrent_int_and_str_request_ids_route_to_distinct_streams() -> None:
+    """JSON-RPC integer id `1` and string id `'1'` are distinct and must not collide in flight."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid", is_json_response_enabled=True)
+    headers = [
+        (b"accept", b"application/json"),
+        (b"content-type", b"application/json"),
+        (b"mcp-session-id", b"sid"),
+        (b"mcp-protocol-version", b"2025-11-25"),
+    ]
+    int_post = _AsgiPost(b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}', headers)
+    str_post = _AsgiPost(b'{"jsonrpc":"2.0","id":"1","method":"tools/list","params":{}}', headers)
+
+    async with transport.connect() as (read_stream, write_stream):
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(transport.handle_request, int_post.scope, int_post.receive, int_post.send)
+                tg.start_soon(transport.handle_request, str_post.scope, str_post.receive, str_post.send)
+
+                # Wait until both requests have been dispatched and are simultaneously in flight.
+                await read_stream.receive()
+                await read_stream.receive()
+
+                await write_stream.send(SessionMessage(JSONRPCResponse(jsonrpc="2.0", id=1, result={"kind": "int"})))
+                await write_stream.send(SessionMessage(JSONRPCResponse(jsonrpc="2.0", id="1", result={"kind": "str"})))
+
+    int_body = b"".join(m.get("body", b"") for m in int_post.sent if m["type"] == "http.response.body")
+    str_body = b"".join(m.get("body", b"") for m in str_post.sent if m["type"] == "http.response.body")
+    assert json.loads(int_body) == {"jsonrpc": "2.0", "id": 1, "result": {"kind": "int"}}
+    assert json.loads(str_body) == {"jsonrpc": "2.0", "id": "1", "result": {"kind": "str"}}
