@@ -10,6 +10,7 @@ import json
 import logging
 from collections.abc import Callable
 from typing import Annotated, Any
+from unittest.mock import AsyncMock
 
 import anyio
 import httpx2
@@ -842,12 +843,7 @@ _TOOL_CALL_HEADERS = {MCP_METHOD_HEADER: "tools/call", MCP_NAME_HEADER: "search"
 )
 async def test_handle_modern_request_rejects_nonstandard_json_constants(constant: float) -> None:
     """NaN/Infinity are outside RFC 8259; they must not reach a tool handler as floats."""
-    seen: list[Any] = []
-
-    async def record_call(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
-        seen.append(params.arguments)
-        return CallToolResult(content=[])
-
+    record_call = AsyncMock(return_value=CallToolResult(content=[]))
     server: Server[Any] = Server("test", on_call_tool=record_call)
     body = json.dumps(_tool_call_body({"value": constant}))
     async with _asgi_client(server) as http:
@@ -858,7 +854,7 @@ async def test_handle_modern_request_rejects_nonstandard_json_constants(constant
         "id": None,
         "error": {"code": PARSE_ERROR, "message": "Parse error"},
     }
-    assert seen == []
+    record_call.assert_not_awaited()
 
 
 async def _ok_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
