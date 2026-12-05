@@ -97,10 +97,14 @@ def _parse_file_path(file_spec: str) -> tuple[Path, str | None]:
     # First check if we have a Windows path (e.g., C:\...)
     has_windows_drive = len(file_spec) > 1 and file_spec[1] == ":"
 
-    # Split on the last colon, but only if it's not part of the Windows drive letter
-    # and there's actually another colon in the string after the drive letter
-    if ":" in (file_spec[2:] if has_windows_drive else file_spec):
-        file_str, server_object = file_spec.rsplit(":", 1)
+    # Split on the first colon after the file path. The server object may
+    # itself contain a colon ("module:object", see _import_server), so the
+    # last colon is the wrong place to split: "entry.py:pkg:app" would cut
+    # into the object spec and leave a file path that does not exist.
+    rest = file_spec[2:] if has_windows_drive else file_spec
+    if ":" in rest:
+        split_at = rest.index(":") + (2 if has_windows_drive else 0)
+        file_str, server_object = file_spec[:split_at], file_spec[split_at + 1 :]
     else:
         file_str, server_object = file_spec, None
 
