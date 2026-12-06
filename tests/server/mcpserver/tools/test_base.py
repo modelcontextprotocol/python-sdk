@@ -187,7 +187,7 @@ async def test_add_tool_functools_partial():
 
 def test_add_tool_functools_partial_requires_name():
     def greet(prefix: str, name: str) -> str:
-        return f"{prefix}, {name}!"
+        raise NotImplementedError
 
     server = MCPServer("Greetings")
     with pytest.raises(ValueError, match="You must provide a name for functools.partial functions"):
