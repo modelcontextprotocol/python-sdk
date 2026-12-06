@@ -20,7 +20,7 @@ The server exposes:
 - 30 resources (paginated, 10 per page)
 - 20 prompts (paginated, 7 per page)
 
-Each paginated list returns a `nextCursor` when more pages are available. Use this cursor in subsequent requests to retrieve the next page.
+Each paginated list returns a `next_cursor` when more pages are available. Use this cursor in subsequent requests to retrieve the next page.
 
 ## Example
 
@@ -30,6 +30,7 @@ Using the MCP client, you can retrieve paginated items like this using the STDIO
 import asyncio
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.types import PaginatedRequestParams
 
 
 async def main():
@@ -42,11 +43,13 @@ async def main():
             # Get first page of tools
             tools_page1 = await session.list_tools()
             print(f"First page: {len(tools_page1.tools)} tools")
-            print(f"Next cursor: {tools_page1.nextCursor}")
+            print(f"Next cursor: {tools_page1.next_cursor}")
 
             # Get second page using cursor
-            if tools_page1.nextCursor:
-                tools_page2 = await session.list_tools(cursor=tools_page1.nextCursor)
+            if tools_page1.next_cursor:
+                tools_page2 = await session.list_tools(
+                    params=PaginatedRequestParams(cursor=tools_page1.next_cursor)
+                )
                 print(f"Second page: {len(tools_page2.tools)} tools")
 
             # Similarly for resources
@@ -72,6 +75,6 @@ The server uses simple numeric indices as cursors for demonstration purposes. In
 The pagination implementation demonstrates:
 
 - Handling `None` cursor for the first page
-- Returning `nextCursor` when more data exists
+- Returning `next_cursor` when more data exists
 - Gracefully handling invalid cursors
 - Different page sizes for different resource types
