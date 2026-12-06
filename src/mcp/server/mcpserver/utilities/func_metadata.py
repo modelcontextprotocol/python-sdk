@@ -284,6 +284,12 @@ class FuncMetadata(BaseModel):
     )
 
 
+def _callable_name(func: Callable[..., Any]) -> str:
+    while isinstance(func, functools.partial):
+        func = func.func
+    return getattr(func, "__name__", None) or type(func).__name__
+
+
 def func_metadata(
     func: Callable[..., Any],
     skip_names: Sequence[str] = (),
@@ -330,17 +336,18 @@ def func_metadata(
             or a synthesized model for wrapped, `dict[str, T]` and annotated-class returns
         - wrap_output: Whether the function result needs to be wrapped in `{"result": ...}` for structured output.
     """
+    func_name = _callable_name(func)
     try:
         sig = inspect.signature(func, eval_str=True)
     except NameError as e:  # pragma: no cover
         # This raise could perhaps be skipped, and we (MCPServer) just call
         # model_rebuild right before using it 🤷
-        raise InvalidSignature(f"Unable to evaluate type annotations for callable {func.__name__!r}") from e
+        raise InvalidSignature(f"Unable to evaluate type annotations for callable {func_name!r}") from e
     params = sig.parameters
     dynamic_pydantic_model_params: dict[str, Any] = {}
     for param in params.values():
         if param.name.startswith("_"):  # pragma: no cover
-            raise InvalidSignature(f"Parameter {param.name} of {func.__name__} cannot start with '_'")
+            raise InvalidSignature(f"Parameter {param.name} of {func_name} cannot start with '_'")
         if param.name in skip_names:
             continue
 
@@ -368,7 +375,7 @@ def func_metadata(
             dynamic_pydantic_model_params[field_name] = Annotated[(annotation, *field_metadata, Field(**field_kwargs))]
 
     arguments_model = create_model(
-        f"{func.__name__}Arguments",
+        f"{func_name}Arguments",
         __base__=ArgModelBase,
         **dynamic_pydantic_model_params,
     )
@@ -379,12 +386,12 @@ def func_metadata(
     # set up structured output support based on return type annotation
 
     if sig.return_annotation is inspect.Parameter.empty and structured_output is True:
-        raise InvalidSignature(f"Function {func.__name__}: return annotation required for structured output")
+        raise InvalidSignature(f"Function {func_name}: return annotation required for structured output")
 
     try:
         inspected_return_ann = inspect_annotation(sig.return_annotation, annotation_source=AnnotationSource.FUNCTION)
     except ForbiddenQualifier as e:
-        raise InvalidSignature(f"Function {func.__name__}: return annotation contains an invalid type qualifier") from e
+        raise InvalidSignature(f"Function {func_name}: return annotation contains an invalid type qualifier") from e
 
     return_type_expr = inspected_return_ann.type
 
@@ -420,7 +427,7 @@ def func_metadata(
             isinstance(a, type) and issubclass(a, CallToolResult) for a in residual if a is not type(None)
         ):
             raise InvalidSignature(
-                f"Function {func.__name__}: CallToolResult cannot be used in Union or Optional types. "
+                f"Function {func_name}: CallToolResult cannot be used in Union or Optional types. "
                 "To return empty results, use: CallToolResult(content=[])"
             )
 
@@ -454,7 +461,7 @@ def func_metadata(
         # structured_output=True still forces one.
         return FuncMetadata(arg_model=arguments_model)
 
-    output_model, wrap_output = _create_output_model(original_annotation, return_type_expr, func.__name__)
+    output_model, wrap_output = _create_output_model(original_annotation, return_type_expr, func_name)
 
     if output_model is not None:
         try:
@@ -479,12 +486,12 @@ def func_metadata(
             #   arrives wrapped in a ValidationError when raised during FuncMetadata construction
             # SchemaError: When Pydantic can't build a schema
             # ValidationError: When validation fails
-            logger.info(f"Cannot create schema for type {return_type_expr} in {func.__name__}: {type(e).__name__}: {e}")
+            logger.info(f"Cannot create schema for type {return_type_expr} in {func_name}: {type(e).__name__}: {e}")
 
     if structured_output is True:
         # Model creation failed or produced warnings - no structured output
         raise InvalidSignature(
-            f"Function {func.__name__}: return type {return_type_expr} is not serializable for structured output"
+            f"Function {func_name}: return type {return_type_expr} is not serializable for structured output"
         )
 
     return FuncMetadata(arg_model=arguments_model)

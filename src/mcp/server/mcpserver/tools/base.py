@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable
-from functools import cached_property
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any
 
 from mcp_types import Icon, InputRequiredResult, ToolAnnotations
@@ -75,14 +75,22 @@ class Tool(BaseModel):
         structured_output: bool | None = None,
     ) -> Tool:
         """Create a Tool from a function."""
-        func_name = name or fn.__name__
+        if name:
+            func_name = name
+        elif isinstance(fn, partial):
+            raise ValueError("You must provide a name for functools.partial functions")
+        else:
+            func_name = fn.__name__
 
         validate_and_warn_tool_name(func_name)
 
         if func_name == "<lambda>":
             raise ValueError("You must provide a name for lambda functions")
 
-        func_doc = description or fn.__doc__ or ""
+        doc_target = fn
+        while isinstance(doc_target, partial):
+            doc_target = doc_target.func
+        func_doc = description or doc_target.__doc__ or ""
         is_async = is_async_callable(fn)
 
         if context_kwarg is None:  # pragma: no branch

@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 from typing import Annotated
 
 import mcp_types as types
@@ -147,3 +148,47 @@ async def test_tool_with_valid_x_mcp_header_annotations_is_registered():
         raise NotImplementedError
 
     assert [tool.name for tool in await mcp.list_tools()] == ["fetch"]
+
+
+@pytest.mark.anyio
+async def test_add_tool_functools_partial():
+    """Regression test for #3985: explicitly named functools.partial tools register,
+    omit bound arguments from the input schema, and execute cleanly."""
+
+    def greet(prefix: str, name: str) -> str:
+        """Greet a user."""
+        return f"{prefix}, {name}!"
+
+    async def async_greet(prefix: str, name: str) -> str:
+        return f"{prefix}, {name}!"
+
+    server = MCPServer("Greetings")
+    server.add_tool(partial(greet, "Hello"), name="hello")
+    server.add_tool(partial(async_greet, "Hi"), name="hi")
+
+    async with Client(server) as client:
+        listed = await client.list_tools()
+        tools_by_name = {tool.name: tool for tool in listed.tools}
+        assert list(tools_by_name) == ["hello", "hi"]
+        assert tools_by_name["hello"].description == "Greet a user."
+        assert tools_by_name["hi"].description == ""
+        assert tools_by_name["hello"].input_schema == {
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "type": "object",
+        }
+
+        sync_result = await client.call_tool("hello", {"name": "Ada"})
+        assert sync_result.structured_content == {"result": "Hello, Ada!"}
+
+        async_result = await client.call_tool("hi", {"name": "Ada"})
+        assert async_result.structured_content == {"result": "Hi, Ada!"}
+
+
+def test_add_tool_functools_partial_requires_name():
+    def greet(prefix: str, name: str) -> str:
+        return f"{prefix}, {name}!"
+
+    server = MCPServer("Greetings")
+    with pytest.raises(ValueError, match="You must provide a name for functools.partial functions"):
+        server.add_tool(partial(greet, "Hello"))
