@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import typing
 from collections.abc import Callable
@@ -22,15 +23,20 @@ def find_context_parameter(fn: Callable[..., Any]) -> str | None:
     Returns:
         The name of the context parameter, or None if not found
     """
+    target = fn
+    while isinstance(target, functools.partial):
+        target = target.func
+
     # Get type hints to properly resolve string annotations
     try:
-        hints = typing.get_type_hints(fn)
+        hints = typing.get_type_hints(target)
     except Exception:  # pragma: lax no cover
         # If we can't resolve type hints, we can't find the context parameter
         return None
 
-    # Check each parameter's type hint
-    for param_name, annotation in hints.items():
+    # Check each remaining parameter's type hint so partial-bound args are excluded
+    for param_name in inspect.signature(fn).parameters:
+        annotation = hints.get(param_name)
         # Handle direct Context type
         if inspect.isclass(annotation) and issubclass(annotation, Context):
             return param_name

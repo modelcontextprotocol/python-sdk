@@ -28,6 +28,7 @@ Whether the consumer receives the unwrapped model or the full
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import inspect
 import json
@@ -205,6 +206,8 @@ def _type_hints(fn: Callable[..., Any]) -> dict[str, Any]:
     `find_context_parameter`'s tolerance so callables without annotations (or with
     unresolvable ones) simply have no resolved parameters.
     """
+    while isinstance(fn, functools.partial):
+        fn = fn.func
     target = fn if inspect.isroutine(fn) else getattr(type(fn), "__call__", fn)
     try:
         return typing.get_type_hints(target, include_extras=True)

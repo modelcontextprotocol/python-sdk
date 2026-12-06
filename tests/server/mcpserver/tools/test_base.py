@@ -8,7 +8,7 @@ from inline_snapshot import snapshot
 from pydantic import Field
 
 from mcp import Client
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import InvalidSignature
 from mcp.server.mcpserver.tools.base import Tool
 from mcp.shared.exceptions import MCPError
@@ -192,3 +192,53 @@ def test_add_tool_functools_partial_requires_name():
     server = MCPServer("Greetings")
     with pytest.raises(ValueError, match="You must provide a name for functools.partial functions"):
         server.add_tool(partial(greet, "Hello"))
+
+
+@pytest.mark.anyio
+async def test_add_tool_functools_partial_injects_context_and_resolve():
+    """Explicitly named partials unwrap for Context and Resolve(...) discovery while
+    respecting bound arguments in the partial signature."""
+
+    def get_role() -> str:
+        return "admin"
+
+    def greet(
+        prefix: str,
+        name: str,
+        ctx: Context,
+        role: Annotated[str, Resolve(get_role)],
+    ) -> str:
+        assert isinstance(ctx, Context)
+        return f"{prefix}, {name} ({role})!"
+
+    def bound_di(
+        ctx: Context,
+        role: Annotated[str, Resolve(get_role)],
+        name: str,
+    ) -> str:
+        assert isinstance(ctx, Context)
+        return f"{name}:{role}"
+
+    server = MCPServer("Greetings")
+    server.add_tool(partial(greet, "Hello"), name="hello")
+    server.add_tool(partial(bound_di, Context(), "guest"), name="bound")
+
+    async with Client(server) as client:
+        listed = await client.list_tools()
+        tools_by_name = {tool.name: tool for tool in listed.tools}
+        assert tools_by_name["hello"].input_schema == {
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "type": "object",
+        }
+        assert tools_by_name["bound"].input_schema == {
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "type": "object",
+        }
+
+        hello_result = await client.call_tool("hello", {"name": "Ada"})
+        assert hello_result.structured_content == {"result": "Hello, Ada (admin)!"}
+
+        bound_result = await client.call_tool("bound", {"name": "Ada"})
+        assert bound_result.structured_content == {"result": "Ada:guest"}
