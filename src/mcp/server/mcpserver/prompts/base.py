@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import anyio.to_thread
 import pydantic_core
 from mcp_types import INVALID_PARAMS, ContentBlock, Icon, InputRequiredResult, TextContent
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, validate_call
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, func_metadata
@@ -142,9 +142,6 @@ class Prompt(BaseModel):
                         required=required,
                     )
                 )
-
-        # ensure the arguments are properly cast
-        fn = validate_call(fn)
 
         return cls(
             name=func_name,

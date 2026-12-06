@@ -77,6 +77,47 @@ class TestRenderPrompt:
         assert exc_info.value.code == INVALID_PARAMS
 
     @pytest.mark.anyio
+    async def test_prompt_without_arguments_or_metadata(self):
+        def fn(name: str) -> str:
+            return f"Hello, {name}!"
+
+        prompt = Prompt(name="manual", fn=fn)
+        assert await prompt.render({"name": "World"}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="Hello, World!"))
+        ]
+
+    @pytest.mark.anyio
+    async def test_fn_validator_runs_once(self):
+        from typing import Annotated
+
+        from pydantic import BeforeValidator
+
+        calls = 0
+
+        def track_and_prefix(value: Any) -> str:
+            nonlocal calls
+            calls += 1
+            return f"v:{value}"
+
+        def fn(item: Annotated[str, BeforeValidator(track_and_prefix)]) -> str:
+            return item
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render({"item": "ok"}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="v:ok"))
+        ]
+        assert calls == 1
+
+    @pytest.mark.anyio
+    async def test_fn_raises_mcp_error_propagates(self):
+        def fn() -> str:
+            raise MCPError(code=INVALID_PARAMS, message="boom")
+
+        prompt = Prompt.from_function(fn)
+        with pytest.raises(MCPError, match="boom"):
+            await prompt.render(None, Context())
+
+    @pytest.mark.anyio
     async def test_fn_returns_message(self):
         async def fn() -> UserMessage:
             return UserMessage(content="Hello, world!")
