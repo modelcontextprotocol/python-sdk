@@ -121,10 +121,10 @@ async def test_get_prompt_with_a_missing_required_argument_is_an_error(connect: 
 async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_function_runs(connect: Connect) -> None:
     """An argument that fails the function signature's type validation is rejected before the function runs.
 
-    The decorated function is wrapped in pydantic's validate_call, so a value that cannot be
-    coerced to the parameter's annotation fails before the body executes; `ran` stays empty to
-    prove it. The client sees only the SDK's rendering-error message naming the prompt, with the
-    pydantic detail withheld.
+    Arguments are validated against the function signature's pydantic model, so a value that cannot
+    be coerced to the parameter's annotation fails with `INVALID_PARAMS` before the body executes;
+    `ran` stays empty to prove it. The client sees only the SDK's invalid-arguments message naming
+    the prompt, with the pydantic detail withheld.
     """
     mcp = MCPServer("prompter")
     ran: list[str] = []
@@ -140,7 +140,8 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
             await client.get_prompt("repeat", {"phrase": "hi", "count": "many"})
 
     assert ran == []
-    assert exc_info.value.error == snapshot(ErrorData(code=0, message="Error rendering prompt repeat"))
+    assert exc_info.value.code == INVALID_PARAMS
+    assert exc_info.value.error == snapshot(ErrorData(code=-32602, message="Invalid arguments for prompt repeat"))
 
 
 @requirement("mcpserver:prompt:optional-args")

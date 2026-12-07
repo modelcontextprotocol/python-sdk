@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import anyio.to_thread
 import pydantic_core
 from mcp_types import INVALID_PARAMS, ContentBlock, Icon, InputRequiredResult, TextContent
-from pydantic import BaseModel, Field, TypeAdapter, validate_call
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
-from mcp.server.mcpserver.utilities.func_metadata import func_metadata
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, func_metadata
 from mcp.server.mcpserver.utilities.types import Audio, Image
 from mcp.shared._callable_inspection import is_async_callable
 from mcp.shared.exceptions import MCPError
@@ -91,6 +91,7 @@ class Prompt(BaseModel):
     description: str | None = Field(None, description="Description of what the prompt does")
     arguments: list[PromptArgument] | None = Field(None, description="Arguments that can be passed to the prompt")
     fn: Callable[..., PromptResult | Awaitable[PromptResult]] = Field(exclude=True)
+    fn_metadata: FuncMetadata | None = Field(default=None, exclude=True)
     icons: list[Icon] | None = Field(default=None, description="Optional list of icons for this prompt")
     context_kwarg: str | None = Field(None, description="Name of the kwarg that should receive context", exclude=True)
 
@@ -142,15 +143,13 @@ class Prompt(BaseModel):
                     )
                 )
 
-        # ensure the arguments are properly cast
-        fn = validate_call(fn)
-
         return cls(
             name=func_name,
             title=title,
             description=description or fn.__doc__ or "",
             arguments=arguments,
             fn=fn,
+            fn_metadata=func_arg_metadata,
             icons=icons,
             context_kwarg=context_kwarg,
         )
@@ -166,21 +165,37 @@ class Prompt(BaseModel):
         through unchanged so the multi-round-trip flow reaches the client.
 
         Raises:
-            MCPError: If a required argument is missing, with code `INVALID_PARAMS`,
-                or if the prompt function raises it.
+            MCPError: If arguments are missing, unexpected, or fail type validation,
+                with code `INVALID_PARAMS`, or if the prompt function raises it.
             ValueError: If rendering fails.
         """
+        raw_arguments = arguments or {}
+
         # Validate required arguments
         if self.arguments:
             required = {arg.name for arg in self.arguments if arg.required}
-            provided = set(arguments or {})
+            provided = set(raw_arguments)
             missing = required - provided
             if missing:
                 raise MCPError(code=INVALID_PARAMS, message=f"Missing required arguments: {missing}")
 
+        if self.fn_metadata is not None:
+            known = set(self.fn_metadata.arg_model.model_fields) | {
+                field.alias for field in self.fn_metadata.arg_model.model_fields.values() if field.alias
+            }
+            extra = set(raw_arguments) - known
+            if extra:
+                raise MCPError(code=INVALID_PARAMS, message=f"Unexpected arguments: {sorted(extra)}")
+            try:
+                validated_args = self.fn_metadata.validate_arguments(raw_arguments)
+            except ValidationError as exc:
+                raise MCPError(code=INVALID_PARAMS, message=f"Invalid arguments for prompt {self.name}") from exc
+        else:
+            validated_args = raw_arguments
+
         try:
             # Add context to arguments if needed
-            call_args = inject_context(self.fn, arguments or {}, context, self.context_kwarg)
+            call_args = inject_context(self.fn, validated_args, context, self.context_kwarg)
 
             fn = self.fn
             if is_async_callable(fn):

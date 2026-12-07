@@ -62,6 +62,41 @@ class TestRenderPrompt:
         assert exc_info.value.code == INVALID_PARAMS
 
     @pytest.mark.anyio
+    async def test_fn_with_wrong_arg_type_raises_invalid_params(self):
+        def fn(max_words: int) -> str:  # pragma: no cover
+            return f"Summarize in {max_words} words."
+
+        prompt = Prompt.from_function(fn)
+        with pytest.raises(MCPError) as exc_info:
+            await prompt.render({"max_words": "ten"}, Context())
+        assert exc_info.value.code == INVALID_PARAMS
+
+    @pytest.mark.anyio
+    async def test_fn_with_extra_arg_raises_invalid_params(self):
+        def fn(max_words: int) -> str:  # pragma: no cover
+            return f"Summarize in {max_words} words."
+
+        prompt = Prompt.from_function(fn)
+        with pytest.raises(MCPError) as exc_info:
+            await prompt.render({"max_words": "10", "tone": "formal"}, Context())
+        assert exc_info.value.code == INVALID_PARAMS
+
+    @pytest.mark.anyio
+    async def test_validation_error_inside_prompt_body_raises_value_error(self):
+        from pydantic import BaseModel
+
+        class Inner(BaseModel):
+            count: int
+
+        def fn(max_words: int) -> str:
+            Inner.model_validate({"count": "not-an-int"})
+            return str(max_words)  # pragma: no cover
+
+        prompt = Prompt.from_function(fn)
+        with pytest.raises(ValueError, match="Error rendering prompt fn"):
+            await prompt.render({"max_words": "10"}, Context())
+
+    @pytest.mark.anyio
     async def test_fn_returns_message(self):
         async def fn() -> UserMessage:
             return UserMessage(content="Hello, world!")
