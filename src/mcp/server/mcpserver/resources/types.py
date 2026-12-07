@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -177,9 +176,10 @@ class FileResource(Resource):
 
     async def read(self) -> str | bytes:
         """Read the file content."""
+        data = await anyio.to_thread.run_sync(self.path.read_bytes)
         if self.encoding is None:
-            return await anyio.to_thread.run_sync(self.path.read_bytes)
-        return await anyio.to_thread.run_sync(partial(self.path.read_text, encoding=self.encoding))
+            return data
+        return data.decode(self.encoding)
 
 
 class HttpResource(Resource):

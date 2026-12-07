@@ -161,6 +161,15 @@ async def test_explicit_encoding_overrides_default(temp_file: Path):
     assert await resource.read() == "naïve"
 
 
+@pytest.mark.anyio
+async def test_read_text_file_preserves_line_endings(temp_file: Path):
+    """Decoding a text file must not translate CRLF or CR line endings (e.g. inside quoted CSV fields)."""
+    data = b'1,"first\r\nsecond"\r\n2,"third\rfourth"\n'
+    temp_file.write_bytes(data)
+    resource = FileResource(uri=temp_file.as_uri(), path=temp_file, mime_type="text/csv")
+    assert await resource.read() == data.decode("utf-8")
+
+
 def test_relative_path_error():
     with pytest.raises(ValueError, match="Path must be absolute"):
         FileResource(
