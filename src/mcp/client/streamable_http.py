@@ -59,6 +59,7 @@ LAST_EVENT_ID = "last-event-id"
 DEFAULT_RECONNECTION_DELAY_MS = 1000  # 1 second fallback when server doesn't provide retry
 MAX_RECONNECTION_ATTEMPTS = 2  # Max retry attempts before giving up
 DEFAULT_MAX_SSE_EVENT_SIZE = 1024 * 1024
+SSE_COMPLETION_DRAIN_TIMEOUT_SECONDS = 0.1  # Bounded drain for HTTP/1.1 connection reuse
 
 
 class StreamableHTTPError(Exception):
@@ -480,7 +481,8 @@ class StreamableHTTPTransport:
 
         try:
             event_source = EventSource(response, max_event_size=self.max_sse_event_size)
-            async for sse in event_source:  # pragma: no branch
+            sse_iter = aiter(event_source)
+            async for sse in sse_iter:  # pragma: no branch
                 # Track last event ID for potential reconnection
                 if sse.id:
                     last_event_id = sse.id
@@ -495,9 +497,16 @@ class StreamableHTTPTransport:
                     original_request_id=original_request_id,
                     resumption_callback=(ctx.metadata.on_resumption_token_update if ctx.metadata else None),
                 )
-                # If the SSE event indicates completion, like returning response/error
-                # break the loop
+                # If the SSE event indicates completion, like returning response/error,
+                # drain the remaining stream briefly so HTTP/1.1 chunked EOF is consumed
+                # and the underlying TCP connection can be returned to the pool.
                 if is_complete:
+                    with anyio.move_on_after(SSE_COMPLETION_DRAIN_TIMEOUT_SECONDS):
+                        try:
+                            async for _ in sse_iter:
+                                pass
+                        except Exception:  # pragma: lax no cover
+                            logger.debug("Error draining completed SSE stream", exc_info=True)
                     await response.aclose()
                     return  # Normal completion, no reconnect needed
         except httpx2.SSEError as exc:

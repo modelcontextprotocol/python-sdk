@@ -13,6 +13,7 @@ from typing import Any
 import anyio
 import httpx2
 import pytest
+from anyio.abc import SocketAttribute, SocketStream
 from inline_snapshot import snapshot
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
@@ -1279,3 +1280,158 @@ Redirect to http://backend.lan:8000/mcp/ not followed: it would downgrade this H
 The server is likely behind a TLS-terminating proxy whose forwarded headers it does not trust,
 often combined with a trailing-slash difference. Try https://backend.lan:8000/mcp/ instead, or fix the proxy settings.\
 """)
+
+
+@pytest.mark.anyio
+async def test_legacy_sse_post_reuses_tcp_connection() -> None:
+    """Legacy POST SSE responses drain to EOF so HTTP/1.1 keep-alive connections are reused."""
+    accepted_connections = 0
+
+    async def handle_conn(stream: SocketStream) -> None:
+        nonlocal accepted_connections
+        accepted_connections += 1
+        buf = b""
+        async with stream:
+            while True:
+                while b"\r\n\r\n" not in buf:
+                    try:
+                        chunk = await stream.receive(4096)
+                    except anyio.EndOfStream:
+                        return
+                    if not chunk:
+                        return
+                    buf += chunk
+
+                header_bytes, buf = buf.split(b"\r\n\r\n", 1)
+                content_length = 0
+                for line in header_bytes.split(b"\r\n")[1:]:
+                    if line.lower().startswith(b"content-length:"):
+                        content_length = int(line.split(b":", 1)[1].strip())
+
+                while len(buf) < content_length:
+                    chunk = await stream.receive(4096)
+                    if not chunk:
+                        return
+                    buf += chunk
+
+                body = buf[:content_length]
+                buf = buf[content_length:]
+                req = json.loads(body.decode("utf-8"))
+                resp_payload = json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}).encode("utf-8")
+                sse_chunk = b"event: message\r\ndata: " + resp_payload + b"\r\n\r\n"
+                raw_response = (
+                    b"HTTP/1.1 200 OK\r\n"
+                    b"Content-Type: text/event-stream\r\n"
+                    b"Transfer-Encoding: chunked\r\n"
+                    b"Connection: keep-alive\r\n"
+                    b"\r\n"
+                    + f"{len(sse_chunk):x}\r\n".encode("ascii")
+                    + sse_chunk
+                    + b"\r\n0\r\n\r\n"
+                )
+                await stream.send(raw_response)
+
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1", local_port=0)
+    port = listener.extra(SocketAttribute.local_port)
+    url = f"http://127.0.0.1:{port}/mcp"
+
+    with anyio.fail_after(5):
+        async with listener, anyio.create_task_group() as tg:
+            tg.start_soon(listener.serve, handle_conn)
+            transport = StreamableHTTPTransport(url)
+            read_writer, read_reader = create_context_streams[SessionMessage | Exception](10)
+            async with httpx2.AsyncClient(trust_env=False) as http, read_writer, read_reader:
+                for req_id in range(1, 6):
+                    ctx = RequestContext(
+                        client=http,
+                        session_id=None,
+                        session_message=SessionMessage(
+                            JSONRPCRequest(jsonrpc="2.0", id=req_id, method="ping")
+                        ),
+                        metadata=None,
+                        read_stream_writer=read_writer,
+                    )
+                    await transport._handle_post_request(ctx)
+                    received = await read_reader.receive()
+                    assert isinstance(received, SessionMessage)
+                    assert isinstance(received.message, JSONRPCResponse)
+                    assert received.message.id == req_id
+            tg.cancel_scope.cancel()
+
+    assert accepted_connections == 1
+
+
+@pytest.mark.anyio
+async def test_legacy_sse_post_bounded_drain_when_server_keeps_stream_open() -> None:
+    """If a server leaves the SSE stream open after sending the result, the bounded drain does not hang."""
+    stream_closed_by_client = anyio.Event()
+
+    async def handle_conn(stream: SocketStream) -> None:
+        buf = b""
+        async with stream:
+            while b"\r\n\r\n" not in buf:
+                chunk = await stream.receive(4096)
+                if not chunk:
+                    return
+                buf += chunk
+
+            header_bytes, buf = buf.split(b"\r\n\r\n", 1)
+            content_length = 0
+            for line in header_bytes.split(b"\r\n")[1:]:
+                if line.lower().startswith(b"content-length:"):
+                    content_length = int(line.split(b":", 1)[1].strip())
+
+            while len(buf) < content_length:
+                chunk = await stream.receive(4096)
+                if not chunk:
+                    return
+                buf += chunk
+
+            req = json.loads(buf[:content_length].decode("utf-8"))
+            resp_payload = json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}).encode("utf-8")
+            sse_chunk = b"event: message\r\ndata: " + resp_payload + b"\r\n\r\n"
+            # Intentionally omit the terminating `0\r\n\r\n` chunk so the stream stays open.
+            raw_response = (
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: text/event-stream\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"\r\n"
+                + f"{len(sse_chunk):x}\r\n".encode("ascii")
+                + sse_chunk
+                + b"\r\n"
+            )
+            await stream.send(raw_response)
+            try:
+                while await stream.receive(4096):
+                    pass
+            except (anyio.EndOfStream, anyio.ClosedResourceError, OSError):
+                pass
+            finally:
+                stream_closed_by_client.set()
+
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1", local_port=0)
+    port = listener.extra(SocketAttribute.local_port)
+    url = f"http://127.0.0.1:{port}/mcp"
+
+    with anyio.fail_after(3):
+        async with listener, anyio.create_task_group() as tg:
+            tg.start_soon(listener.serve, handle_conn)
+            transport = StreamableHTTPTransport(url)
+            read_writer, read_reader = create_context_streams[SessionMessage | Exception](10)
+            async with httpx2.AsyncClient(trust_env=False) as http, read_writer, read_reader:
+                ctx = RequestContext(
+                    client=http,
+                    session_id=None,
+                    session_message=SessionMessage(
+                        JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+                    ),
+                    metadata=None,
+                    read_stream_writer=read_writer,
+                )
+                await transport._handle_post_request(ctx)
+                received = await read_reader.receive()
+                assert isinstance(received, SessionMessage)
+                assert isinstance(received.message, JSONRPCResponse)
+                assert received.message.id == 1
+            await stream_closed_by_client.wait()
+            tg.cancel_scope.cancel()
