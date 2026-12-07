@@ -1,209 +1,144 @@
-"""ServerSession Module
+"""`ServerSession`: server-to-client requests and notifications.
 
-This module provides the ServerSession class, which manages communication between the
-server and client in the MCP (Model Context Protocol) framework. It is most commonly
-used in MCP servers to interact with the client.
-
-Common usage pattern:
-```
-    async def handle_call_tool(ctx: RequestContext, params: CallToolRequestParams) -> CallToolResult:
-        # Check client capabilities before proceeding
-        if ctx.session.check_client_capability(
-            types.ClientCapabilities(experimental={"advanced_tools": dict()})
-        ):
-            result = await perform_advanced_tool_operation(params.arguments)
-        else:
-            result = await perform_basic_tool_operation(params.arguments)
-        return result
-
-    async def handle_list_prompts(ctx: RequestContext, params) -> ListPromptsResult:
-        if ctx.session.client_params:
-            return ListPromptsResult(prompts=generate_custom_prompts(ctx.session.client_params))
-        return ListPromptsResult(prompts=default_prompts)
-
-    server = Server(name, on_call_tool=handle_call_tool, on_list_prompts=handle_list_prompts)
-```
-
-The ServerSession class is typically used internally by the Server class and should not
-be instantiated directly by users of the MCP framework.
+A per-request proxy built by the kernel for each inbound request. Exposes the
+request-scoped outbound channel and the connection's standalone channel.
+Handlers reach it as `ctx.session` and use the typed helpers (`elicit_form`,
+`send_log_message`, ...) to call back to the client.
 """
 
-from enum import Enum
+import logging
 from typing import Any, TypeVar, overload
 
-import anyio
-import anyio.lowlevel
-from anyio.streams.memory import MemoryObjectReceiveStream
-from pydantic import AnyUrl, TypeAdapter
+import mcp_types as types
+from mcp_types import methods as _methods
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from pydantic import AnyUrl, BaseModel
+from typing_extensions import deprecated
 
-from mcp import types
-from mcp.server.experimental.session_features import ExperimentalServerSessionFeatures
-from mcp.server.models import InitializationOptions
-from mcp.server.validation import validate_sampling_tools, validate_tool_use_result_messages
-from mcp.shared._stream_protocols import ReadStream, WriteStream
-from mcp.shared.exceptions import StatelessModeNotSupported
-from mcp.shared.experimental.tasks.capabilities import check_tasks_capability
-from mcp.shared.experimental.tasks.helpers import RELATED_TASK_METADATA_KEY
-from mcp.shared.message import ServerMessageMetadata, SessionMessage
-from mcp.shared.session import (
-    BaseSession,
-    RequestResponder,
-)
-from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+from mcp.server.connection import Connection, allowed_log_levels
+from mcp.server.validation import validate_sampling_tools, validate_tool_use_result_messages, wants_sampling_tools
+from mcp.shared.dispatcher import CallOptions, DispatchContext, ProgressFnT
+from mcp.shared.exceptions import MCPDeprecationWarning
+from mcp.shared.message import ServerMessageMetadata
 
+__all__ = ["ServerSession"]
 
-class InitializationState(Enum):
-    NotInitialized = 1
-    Initializing = 2
-    Initialized = 3
+logger = logging.getLogger(__name__)
+# `send_log_message`'s `logger` parameter (public API, the spec's logger-name
+# field) shadows the module logger inside that method; this alias keeps it
+# reachable there.
+_logger = logger
+
+ResultT = TypeVar("ResultT", bound=BaseModel)
 
 
-ServerSessionT = TypeVar("ServerSessionT", bound="ServerSession")
+class ServerSession:
+    """Per-request proxy for server-to-client requests and notifications.
 
-ServerRequestResponder = (
-    RequestResponder[types.ClientRequest, types.ServerResult] | types.ClientNotification | Exception
-)
-
-
-class ServerSession(
-    BaseSession[
-        types.ServerRequest,
-        types.ServerNotification,
-        types.ServerResult,
-        types.ClientRequest,
-        types.ClientNotification,
-    ]
-):
-    _initialized: InitializationState = InitializationState.NotInitialized
-    _client_params: types.InitializeRequestParams | None = None
-    _experimental_features: ExperimentalServerSessionFeatures | None = None
+    Built once per inbound request by the kernel's `_make_context`. Holds two
+    `Outbound` channels: the request-scoped one (the per-request
+    `DispatchContext`, which on streamable HTTP routes onto the originating
+    POST's response stream) and the connection's standalone channel
+    (`connection.outbound`). `related_request_id` on the public methods is the
+    selector — present means request-scoped, absent means standalone — and
+    never crosses the `Outbound` Protocol.
+    """
 
     def __init__(
         self,
-        read_stream: ReadStream[SessionMessage | Exception],
-        write_stream: WriteStream[SessionMessage],
-        init_options: InitializationOptions,
-        stateless: bool = False,
+        request_outbound: DispatchContext[Any],
+        connection: Connection,
+        *,
+        request_meta: types.RequestParamsMeta | None = None,
     ) -> None:
-        super().__init__(read_stream, write_stream)
-        self._stateless = stateless
-        self._initialization_state = (
-            InitializationState.Initialized if stateless else InitializationState.NotInitialized
-        )
-
-        self._init_options = init_options
-        self._incoming_message_stream_writer, self._incoming_message_stream_reader = anyio.create_memory_object_stream[
-            ServerRequestResponder
-        ](0)
-        self._exit_stack.push_async_callback(lambda: self._incoming_message_stream_reader.aclose())
-
-    @property
-    def _receive_request_adapter(self) -> TypeAdapter[types.ClientRequest]:
-        return types.client_request_adapter
-
-    @property
-    def _receive_notification_adapter(self) -> TypeAdapter[types.ClientNotification]:
-        return types.client_notification_adapter
+        self._request_outbound = request_outbound
+        self._connection = connection
+        # The per-request log-delivery contract, fixed at construction: on
+        # 2026-07-28+ the inbound request's `_meta` log-level opt-in decides
+        # which `notifications/message` levels may be sent for this request
+        # (and they ride this request's stream only); on handshake versions
+        # every level may be sent (`logging/setLevel`-era semantics).
+        self._log_is_request_scoped = connection.protocol_version in MODERN_PROTOCOL_VERSIONS
+        self._allowed_log_levels = allowed_log_levels(connection.protocol_version, request_meta)
 
     @property
     def client_params(self) -> types.InitializeRequestParams | None:
-        return self._client_params
+        """The client's `initialize` request params; `None` when no client info was supplied."""
+        return self._connection.client_params
 
     @property
-    def experimental(self) -> ExperimentalServerSessionFeatures:
-        """Experimental APIs for server→client task operations.
+    def client_capabilities(self) -> types.ClientCapabilities | None:
+        """The capabilities the client declared; `None` when none were declared.
 
-        WARNING: These APIs are experimental and may change without notice.
+        Prefer this over `client_params.capabilities`: on 2026-07-28+ the
+        request envelope declares capabilities while client info stays
+        optional, so capabilities can be present without `client_params`.
         """
-        if self._experimental_features is None:
-            self._experimental_features = ExperimentalServerSessionFeatures(self)
-        return self._experimental_features
+        return self._connection.client_capabilities
+
+    @property
+    def can_send_request(self) -> bool:
+        """Whether this request's channel can currently deliver a server-initiated request."""
+        return self._request_outbound.can_send_request
+
+    @property
+    def protocol_version(self) -> str:
+        """The protocol version this connection speaks.
+
+        Populated at `Connection` construction and overwritten once the
+        handshake commits on the loop path; never `None`.
+        """
+        return self._connection.protocol_version
+
+    async def send_request(
+        self,
+        request: types.ServerRequest,
+        result_type: type[ResultT],
+        request_read_timeout_seconds: float | None = None,
+        metadata: ServerMessageMetadata | None = None,
+        progress_callback: ProgressFnT | None = None,
+    ) -> ResultT:
+        """Send a typed server-to-client request and validate the result.
+
+        Raises:
+            MCPError: The peer responded with an error.
+            NoBackChannelError: The connection has no back-channel for
+                server-initiated requests (raised by the held `Outbound`).
+            pydantic.ValidationError: The peer's result does not match `result_type`.
+        """
+        related = metadata.related_request_id if metadata is not None else None
+        channel = self._request_outbound if related is not None else self._connection.outbound
+        data = request.model_dump(by_alias=True, mode="json", exclude_none=True)
+        opts: CallOptions = {}
+        if request_read_timeout_seconds is not None:
+            opts["timeout"] = request_read_timeout_seconds
+        if progress_callback is not None:
+            opts["on_progress"] = progress_callback
+        result = await channel.send_raw_request(data["method"], data.get("params"), opts or None)
+        try:
+            _methods.validate_client_result(request.method, self.protocol_version, result)
+        except KeyError:
+            pass
+        return result_type.model_validate(result, by_name=False)
+
+    async def send_notification(
+        self,
+        notification: types.ServerNotification,
+        related_request_id: types.RequestId | None = None,
+    ) -> None:
+        """Send a typed server-to-client notification."""
+        await self._notify(notification, request_scoped=related_request_id is not None)
+
+    async def _notify(self, notification: types.ServerNotification, *, request_scoped: bool) -> None:
+        channel = self._request_outbound if request_scoped else self._connection.outbound
+        data = notification.model_dump(by_alias=True, mode="json", exclude_none=True)
+        await channel.notify(data["method"], data.get("params"))
 
     def check_client_capability(self, capability: types.ClientCapabilities) -> bool:
         """Check if the client supports a specific capability."""
-        if self._client_params is None:  # pragma: lax no cover
-            return False
+        return self._connection.check_capability(capability)
 
-        client_caps = self._client_params.capabilities
-
-        if capability.roots is not None:  # pragma: lax no cover
-            if client_caps.roots is None:
-                return False
-            if capability.roots.list_changed and not client_caps.roots.list_changed:
-                return False
-
-        if capability.sampling is not None:  # pragma: lax no cover
-            if client_caps.sampling is None:
-                return False
-            if capability.sampling.context is not None and client_caps.sampling.context is None:
-                return False
-            if capability.sampling.tools is not None and client_caps.sampling.tools is None:
-                return False
-
-        if capability.elicitation is not None and client_caps.elicitation is None:  # pragma: lax no cover
-            return False
-
-        if capability.experimental is not None:  # pragma: lax no cover
-            if client_caps.experimental is None:
-                return False
-            for exp_key, exp_value in capability.experimental.items():
-                if exp_key not in client_caps.experimental or client_caps.experimental[exp_key] != exp_value:
-                    return False
-
-        if capability.tasks is not None:  # pragma: lax no cover
-            if client_caps.tasks is None:
-                return False
-            if not check_tasks_capability(capability.tasks, client_caps.tasks):
-                return False
-
-        return True
-
-    async def _receive_loop(self) -> None:
-        async with self._incoming_message_stream_writer:
-            await super()._receive_loop()
-
-    async def _received_request(self, responder: RequestResponder[types.ClientRequest, types.ServerResult]):
-        match responder.request:
-            case types.InitializeRequest(params=params):
-                requested_version = params.protocol_version
-                self._initialization_state = InitializationState.Initializing
-                self._client_params = params
-                with responder:
-                    await responder.respond(
-                        types.InitializeResult(
-                            protocol_version=requested_version
-                            if requested_version in SUPPORTED_PROTOCOL_VERSIONS
-                            else types.LATEST_PROTOCOL_VERSION,
-                            capabilities=self._init_options.capabilities,
-                            server_info=types.Implementation(
-                                name=self._init_options.server_name,
-                                title=self._init_options.title,
-                                description=self._init_options.description,
-                                version=self._init_options.server_version,
-                                website_url=self._init_options.website_url,
-                                icons=self._init_options.icons,
-                            ),
-                            instructions=self._init_options.instructions,
-                        )
-                    )
-                self._initialization_state = InitializationState.Initialized
-            case types.PingRequest():
-                # Ping requests are allowed at any time
-                pass
-            case _:
-                if self._initialization_state != InitializationState.Initialized:
-                    raise RuntimeError("Received request before initialization was complete")
-
-    async def _received_notification(self, notification: types.ClientNotification) -> None:
-        # Need this to avoid ASYNC910
-        await anyio.lowlevel.checkpoint()
-        match notification:
-            case types.InitializedNotification():
-                self._initialization_state = InitializationState.Initialized
-            case _:
-                if self._initialization_state != InitializationState.Initialized:  # pragma: no cover
-                    raise RuntimeError("Received notification before initialization was complete")
-
+    @deprecated("The logging capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
     async def send_log_message(
         self,
         level: types.LoggingLevel,
@@ -211,8 +146,20 @@ class ServerSession(
         logger: str | None = None,
         related_request_id: types.RequestId | None = None,
     ) -> None:
-        """Send a log message notification."""
-        await self.send_notification(
+        """Send a log message notification.
+
+        On 2026-07-28+ delivery is a per-request opt-in: nothing is sent
+        unless this request's `_meta` carried the reserved log-level key, and
+        entries below the requested level are dropped (debug-logged). What is
+        sent rides this request's stream regardless of `related_request_id` -
+        the spec forbids `notifications/message` on any stream but the one
+        carrying the response. Handshake versions send unconditionally on the
+        channel `related_request_id` selects, as before.
+        """
+        if level not in self._allowed_log_levels:
+            _logger.debug("dropped notifications/message at %r: not opted in at that level on this request", level)
+            return
+        await self._notify(
             types.LoggingMessageNotification(
                 params=types.LoggingMessageNotificationParams(
                     level=level,
@@ -220,10 +167,10 @@ class ServerSession(
                     logger=logger,
                 ),
             ),
-            related_request_id,
+            request_scoped=self._log_is_request_scoped or related_request_id is not None,
         )
 
-    async def send_resource_updated(self, uri: str | AnyUrl) -> None:  # pragma: no cover
+    async def send_resource_updated(self, uri: str | AnyUrl) -> None:
         """Send a resource updated notification."""
         await self.send_notification(
             types.ResourceUpdatedNotification(
@@ -232,6 +179,7 @@ class ServerSession(
         )
 
     @overload
+    @deprecated("The sampling capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
     async def create_message(
         self,
         messages: list[types.SamplingMessage],
@@ -244,13 +192,14 @@ class ServerSession(
         metadata: dict[str, Any] | None = None,
         model_preferences: types.ModelPreferences | None = None,
         tools: None = None,
-        tool_choice: types.ToolChoice | None = None,
+        tool_choice: None = None,
         related_request_id: types.RequestId | None = None,
     ) -> types.CreateMessageResult:
-        """Overload: Without tools, returns single content."""
+        """Overload: Without tools or tool_choice, returns single content."""
         ...
 
     @overload
+    @deprecated("The sampling capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
     async def create_message(
         self,
         messages: list[types.SamplingMessage],
@@ -269,6 +218,27 @@ class ServerSession(
         """Overload: With tools, returns array-capable content."""
         ...
 
+    @overload
+    @deprecated("The sampling capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
+    async def create_message(
+        self,
+        messages: list[types.SamplingMessage],
+        *,
+        max_tokens: int,
+        system_prompt: str | None = None,
+        include_context: types.IncludeContext | None = None,
+        temperature: float | None = None,
+        stop_sequences: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        model_preferences: types.ModelPreferences | None = None,
+        tools: list[types.Tool] | None = None,
+        tool_choice: types.ToolChoice,
+        related_request_id: types.RequestId | None = None,
+    ) -> types.CreateMessageResultWithTools:
+        """Overload: With tool_choice, returns array-capable content."""
+        ...
+
+    @deprecated("The sampling capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
     async def create_message(
         self,
         messages: list[types.SamplingMessage],
@@ -309,12 +279,10 @@ class ServerSession(
         Raises:
             MCPError: If tools are provided but client doesn't support them.
             ValueError: If tool_use or tool_result message structure is invalid.
-            StatelessModeNotSupported: If called in stateless HTTP mode.
+            NoBackChannelError: The connection has no back-channel for
+                server-initiated requests.
         """
-        if self._stateless:
-            raise StatelessModeNotSupported(method="sampling")
-        client_caps = self._client_params.capabilities if self._client_params else None
-        validate_sampling_tools(client_caps, tools, tool_choice)
+        validate_sampling_tools(self.client_capabilities, tools, tool_choice)
         validate_tool_use_result_messages(messages)
 
         request = types.CreateMessageRequest(
@@ -333,8 +301,7 @@ class ServerSession(
         )
         metadata_obj = ServerMessageMetadata(related_request_id=related_request_id)
 
-        # Use different result types based on whether tools are provided
-        if tools is not None:
+        if wants_sampling_tools(tools, tool_choice):
             return await self.send_request(
                 request=request,
                 result_type=types.CreateMessageResultWithTools,
@@ -346,10 +313,14 @@ class ServerSession(
             metadata=metadata_obj,
         )
 
+    @deprecated("The roots capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
     async def list_roots(self) -> types.ListRootsResult:
-        """Send a roots/list request."""
-        if self._stateless:
-            raise StatelessModeNotSupported(method="list_roots")
+        """Send a roots/list request.
+
+        Raises:
+            NoBackChannelError: The connection has no back-channel for
+                server-initiated requests.
+        """
         return await self.send_request(
             types.ListRootsRequest(),
             types.ListRootsResult,
@@ -394,10 +365,9 @@ class ServerSession(
             The client's response with form data.
 
         Raises:
-            StatelessModeNotSupported: If called in stateless HTTP mode.
+            NoBackChannelError: The connection has no back-channel for
+                server-initiated requests.
         """
-        if self._stateless:
-            raise StatelessModeNotSupported(method="elicitation")
         return await self.send_request(
             types.ElicitRequest(
                 params=types.ElicitRequestFormParams(
@@ -431,10 +401,9 @@ class ServerSession(
             The client's response indicating acceptance, decline, or cancellation.
 
         Raises:
-            StatelessModeNotSupported: If called in stateless HTTP mode.
+            NoBackChannelError: The connection has no back-channel for
+                server-initiated requests.
         """
-        if self._stateless:
-            raise StatelessModeNotSupported(method="elicitation")
         return await self.send_request(
             types.ElicitRequest(
                 params=types.ElicitRequestURLParams(
@@ -447,12 +416,22 @@ class ServerSession(
             metadata=ServerMessageMetadata(related_request_id=related_request_id),
         )
 
-    async def send_ping(self) -> types.EmptyResult:  # pragma: no cover
+    async def send_ping(self) -> types.EmptyResult:
         """Send a ping request."""
         return await self.send_request(
             types.PingRequest(),
             types.EmptyResult,
         )
+
+    async def report_progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
+        """Report progress for the inbound request this session is scoped to.
+
+        A no-op when the caller did not request progress. Dispatcher-agnostic:
+        on JSON-RPC the held `DispatchContext` emits ``notifications/progress``
+        against the caller's token; on the in-process direct dispatcher it
+        invokes the caller's callback directly.
+        """
+        await self._request_outbound.progress(progress, total, message)
 
     async def send_progress_notification(
         self,
@@ -479,11 +458,11 @@ class ServerSession(
         """Send a resource list changed notification."""
         await self.send_notification(types.ResourceListChangedNotification())
 
-    async def send_tool_list_changed(self) -> None:  # pragma: no cover
+    async def send_tool_list_changed(self) -> None:
         """Send a tool list changed notification."""
         await self.send_notification(types.ToolListChangedNotification())
 
-    async def send_prompt_list_changed(self) -> None:  # pragma: no cover
+    async def send_prompt_list_changed(self) -> None:
         """Send a prompt list changed notification."""
         await self.send_notification(types.PromptListChangedNotification())
 
@@ -508,185 +487,3 @@ class ServerSession(
             ),
             related_request_id,
         )
-
-    def _build_elicit_form_request(
-        self,
-        message: str,
-        requested_schema: types.ElicitRequestedSchema,
-        related_task_id: str | None = None,
-        task: types.TaskMetadata | None = None,
-    ) -> types.JSONRPCRequest:
-        """Build a form mode elicitation request without sending it.
-
-        Args:
-            message: The message to present to the user
-            requested_schema: Schema defining the expected response structure
-            related_task_id: If provided, adds io.modelcontextprotocol/related-task metadata
-            task: If provided, makes this a task-augmented request
-
-        Returns:
-            A JSONRPCRequest ready to be sent or queued
-        """
-        params = types.ElicitRequestFormParams(
-            message=message,
-            requested_schema=requested_schema,
-            task=task,
-        )
-        params_data = params.model_dump(by_alias=True, mode="json", exclude_none=True)
-
-        # Add related-task metadata if associated with a parent task
-        if related_task_id is not None:
-            # Defensive: model_dump() never includes _meta, but guard against future changes
-            if "_meta" not in params_data:  # pragma: no branch
-                params_data["_meta"] = {}
-            params_data["_meta"][RELATED_TASK_METADATA_KEY] = types.RelatedTaskMetadata(
-                task_id=related_task_id
-            ).model_dump(by_alias=True)
-
-        request_id = f"task-{related_task_id}-{id(params)}" if related_task_id else self._request_id
-        if related_task_id is None:
-            self._request_id += 1
-
-        return types.JSONRPCRequest(
-            jsonrpc="2.0",
-            id=request_id,
-            method="elicitation/create",
-            params=params_data,
-        )
-
-    def _build_elicit_url_request(
-        self,
-        message: str,
-        url: str,
-        elicitation_id: str,
-        related_task_id: str | None = None,
-    ) -> types.JSONRPCRequest:
-        """Build a URL mode elicitation request without sending it.
-
-        Args:
-            message: Human-readable explanation of why the interaction is needed
-            url: The URL the user should navigate to
-            elicitation_id: Unique identifier for tracking this elicitation
-            related_task_id: If provided, adds io.modelcontextprotocol/related-task metadata
-
-        Returns:
-            A JSONRPCRequest ready to be sent or queued
-        """
-        params = types.ElicitRequestURLParams(
-            message=message,
-            url=url,
-            elicitation_id=elicitation_id,
-        )
-        params_data = params.model_dump(by_alias=True, mode="json", exclude_none=True)
-
-        # Add related-task metadata if associated with a parent task
-        if related_task_id is not None:
-            # Defensive: model_dump() never includes _meta, but guard against future changes
-            if "_meta" not in params_data:  # pragma: no branch
-                params_data["_meta"] = {}
-            params_data["_meta"][RELATED_TASK_METADATA_KEY] = types.RelatedTaskMetadata(
-                task_id=related_task_id
-            ).model_dump(by_alias=True)
-
-        request_id = f"task-{related_task_id}-{id(params)}" if related_task_id else self._request_id
-        if related_task_id is None:
-            self._request_id += 1
-
-        return types.JSONRPCRequest(
-            jsonrpc="2.0",
-            id=request_id,
-            method="elicitation/create",
-            params=params_data,
-        )
-
-    def _build_create_message_request(
-        self,
-        messages: list[types.SamplingMessage],
-        *,
-        max_tokens: int,
-        system_prompt: str | None = None,
-        include_context: types.IncludeContext | None = None,
-        temperature: float | None = None,
-        stop_sequences: list[str] | None = None,
-        metadata: dict[str, Any] | None = None,
-        model_preferences: types.ModelPreferences | None = None,
-        tools: list[types.Tool] | None = None,
-        tool_choice: types.ToolChoice | None = None,
-        related_task_id: str | None = None,
-        task: types.TaskMetadata | None = None,
-    ) -> types.JSONRPCRequest:
-        """Build a sampling/createMessage request without sending it.
-
-        Args:
-            messages: The conversation messages to send
-            max_tokens: Maximum number of tokens to generate
-            system_prompt: Optional system prompt
-            include_context: Optional context inclusion setting
-            temperature: Optional sampling temperature
-            stop_sequences: Optional stop sequences
-            metadata: Optional metadata to pass through to the LLM provider
-            model_preferences: Optional model selection preferences
-            tools: Optional list of tools the LLM can use during sampling
-            tool_choice: Optional control over tool usage behavior
-            related_task_id: If provided, adds io.modelcontextprotocol/related-task metadata
-            task: If provided, makes this a task-augmented request
-
-        Returns:
-            A JSONRPCRequest ready to be sent or queued
-        """
-        params = types.CreateMessageRequestParams(
-            messages=messages,
-            system_prompt=system_prompt,
-            include_context=include_context,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            stop_sequences=stop_sequences,
-            metadata=metadata,
-            model_preferences=model_preferences,
-            tools=tools,
-            tool_choice=tool_choice,
-            task=task,
-        )
-        params_data = params.model_dump(by_alias=True, mode="json", exclude_none=True)
-
-        # Add related-task metadata if associated with a parent task
-        if related_task_id is not None:
-            # Defensive: model_dump() never includes _meta, but guard against future changes
-            if "_meta" not in params_data:  # pragma: no branch
-                params_data["_meta"] = {}
-            params_data["_meta"][RELATED_TASK_METADATA_KEY] = types.RelatedTaskMetadata(
-                task_id=related_task_id
-            ).model_dump(by_alias=True)
-
-        request_id = f"task-{related_task_id}-{id(params)}" if related_task_id else self._request_id
-        if related_task_id is None:
-            self._request_id += 1
-
-        return types.JSONRPCRequest(
-            jsonrpc="2.0",
-            id=request_id,
-            method="sampling/createMessage",
-            params=params_data,
-        )
-
-    async def send_message(self, message: SessionMessage) -> None:
-        """Send a raw session message.
-
-        This is primarily used by TaskResultHandler to deliver queued messages
-        (elicitation/sampling requests) to the client during task execution.
-
-        WARNING: This is a low-level experimental method that may change without
-        notice. Prefer using higher-level methods like send_notification() or
-        send_request() for normal operations.
-
-        Args:
-            message: The session message to send
-        """
-        await self._write_stream.send(message)
-
-    async def _handle_incoming(self, req: ServerRequestResponder) -> None:
-        await self._incoming_message_stream_writer.send(req)
-
-    @property
-    def incoming_messages(self) -> MemoryObjectReceiveStream[ServerRequestResponder]:
-        return self._incoming_message_stream_reader
