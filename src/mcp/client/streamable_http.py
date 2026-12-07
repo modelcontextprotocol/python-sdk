@@ -595,9 +595,7 @@ class StreamableHTTPTransport:
                     if sse.data:
                         received_data = True
 
-                # Stream ended without response - reset counter only if we received
-                # actual message data (not just priming events), otherwise increment
-                # to prevent infinite reconnection loops when the server always drops.
+                # Only a reconnect that delivered data earns a fresh budget (#2393).
                 next_attempt = 0 if received_data else attempt + 1
                 logger.info("SSE stream disconnected, reconnecting...")
                 await self._handle_reconnection(ctx, reconnect_last_event_id, reconnect_retry_ms, next_attempt)

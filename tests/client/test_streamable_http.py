@@ -389,37 +389,6 @@ async def test_non_sse_reconnection_response_retries_before_failing_the_request(
     assert seen == ["POST", "GET", "GET"]
 
 
-@pytest.mark.anyio
-async def test_priming_only_reconnects_exhaust_the_budget_and_resolve_the_request_with_an_error() -> None:
-    """SDK-defined: a reconnect that delivers only a priming event spends the reconnection budget.
-
-    The raw peer primes every stream with a fresh id and never answers, which a typed server can only do
-    with a handler that never returns.
-    """
-    seen: list[tuple[str, str | None]] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        seen.append((request.method, request.headers.get("last-event-id")))
-        return httpx2.Response(
-            200, content=f"id: evt-{len(seen)}\nretry: 0\n\n".encode(), headers={"content-type": "text/event-stream"}
-        )
-
-    with anyio.fail_after(5):
-        async with (
-            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
-            streamable_http_client("http://test/mcp", http_client=http) as (read, write),
-        ):
-            await write.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="tools/call", params={})))
-            reply = await read.receive()
-
-    assert isinstance(reply, SessionMessage)
-    assert isinstance(reply.message, JSONRPCError)
-    assert reply.message.id == 1
-    assert reply.message.error.code == CONNECTION_CLOSED
-    assert reply.message.error.message == snapshot("SSE stream ended and reconnection attempts were exhausted")
-    assert seen == [("POST", None), ("GET", "evt-1"), ("GET", "evt-2")]
-
-
 @pytest.mark.parametrize(
     ("raw", "expected", "wrapped"),
     [

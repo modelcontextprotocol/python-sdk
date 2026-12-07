@@ -9,6 +9,7 @@ from __future__ import annotations as _annotations
 import json
 import logging
 import time
+from collections import defaultdict
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -23,7 +24,9 @@ import mcp_types as types
 import pytest
 from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from httpx2 import ServerSentEvent
+from inline_snapshot import snapshot
 from mcp_types import (
+    CONNECTION_CLOSED,
     DEFAULT_NEGOTIATED_VERSION,
     INVALID_PARAMS,
     INVALID_REQUEST,
@@ -2105,6 +2108,53 @@ async def test_streamable_http_multiple_reconnections() -> None:
             f"Expected 8 resumption tokens (4 priming + 3 notifs + 1 response), "
             f"got {len(resumption_tokens)}: {resumption_tokens}"
         )
+
+
+@pytest.mark.anyio
+async def test_close_sse_stream_polling_without_messages_fails_the_call_on_the_third_close() -> None:
+    """SDK-defined: a reconnect that delivers only a priming event spends the reconnection budget.
+
+    So a tool that polls with `close_sse_stream()` and sends nothing between closes is cut off on its third close.
+    """
+    resumption_tokens: list[str] = []
+    # milestones[n] fires when the client holds n priming tokens: the POST's, then one per reconnect.
+    milestones: defaultdict[int, anyio.Event] = defaultdict(anyio.Event)
+
+    async def on_resumption_token(token: str) -> None:
+        resumption_tokens.append(token)
+        milestones[len(resumption_tokens)].set()
+
+    async def handle_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        assert params.name == "silent_poll_tool"
+        for n in (1, 2, 3):
+            # Once the client holds this connection's priming token, the close severs a live connection.
+            with anyio.fail_after(5):
+                await milestones[n].wait()
+            assert ctx.close_sse_stream is not None
+            await ctx.close_sse_stream()
+        return CallToolResult(content=[TextContent(text="Completed 3 polls")])
+
+    server = Server("silent_poll_server", on_call_tool=handle_call_tool)
+
+    async with (
+        # retry_interval is nonzero so each dying connection unwinds before its replacement registers.
+        running_app(event_store=SimpleEventStore(), retry_interval=50, server=server) as app,
+        make_client(app) as http_client,
+        streamable_http_client(f"{BASE_URL}/mcp", http_client=http_client) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as session,
+    ):
+        await session.initialize()
+        with anyio.fail_after(5), pytest.raises(MCPError) as exc_info:
+            await session.send_request(
+                types.CallToolRequest(params=types.CallToolRequestParams(name="silent_poll_tool", arguments={})),
+                types.CallToolResult,
+                metadata=ClientMessageMetadata(on_resumption_token_update=on_resumption_token),
+            )
+
+    assert exc_info.value.error.code == CONNECTION_CLOSED
+    assert exc_info.value.error.message == snapshot("SSE stream ended and reconnection attempts were exhausted")
+    # The POST's priming token plus one per reconnect: two reconnects, then the client gave up.
+    assert len(resumption_tokens) == 3
 
 
 @pytest.mark.anyio
