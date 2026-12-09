@@ -8,10 +8,27 @@ from typing import Any
 
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract, inject
+from opentelemetry.propagators.textmap import Getter
 from opentelemetry.trace import SpanKind, get_current_span, get_tracer
 from opentelemetry.trace.span import Span
 
 _tracer = get_tracer("mcp-python-sdk")
+
+
+class _StringOnlyGetter(Getter[Mapping[str, Any]]):
+    """Carrier getter that only exposes string values.
+
+    `_meta` is arbitrary JSON from the peer. The default propagators call string methods on whatever they read, so a
+    non-string value under a key such as `baggage` raises out of `extract()`. Hiding non-string values keeps a
+    malformed sibling key from discarding a valid `traceparent`.
+    """
+
+    def get(self, carrier: Mapping[str, Any], key: str) -> list[str] | None:
+        value = carrier.get(key)
+        return [value] if isinstance(value, str) else None
+
+    def keys(self, carrier: Mapping[str, Any]) -> list[str]:
+        return [key for key, value in carrier.items() if isinstance(value, str)]
 
 
 @contextmanager
@@ -52,7 +69,7 @@ def extract_trace_context(meta: Mapping[str, Any] | None) -> Context | None:
     if not meta:
         return None
     try:
-        ctx = extract(meta)
+        ctx = extract(meta, getter=_StringOnlyGetter())
     except (ValueError, TypeError):
         return None
     if not get_current_span(ctx).get_span_context().is_valid:

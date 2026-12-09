@@ -3,7 +3,8 @@ from __future__ import annotations
 import mcp_types as types
 import pytest
 from logfire.testing import CaptureLogfire
-from opentelemetry.trace import StatusCode
+from opentelemetry import baggage
+from opentelemetry.trace import StatusCode, get_current_span
 
 from mcp.client.client import Client
 from mcp.server import Server, ServerRequestContext
@@ -17,6 +18,34 @@ pytestmark = pytest.mark.anyio
 def test_extract_trace_context_degrades_to_no_parent_on_malformed_traceparent() -> None:
     """A non-string `traceparent` makes `extract()` raise; the helper must return `None`, not propagate."""
     assert extract_trace_context({"traceparent": 123}) is None
+
+
+_VALID_TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+
+@pytest.mark.parametrize("baggage", [-1, True, [123], None, {"a": 1}])
+def test_extract_trace_context_ignores_non_string_baggage(baggage: object) -> None:
+    """Non-string `baggage` must not raise out of the helper (it used to fail requests with -32603)."""
+    assert extract_trace_context({"baggage": baggage}) is None
+
+
+@pytest.mark.parametrize("baggage", [-1, True, [123]])
+def test_extract_trace_context_keeps_valid_traceparent_next_to_non_string_baggage(baggage: object) -> None:
+    """A malformed sibling key must not discard a valid `traceparent`."""
+    ctx = extract_trace_context({"traceparent": _VALID_TRACEPARENT, "baggage": baggage})
+
+    assert ctx is not None
+    span_context = get_current_span(ctx).get_span_context()
+    assert span_context.is_valid
+    assert format(span_context.trace_id, "032x") == "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+def test_extract_trace_context_still_reads_valid_traceparent_and_baggage() -> None:
+    ctx = extract_trace_context({"traceparent": _VALID_TRACEPARENT, "baggage": "user=alice"})
+
+    assert ctx is not None
+    assert get_current_span(ctx).get_span_context().is_valid
+    assert baggage.get_baggage("user", ctx) == "alice"
 
 
 async def test_client_and_server_spans(capfire: CaptureLogfire):
