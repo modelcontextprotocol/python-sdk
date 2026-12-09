@@ -16,7 +16,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import math
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import KW_ONLY, dataclass, replace
 from functools import cached_property, partial
@@ -112,10 +112,10 @@ def _check_finite_floats(obj: Any) -> None:
     if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
         raise ValueError(f"Tool result contains non-finite float ({obj!r}), which is not valid JSON.")
     if isinstance(obj, dict):
-        for v in obj.values():
+        for v in cast(dict[Any, Any], obj).values():
             _check_finite_floats(v)
     elif isinstance(obj, list | tuple | set | frozenset):
-        for v in obj:
+        for v in cast(Iterable[Any], obj):
             _check_finite_floats(v)
     elif isinstance(obj, BaseModel):
         _check_finite_floats(obj.model_dump(mode="python"))

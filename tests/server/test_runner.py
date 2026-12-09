@@ -2156,7 +2156,7 @@ def test_dump_result_rejects_non_finite_floats_and_allows_finite():
         {"x": frozenset({float("inf")})},
         {"nested": _Nested(value=float("nan"))},
         _BadComputed(),
-        _ExtraModel(extra_nan=float("nan")),
+        _ExtraModel.model_validate({"extra_nan": float("nan")}),
     ):
         with pytest.raises(ValueError, match="non-finite float"):
             _dump_result(bad)
