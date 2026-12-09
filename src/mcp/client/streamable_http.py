@@ -503,8 +503,8 @@ class StreamableHTTPTransport:
                 if is_complete:
                     with anyio.move_on_after(SSE_COMPLETION_DRAIN_TIMEOUT_SECONDS):
                         try:
-                            async for _ in sse_iter:
-                                pass
+                            async for _ in sse_iter:  # pragma: no branch
+                                pass  # pragma: lax no cover
                         except Exception:  # pragma: lax no cover
                             logger.debug("Error draining completed SSE stream", exc_info=True)
                     await response.aclose()

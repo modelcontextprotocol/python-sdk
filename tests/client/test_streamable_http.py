@@ -1290,32 +1290,15 @@ async def test_legacy_sse_post_reuses_tcp_connection() -> None:
     async def handle_conn(stream: SocketStream) -> None:
         nonlocal accepted_connections
         accepted_connections += 1
-        buf = b""
         async with stream:
             while True:
-                while b"\r\n\r\n" not in buf:
-                    try:
-                        chunk = await stream.receive(4096)
-                    except anyio.EndOfStream:
-                        return
-                    if not chunk:
-                        return
-                    buf += chunk
-
-                header_bytes, buf = buf.split(b"\r\n\r\n", 1)
-                content_length = 0
-                for line in header_bytes.split(b"\r\n")[1:]:
-                    if line.lower().startswith(b"content-length:"):
-                        content_length = int(line.split(b":", 1)[1].strip())
-
-                while len(buf) < content_length:
-                    chunk = await stream.receive(4096)
-                    if not chunk:
-                        return
-                    buf += chunk
-
-                body = buf[:content_length]
-                buf = buf[content_length:]
+                buf = b""
+                try:
+                    while b"\r\n\r\n" not in buf or not buf.split(b"\r\n\r\n", 1)[1]:
+                        buf += await stream.receive(65536)
+                except anyio.EndOfStream:
+                    return
+                _, body = buf.split(b"\r\n\r\n", 1)
                 req = json.loads(body.decode("utf-8"))
                 resp_payload = json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}).encode("utf-8")
                 sse_chunk = b"event: message\r\ndata: " + resp_payload + b"\r\n\r\n"
@@ -1324,10 +1307,7 @@ async def test_legacy_sse_post_reuses_tcp_connection() -> None:
                     b"Content-Type: text/event-stream\r\n"
                     b"Transfer-Encoding: chunked\r\n"
                     b"Connection: keep-alive\r\n"
-                    b"\r\n"
-                    + f"{len(sse_chunk):x}\r\n".encode("ascii")
-                    + sse_chunk
-                    + b"\r\n0\r\n\r\n"
+                    b"\r\n" + f"{len(sse_chunk):x}\r\n".encode("ascii") + sse_chunk + b"\r\n0\r\n\r\n"
                 )
                 await stream.send(raw_response)
 
@@ -1345,9 +1325,7 @@ async def test_legacy_sse_post_reuses_tcp_connection() -> None:
                     ctx = RequestContext(
                         client=http,
                         session_id=None,
-                        session_message=SessionMessage(
-                            JSONRPCRequest(jsonrpc="2.0", id=req_id, method="ping")
-                        ),
+                        session_message=SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=req_id, method="ping")),
                         metadata=None,
                         read_stream_writer=read_writer,
                     )
@@ -1367,27 +1345,12 @@ async def test_legacy_sse_post_bounded_drain_when_server_keeps_stream_open() -> 
     stream_closed_by_client = anyio.Event()
 
     async def handle_conn(stream: SocketStream) -> None:
-        buf = b""
         async with stream:
-            while b"\r\n\r\n" not in buf:
-                chunk = await stream.receive(4096)
-                if not chunk:
-                    return
-                buf += chunk
-
-            header_bytes, buf = buf.split(b"\r\n\r\n", 1)
-            content_length = 0
-            for line in header_bytes.split(b"\r\n")[1:]:
-                if line.lower().startswith(b"content-length:"):
-                    content_length = int(line.split(b":", 1)[1].strip())
-
-            while len(buf) < content_length:
-                chunk = await stream.receive(4096)
-                if not chunk:
-                    return
-                buf += chunk
-
-            req = json.loads(buf[:content_length].decode("utf-8"))
+            buf = b""
+            while b"\r\n\r\n" not in buf or not buf.split(b"\r\n\r\n", 1)[1]:
+                buf += await stream.receive(65536)
+            _, body = buf.split(b"\r\n\r\n", 1)
+            req = json.loads(body.decode("utf-8"))
             resp_payload = json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}).encode("utf-8")
             sse_chunk = b"event: message\r\ndata: " + resp_payload + b"\r\n\r\n"
             # Intentionally omit the terminating `0\r\n\r\n` chunk so the stream stays open.
@@ -1395,15 +1358,11 @@ async def test_legacy_sse_post_bounded_drain_when_server_keeps_stream_open() -> 
                 b"HTTP/1.1 200 OK\r\n"
                 b"Content-Type: text/event-stream\r\n"
                 b"Transfer-Encoding: chunked\r\n"
-                b"\r\n"
-                + f"{len(sse_chunk):x}\r\n".encode("ascii")
-                + sse_chunk
-                + b"\r\n"
+                b"\r\n" + f"{len(sse_chunk):x}\r\n".encode("ascii") + sse_chunk + b"\r\n"
             )
             await stream.send(raw_response)
             try:
-                while await stream.receive(4096):
-                    pass
+                await stream.receive(4096)
             except (anyio.EndOfStream, anyio.ClosedResourceError, OSError):
                 pass
             finally:
@@ -1422,9 +1381,7 @@ async def test_legacy_sse_post_bounded_drain_when_server_keeps_stream_open() -> 
                 ctx = RequestContext(
                     client=http,
                     session_id=None,
-                    session_message=SessionMessage(
-                        JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
-                    ),
+                    session_message=SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")),
                     metadata=None,
                     read_stream_writer=read_writer,
                 )
