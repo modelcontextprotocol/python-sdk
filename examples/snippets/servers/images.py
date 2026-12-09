@@ -16,6 +16,7 @@ def create_thumbnail(image_path: str) -> Image:
     img.thumbnail((100, 100))
     if img.mode == "CMYK":
         img = img.convert("RGB")
+        img.info.pop("icc_profile", None)
     buf = BytesIO()
     img.save(buf, format="PNG")
     return Image(data=buf.getvalue(), format="png")
