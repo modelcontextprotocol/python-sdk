@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import math
 from collections.abc import AsyncIterator, Awaitable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import KW_ONLY, dataclass, replace
@@ -108,19 +109,16 @@ def _extract_meta(params: Mapping[str, Any] | None) -> RequestParamsMeta | None:
 
 
 def _check_finite_floats(obj: Any) -> None:
-    import math
-
     if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
         raise ValueError(f"Tool result contains non-finite float ({obj!r}), which is not valid JSON.")
     if isinstance(obj, dict):
         for v in obj.values():
             _check_finite_floats(v)
-    elif isinstance(obj, (list, tuple)):
+    elif isinstance(obj, list | tuple | set | frozenset):
         for v in obj:
             _check_finite_floats(v)
     elif isinstance(obj, BaseModel):
-        for name in obj.__class__.model_fields:
-            _check_finite_floats(getattr(obj, name))
+        _check_finite_floats(obj.model_dump(mode="python"))
 
 
 def _dump_result(result: Any) -> dict[str, Any]:

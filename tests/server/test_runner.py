@@ -64,6 +64,7 @@ from mcp.server.lowlevel.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.runner import (
     ServerRunner,
+    _dump_result,
     _extract_meta,
     _has_modern_envelope,
     _initialize_after_modern_data,
@@ -2109,3 +2110,53 @@ async def test_dual_era_client_propagates_body_exception_unwrapped(server: SrvT)
     with pytest.raises(RuntimeError, match="boom"):
         async with dual_era_client(server):
             raise RuntimeError("boom")
+
+
+def test_dump_result_rejects_non_finite_floats_and_allows_finite():
+    """`_dump_result` rejects NaN/inf across dicts, sequences, sets, extras, and computed fields."""
+    from pydantic import BaseModel, ConfigDict, computed_field
+
+    class _Nested(BaseModel):
+        value: float
+
+    class _Model(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        score: float
+        tags: set[Any]
+        fixed: frozenset[Any]
+        items: list[Any]
+        pair: tuple[Any, ...]
+
+        @computed_field
+        @property
+        def derived(self) -> float:
+            return self.score * 2.0
+
+    # Finite values succeed on both BaseModel and dict
+    ok_model = _Model(score=1.5, tags={1.0}, fixed=frozenset({2.0}), items=[{"k": 3.0}], pair=(4.0, "ok"))
+    dumped = _dump_result(ok_model)
+    assert dumped["score"] == 1.5
+    nested = _Nested(value=0.5)
+    assert _dump_result({"nested": nested, "label": "ok"}) == {"nested": nested, "label": "ok"}
+
+    class _BadComputed(BaseModel):
+        @computed_field
+        @property
+        def computed_val(self) -> float:
+            return float("nan")
+
+    class _ExtraModel(BaseModel):
+        model_config = ConfigDict(extra="allow")
+
+    for bad in (
+        {"x": float("nan")},
+        {"x": [float("inf")]},
+        {"x": (float("-inf"),)},
+        {"x": {float("nan")}},
+        {"x": frozenset({float("inf")})},
+        {"nested": _Nested(value=float("nan"))},
+        _BadComputed(),
+        _ExtraModel(extra_nan=float("nan")),
+    ):
+        with pytest.raises(ValueError, match="non-finite float"):
+            _dump_result(bad)
