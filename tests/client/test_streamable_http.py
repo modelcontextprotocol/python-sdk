@@ -1291,13 +1291,10 @@ async def test_legacy_sse_post_reuses_tcp_connection() -> None:
         nonlocal accepted_connections
         accepted_connections += 1
         async with stream:
-            while True:
+            for _ in range(5):
                 buf = b""
-                try:
-                    while b"\r\n\r\n" not in buf or not buf.split(b"\r\n\r\n", 1)[1]:
-                        buf += await stream.receive(65536)
-                except anyio.EndOfStream:
-                    return
+                while b"\r\n\r\n" not in buf or not buf.split(b"\r\n\r\n", 1)[1]:
+                    buf += await stream.receive(65536)
                 _, body = buf.split(b"\r\n\r\n", 1)
                 req = json.loads(body.decode("utf-8"))
                 resp_payload = json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}).encode("utf-8")
