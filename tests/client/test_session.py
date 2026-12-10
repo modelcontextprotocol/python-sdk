@@ -9,6 +9,7 @@ import anyio.abc
 import anyio.streams.memory
 import mcp_types as types
 import pytest
+from inline_snapshot import snapshot
 from mcp_types import (
     CONNECTION_CLOSED,
     INTERNAL_ERROR,
@@ -1757,6 +1758,139 @@ async def test_a_boolean_inbound_ttl_is_not_clamped_only_coerced_by_validation(w
             await session.discover()
             result = await session.list_tools()
     assert result.ttl_ms == int(wire_ttl)
+
+
+_LEGACY_HINTED_RESULTS: list[tuple[str, dict[str, Any]]] = [
+    ("list_tools", {"tools": []}),
+    ("list_prompts", {"prompts": []}),
+    ("list_resources", {"resources": []}),
+    ("list_resource_templates", {"resourceTemplates": []}),
+    ("read_resource", {"contents": []}),
+]
+
+_LEGACY_TAGGED_RESULTS: list[tuple[str, dict[str, Any]]] = [
+    ("call_tool", {"content": []}),
+    ("get_prompt", {"messages": []}),
+]
+
+
+def _legacy_init(version: str) -> dict[str, Any]:
+    return InitializeResult(
+        protocol_version=version,
+        capabilities=ServerCapabilities(),
+        server_info=Implementation(name="mock-server", version="0.1.0"),
+    ).model_dump(by_alias=True, mode="json", exclude_none=True)
+
+
+async def _call_legacy(session: ClientSession, verb: str) -> Any:
+    if verb == "read_resource":
+        return await session.read_resource("mem://x")
+    if verb == "call_tool":
+        return await session.call_tool("t", {})
+    if verb == "get_prompt":
+        return await session.get_prompt("p")
+    return await getattr(session, verb)()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("version", HANDSHAKE_PROTOCOL_VERSIONS)
+@pytest.mark.parametrize(("verb", "body"), _LEGACY_HINTED_RESULTS)
+async def test_cache_hints_from_a_legacy_server_never_reach_the_result(
+    version: str, verb: str, body: dict[str, Any]
+) -> None:
+    """SDK-defined: on any pre-2026 session the caching fields are outside the negotiated
+    schema, so whatever a server puts in them - even values the 2026-07-28 enum
+    rejects - is dropped and the model shows its conservative defaults."""
+    dispatcher = _ScriptedDispatcher(_legacy_init(version), {**body, "ttlMs": -1, "cacheScope": "session"})
+    with anyio.fail_after(5):
+        async with ClientSession(dispatcher=dispatcher) as session:
+            await session.initialize()
+            result = await _call_legacy(session, verb)
+    assert (result.ttl_ms, result.cache_scope) == (0, "private")
+    assert not {"ttl_ms", "cache_scope"} & result.model_fields_set
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("verb", "body"), _LEGACY_TAGGED_RESULTS)
+async def test_a_2026_result_type_tag_from_a_legacy_server_never_reaches_the_result(
+    verb: str, body: dict[str, Any]
+) -> None:
+    """SDK-defined: `resultType` is 2026-07-28 vocabulary that also feeds result-union
+    routing, so a tag on a pre-2026 wire (even one no union arm claims) is dropped and
+    the plain result is returned rather than mis-routing or failing."""
+    # `call_tool` re-lists tools to validate structured content; that answer trails harmlessly for `get_prompt`.
+    dispatcher = _ScriptedDispatcher(
+        _legacy_init(LATEST_HANDSHAKE_VERSION), {**body, "resultType": "task"}, {"tools": []}
+    )
+    with anyio.fail_after(5):
+        async with ClientSession(dispatcher=dispatcher) as session:
+            await session.initialize()
+            result = await _call_legacy(session, verb)
+    assert result.result_type == "complete"
+
+
+# --- null structuredContent ---
+# The results are scripted: a server built on this SDK leaves a null `structuredContent` off the wire.
+
+
+def _listing_with_output_schema(output_schema: dict[str, Any]) -> dict[str, Any]:
+    tool = {"name": "t", "inputSchema": {"type": "object"}, "outputSchema": output_schema}
+    return {"resultType": "complete", "tools": [tool], "ttlMs": 0, "cacheScope": "private"}
+
+
+@pytest.mark.anyio
+async def test_call_tool_accepts_a_null_structured_content_the_output_schema_permits() -> None:
+    """Spec (2026-07-28): `structuredContent` may be any JSON value, null included, so a null
+    the output schema permits is a valid result rather than missing structured content."""
+    dispatcher = _ScriptedDispatcher(
+        _discover_result_dict(),
+        _listing_with_output_schema({"type": ["object", "null"]}),
+        {"resultType": "complete", "content": [], "structuredContent": None},
+    )
+    with anyio.fail_after(5):
+        async with ClientSession(dispatcher=dispatcher) as session:
+            await session.discover()
+            await session.list_tools()
+            result = await session.call_tool("t", {})
+    assert isinstance(result, CallToolResult)
+    assert result.structured_content is None
+
+
+@pytest.mark.anyio
+async def test_call_tool_rejects_a_null_structured_content_the_output_schema_forbids() -> None:
+    """A null `structuredContent` is validated like any other value: against a schema that does
+    not permit null it fails as a schema mismatch, not as missing structured content."""
+    dispatcher = _ScriptedDispatcher(
+        _discover_result_dict(),
+        _listing_with_output_schema({"type": "object"}),
+        {"resultType": "complete", "content": [], "structuredContent": None},
+    )
+    with anyio.fail_after(5):
+        async with ClientSession(dispatcher=dispatcher) as session:
+            await session.discover()
+            await session.list_tools()
+            with pytest.raises(RuntimeError) as exc_info:
+                await session.call_tool("t", {})
+            # Stable SDK prefix only: the message tail is jsonschema text that shifts with the dependency.
+            assert str(exc_info.value).startswith("Invalid structured content returned by tool t")
+
+
+@pytest.mark.anyio
+async def test_call_tool_reports_an_absent_structured_content_as_missing_even_when_null_is_permitted() -> None:
+    """SDK-defined: only a result with no `structuredContent` field at all is reported as
+    missing structured content, and it is so even when the output schema would accept null."""
+    dispatcher = _ScriptedDispatcher(
+        _discover_result_dict(),
+        _listing_with_output_schema({"type": ["object", "null"]}),
+        {"resultType": "complete", "content": []},
+    )
+    with anyio.fail_after(5):
+        async with ClientSession(dispatcher=dispatcher) as session:
+            await session.discover()
+            await session.list_tools()
+            with pytest.raises(RuntimeError) as exc_info:
+                await session.call_tool("t", {})
+            assert str(exc_info.value) == snapshot("Tool t has an output schema but did not return structured content")
 
 
 @pytest.mark.anyio
