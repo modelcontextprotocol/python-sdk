@@ -31,6 +31,9 @@ class _StringOnlyGetter(Getter[Mapping[str, Any]]):
         return [key for key, value in carrier.items() if isinstance(value, str)]
 
 
+_STRING_ONLY_GETTER = _StringOnlyGetter()
+
+
 @contextmanager
 def otel_span(
     name: str,
@@ -69,7 +72,7 @@ def extract_trace_context(meta: Mapping[str, Any] | None) -> Context | None:
     if not meta:
         return None
     try:
-        ctx = extract(meta, getter=_StringOnlyGetter())
+        ctx = extract(meta, getter=_STRING_ONLY_GETTER)
     except (ValueError, TypeError):
         return None
     if not get_current_span(ctx).get_span_context().is_valid:

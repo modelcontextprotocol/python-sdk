@@ -9,7 +9,7 @@ from opentelemetry.trace import StatusCode, get_current_span
 from mcp.client.client import Client
 from mcp.server import Server, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
-from mcp.shared._otel import extract_trace_context
+from mcp.shared._otel import _STRING_ONLY_GETTER, extract_trace_context
 from mcp.shared.exceptions import MCPError
 
 pytestmark = pytest.mark.anyio
@@ -56,6 +56,22 @@ def test_extract_trace_context_still_reads_valid_traceparent_and_baggage() -> No
     assert ctx is not None
     assert get_current_span(ctx).get_span_context().is_valid
     assert baggage.get_baggage("user", ctx) == "alice"
+
+
+def test_string_only_getter_keys_excludes_non_string_values() -> None:
+    """Prefix-scanning propagators iterate `getter.keys(carrier)`; non-string `_meta` entries must be omitted."""
+    carrier = {"traceparent": _VALID_TRACEPARENT, "baggage": -1, "custom": "ok"}
+    assert _STRING_ONLY_GETTER.keys(carrier) == ["traceparent", "custom"]
+
+
+def test_extract_trace_context_degrades_to_none_when_propagator_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A custom propagator raising `ValueError` or `TypeError` on malformed string input still degrades to `None`."""
+
+    def _raising_extract(carrier: object, context: object = None, getter: object = None) -> None:
+        raise ValueError("malformed carrier value")
+
+    monkeypatch.setattr("mcp.shared._otel.extract", _raising_extract)
+    assert extract_trace_context({"traceparent": "malformed"}) is None
 
 
 async def test_client_and_server_spans(capfire: CaptureLogfire):
