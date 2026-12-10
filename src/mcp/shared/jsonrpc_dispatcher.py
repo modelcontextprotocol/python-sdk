@@ -517,34 +517,40 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         normal_eof = False
         try:
             # Keep the writer open through handler cancellation and its bounded final responses.
-            async with self._write_stream:
-                async with anyio.create_task_group() as tg:
-                    self._tg = tg
-                    self._running = True
-                    task_status.started()
+            with anyio.CancelScope() as writer_scope:
+                async with self._write_stream:
                     try:
-                        async with self._read_stream:
+                        async with anyio.create_task_group() as tg:
+                            self._tg = tg
+                            self._running = True
+                            task_status.started()
                             try:
-                                async for item in self._read_stream:
-                                    # Duck-typed: only `ContextReceiveStream` carries the
-                                    # sender's per-message contextvars snapshot.
-                                    sender_ctx: contextvars.Context | None = getattr(
-                                        self._read_stream, "last_context", None
+                                async with self._read_stream:
+                                    try:
+                                        async for item in self._read_stream:
+                                            # Duck-typed: only `ContextReceiveStream` carries the
+                                            # sender's per-message contextvars snapshot.
+                                            sender_ctx: contextvars.Context | None = getattr(
+                                                self._read_stream, "last_context", None
+                                            )
+                                            await self._dispatch(item, on_request, on_notify, sender_ctx)
+                                    except anyio.ClosedResourceError:
+                                        # Receive end closed under us (stateless SHTTP teardown); same as EOF.
+                                        logger.debug("read stream closed by transport; treating as EOF")
+                                self._running = False
+                                self._fan_out_closed()
+                                normal_eof = True
+                            finally:
+                                if not normal_eof or self._close_write_stream_on_read_close:
+                                    tg.cancel_scope.cancel()
+                                elif self._read_eof_drain_timeout_seconds is None:
+                                    pass
+                                else:
+                                    tg.cancel_scope.deadline = (
+                                        anyio.current_time() + self._read_eof_drain_timeout_seconds
                                     )
-                                    await self._dispatch(item, on_request, on_notify, sender_ctx)
-                            except anyio.ClosedResourceError:
-                                # Receive end closed under us (stateless SHTTP teardown); same as EOF.
-                                logger.debug("read stream closed by transport; treating as EOF")
-                        self._running = False
-                        self._fan_out_closed()
-                        normal_eof = True
                     finally:
-                        if not normal_eof or self._close_write_stream_on_read_close:
-                            tg.cancel_scope.cancel()
-                        elif self._read_eof_drain_timeout_seconds is None:
-                            pass
-                        else:
-                            tg.cancel_scope.deadline = anyio.current_time() + self._read_eof_drain_timeout_seconds
+                        writer_scope.shield = True
         finally:
             # Covers cancel/crash paths that skip the inline fan-out; idempotent.
             self._running = False

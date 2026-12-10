@@ -10,6 +10,7 @@ from typing import Any
 import anyio
 import anyio.lowlevel
 import pytest
+from anyio.abc import ObjectSendStream
 from mcp_types import (
     CONNECTION_CLOSED,
     INTERNAL_ERROR,
@@ -367,6 +368,40 @@ async def test_run_cancels_in_flight_handlers_when_read_stream_eofs():
             await run_returned.wait()
     assert handler_cancelled.is_set()
     s2c_recv.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("drain", [False, True])
+async def test_cancelling_run_closes_a_cancellation_sensitive_writer(drain: bool) -> None:
+    """External cancellation must finish a transport's checkpointing cleanup (SDK-defined)."""
+    inbound, read_stream = anyio.create_memory_object_stream[SessionMessage | Exception](1)
+    write_stream, outbound = anyio.create_memory_object_stream[SessionMessage](1)
+
+    class YieldingCloseStream(ObjectSendStream[SessionMessage]):
+        async def send(self, item: SessionMessage) -> None:
+            await write_stream.send(item)
+
+        async def aclose(self) -> None:
+            await anyio.lowlevel.checkpoint()
+            await write_stream.aclose()
+
+    dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        read_stream, YieldingCloseStream(), close_write_stream_on_read_close=not drain
+    )
+    on_request, on_notify = echo_handlers(Recorder())
+    try:
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                await tg.start(dispatcher.run, on_request, on_notify)
+                await inbound.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")))
+                response = await outbound.receive()
+                assert response.message == JSONRPCResponse(jsonrpc="2.0", id=1, result={"echoed": "ping", "params": {}})
+                tg.cancel_scope.cancel()
+            with pytest.raises(anyio.EndOfStream):
+                await outbound.receive()
+    finally:
+        for stream in (inbound, read_stream, write_stream, outbound):
+            stream.close()
 
 
 @pytest.mark.anyio
