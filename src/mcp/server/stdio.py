@@ -115,6 +115,8 @@ def _claim_fd(
     mode: Literal["rb", "wb"],
     open_diversion: Callable[[], int],
     pending_io: threading.Event | None = None,
+    *,
+    divert: bool = True,
 ) -> tuple[BinaryIO, Callable[[], None] | None]:
     """Claim a standard stream: divert fd and serve the wire from a private duplicate.
 
@@ -148,6 +150,9 @@ def _claim_fd(
                 # until it finishes, even though fd 1 has been restored.
                 if claim.pending_io is None or claim.pending_io.is_set():
                     del _claims[fd]
+
+    if not divert:
+        return stream.buffer, release
 
     try:
         private_fd = _dup_above_std(fd)
@@ -246,8 +251,8 @@ async def stdio_server(stdin: anyio.AsyncFile[str] | None = None, stdout: anyio.
 
     While serving, fd 0 points at the null device and fd 1 at stderr, so handlers
     and children read EOF and their stray output misses the wire; both descriptors
-    are restored on exit. Explicit streams skip the claim, and a second concurrent
-    stdio_server() raises RuntimeError.
+    are restored on exit. Explicit process stdout is claimed without diversion;
+    other explicit streams skip the claim. A second concurrent claim raises RuntimeError.
     """
     # Re-wrap the binary buffers as UTF-8 text; the std handles' platform encodings are unreliable.
     restore_stdin: Callable[[], None] | None = None
@@ -268,6 +273,8 @@ async def stdio_server(stdin: anyio.AsyncFile[str] | None = None, stdout: anyio.
         if not stdout:
             stdout_buffer, restore_stdout = _claim_fd(1, sys.stdout, "wb", _open_stdout_diversion, writer_stopped)
             stdout = anyio.wrap_file(_UnownedTextWrapper(stdout_buffer, encoding="utf-8"))
+        elif process_stdout:
+            _, restore_stdout = _claim_fd(1, sys.stdout, "wb", _open_stdout_diversion, writer_stopped, divert=False)
         if process_stdout:
             try:
                 output_fileno = stdout.wrapped.fileno()

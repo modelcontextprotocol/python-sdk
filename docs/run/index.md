@@ -46,6 +46,11 @@ to finish their responses. After the session returns, the stdio transport gives 
 up to one additional second to finish writing. These are separate budgets: the handler timeout
 does not bound the entire process shutdown, including application cleanup.
 
+For stdio, pass `read_eof_drain_timeout_seconds` to `server.run()` or
+`await server.run_stdio_async()` to choose the handler drain window. Set it to
+`None` to wait indefinitely for accepted handlers, or `0` to cancel them at EOF.
+This option applies only to stdio and does not change the output drain budget.
+
 Keep reading stdout after closing stdin if you need the remaining responses. If stdout stays
 full and unread, transport shutdown stops waiting when its output drain expires; an unfinished
 response may be lost. A closed stdout read end still surfaces a write error such as

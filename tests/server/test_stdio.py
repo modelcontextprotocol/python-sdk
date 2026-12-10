@@ -294,8 +294,10 @@ async def test_stdio_server_completes_partial_raw_stdout_writes(monkeypatch: pyt
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("explicit", [False, True])
 async def test_stdio_server_retains_the_claim_until_a_timed_out_writer_finishes(
     monkeypatch: pytest.MonkeyPatch,
+    explicit: bool,
 ) -> None:
     """A later stdio transport must not share the wire with an abandoned write."""
     started = threading.Event()
@@ -312,12 +314,18 @@ async def test_stdio_server_retains_the_claim_until_a_timed_out_writer_finishes(
         monkeypatch.setattr(stdio, "_STDOUT_DRAIN_TIMEOUT_SECONDS", 0.01)
         try:
             with anyio.fail_after(5):
-                async with stdio_server(stdin=anyio.AsyncFile(io.StringIO())) as (read_stream, write_stream):
+                async with stdio_server(
+                    stdin=anyio.AsyncFile(io.StringIO()), stdout=anyio.wrap_file(sys.stdout) if explicit else None
+                ) as (read_stream, write_stream):
                     read_stream.close()
                     await write_stream.send(SessionMessage(JSONRPCResponse(jsonrpc="2.0", id=1, result={})))
                     assert await anyio.to_thread.run_sync(started.wait, 5)
-                with pytest.raises(RuntimeError):
-                    await stdio_server(stdin=anyio.AsyncFile(io.StringIO())).__aenter__()
+                successor = stdio_server(stdin=anyio.AsyncFile(io.StringIO()))
+                try:
+                    with pytest.raises(RuntimeError):
+                        await successor.__aenter__()
+                finally:
+                    await successor.__aexit__(None, None, None)
                 pending_io = stdio._claims[1].pending_io
                 assert pending_io is not None
         finally:
@@ -325,6 +333,32 @@ async def test_stdio_server_retains_the_claim_until_a_timed_out_writer_finishes(
         assert await anyio.to_thread.run_sync(pending_io.wait, 5)
         async with stdio_server(stdin=anyio.AsyncFile(io.StringIO())) as (read_stream, _):
             read_stream.close()
+
+
+@pytest.mark.anyio
+async def test_stdio_server_releases_claims_when_writer_descriptor_cannot_be_duplicated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Writer acquisition failure restores stdout and permits a subsequent transport."""
+    real_dup = os.dup
+
+    def exhausted_writer_dup(fd: int) -> int:
+        if fd > 2:
+            raise OSError("writer descriptor unavailable")
+        return real_dup(fd)
+
+    response = JSONRPCResponse(jsonrpc="2.0", id=1, result={})
+    with _pipe_planted_on_fd1(monkeypatch) as (out_r, _):
+        monkeypatch.setattr(os, "dup", exhausted_writer_dup)
+        with anyio.fail_after(5), pytest.raises(OSError):
+            async with stdio_server(stdin=anyio.AsyncFile(io.StringIO())):
+                raise NotImplementedError
+        monkeypatch.setattr(os, "dup", real_dup)
+        with anyio.fail_after(5):
+            async with stdio_server(stdin=anyio.AsyncFile(io.StringIO())) as (read_stream, write_stream):
+                read_stream.close()
+                await write_stream.send(SessionMessage(response))
+            assert await _read_from(out_r) == _frame(response).replace(b"\n", os.linesep.encode())
 
 
 @pytest.mark.parametrize("output", ["unread", "drained", "closed", "degraded", "explicit"])
@@ -1035,3 +1069,47 @@ async def test_stdio_server_drains_in_flight_responses_on_stdin_eof():
 
     assert 1 in ids
     assert 2 in ids
+
+
+@pytest.mark.parametrize("entrypoint", ["run", "run_stdio_async"])
+@pytest.mark.anyio
+async def test_mcpserver_stdio_accepts_an_unbounded_handler_drain(
+    monkeypatch: pytest.MonkeyPatch, entrypoint: str
+) -> None:
+    """A stdio caller can retain a tool result that outlives the default handler grace.
+
+    Preloaded stdin expresses EOF before the tool returns; this test exercises the timeout feature.
+    """
+    request = JSONRPCRequest(
+        jsonrpc="2.0",
+        id=1,
+        method="tools/call",
+        params={
+            "name": "slow",
+            "arguments": {},
+            "_meta": {
+                PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                CLIENT_INFO_META_KEY: {"name": "drain-test", "version": "1"},
+                CLIENT_CAPABILITIES_META_KEY: {},
+            },
+        },
+    )
+    output = _NotifyingStdout()
+    monkeypatch.setattr(sys, "stdin", TextIOWrapper(io.BytesIO(_frame(request)), encoding="utf-8"))
+    monkeypatch.setattr(sys, "stdout", TextIOWrapper(output, encoding="utf-8"))
+    server = MCPServer("slow-tool")
+
+    @server.tool()
+    async def slow() -> str:
+        await anyio.sleep(1.1)  # Must exceed the default one-second handler drain.
+        return "finished"
+
+    with anyio.fail_after(5):
+        if entrypoint == "run":
+            await anyio.to_thread.run_sync(lambda: server.run("stdio", read_eof_drain_timeout_seconds=None))
+        else:
+            await server.run_stdio_async(read_eof_drain_timeout_seconds=None)
+    result = jsonrpc_message_adapter.validate_json(output.getvalue().decode())
+    assert isinstance(result, JSONRPCResponse)
+    assert result.id == 1
+    assert result.result["content"] == [{"type": "text", "text": "finished"}]

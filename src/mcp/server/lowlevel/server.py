@@ -712,11 +712,6 @@ class Server(Generic[LifespanResultT]):
         # but also make tracing exceptions much easier during testing and when using
         # in-process servers.
         raise_exceptions: bool = False,
-        # When True, the server is stateless and
-        # clients can perform initialization with any node. The client must still follow
-        # the initialization lifecycle, but can do so with any available node
-        # rather than requiring initialization for each connection.
-        stateless: bool = False,
         # When True, treat read EOF as a half-close and allow in-flight handlers
         # to drain their responses via the still-open write stream (e.g. stdio
         # with bash-redirected stdin).

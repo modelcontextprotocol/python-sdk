@@ -302,13 +302,15 @@ async def test_server_reraises_handler_cancellation_when_server_is_cancelled():
 
 
 @pytest.mark.anyio
-async def test_server_drops_response_when_write_stream_closes_mid_request():
+async def test_server_drops_response_when_write_stream_closes_mid_request(monkeypatch: pytest.MonkeyPatch):
     """If the write side closes while a handler is in-flight, responding may
     raise (ClosedResourceError/BrokenResourceError). The handler task should
     exit without crashing the server."""
     handler_started = anyio.Event()
     allow_finish = anyio.Event()
     server_run_returned = anyio.Event()
+    response_attempted = anyio.Event()
+    attempted_responses: list[JSONRPCResponse] = []
 
     async def handle_call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         handler_started.set()
@@ -354,10 +356,26 @@ async def test_server_drops_response_when_write_stream_closes_mid_request():
             await handler_started.wait()
             await server_write.aclose()
 
+            send = server_write.send
+
+            async def record_send(message: SessionMessage) -> None:
+                assert isinstance(message.message, JSONRPCResponse)
+                attempted_responses.append(message.message)
+                try:
+                    await send(message)
+                finally:
+                    response_attempted.set()
+
+            monkeypatch.setattr(server_write, "send", record_send)
+
             allow_finish.set()
+            await response_attempted.wait()
             await to_server.aclose()
 
             await server_run_returned.wait()
+    assert len(attempted_responses) == 1
+    assert attempted_responses[0].id == 2
+    assert attempted_responses[0].result["content"] == [{"type": "text", "text": "ok"}]
 
 
 @pytest.mark.anyio
