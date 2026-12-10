@@ -40,6 +40,16 @@ def test_extract_trace_context_keeps_valid_traceparent_next_to_non_string_baggag
     assert format(span_context.trace_id, "032x") == "4bf92f3577b34da6a3ce929d0e0e4736"
 
 
+def test_extract_trace_context_keeps_valid_traceparent_next_to_non_string_tracestate() -> None:
+    """The getter filters by value type, so a non-string `tracestate` is dropped without losing the parent."""
+    ctx = extract_trace_context({"traceparent": _VALID_TRACEPARENT, "tracestate": 123})
+
+    assert ctx is not None
+    span_context = get_current_span(ctx).get_span_context()
+    assert span_context.is_valid
+    assert format(span_context.trace_id, "032x") == "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
 def test_extract_trace_context_still_reads_valid_traceparent_and_baggage() -> None:
     ctx = extract_trace_context({"traceparent": _VALID_TRACEPARENT, "baggage": "user=alice"})
 
