@@ -541,7 +541,9 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                     finally:
                         if not normal_eof or self._close_write_stream_on_read_close:
                             tg.cancel_scope.cancel()
-                        elif self._read_eof_drain_timeout_seconds is not None:
+                        elif self._read_eof_drain_timeout_seconds is None:
+                            pass
+                        else:
                             tg.cancel_scope.deadline = anyio.current_time() + self._read_eof_drain_timeout_seconds
         finally:
             # Covers cancel/crash paths that skip the inline fan-out; idempotent.
