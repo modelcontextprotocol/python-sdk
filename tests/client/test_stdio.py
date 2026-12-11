@@ -258,7 +258,7 @@ async def test_messages_split_and_packed_across_chunks_are_reframed(monkeypatch:
     with anyio.fail_after(5):
         async with stdio_client(FAKE_PARAMS) as (read_stream, _):
             # First message split mid-bytes; its tail packed with the second and the head of a
-            # CRLF-framed third (the SDK's own server emits \r\n on Windows; jiter
+            # CRLF-framed third (a text-mode server emits \r\n on Windows; jiter
             # treats the \r as JSON whitespace), whose tail comes with a partial fourth.
             wire = _line(ping)
             crlf_wire = ping2.model_dump_json(by_alias=True, exclude_unset=True).encode() + b"\r\n"

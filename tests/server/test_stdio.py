@@ -10,6 +10,7 @@ from io import TextIOWrapper
 import anyio
 import anyio.to_thread
 import pytest
+from inline_snapshot import snapshot
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
     CLIENT_INFO_META_KEY,
@@ -168,6 +169,22 @@ async def _read_from(fd: int) -> bytes:
     fail_after on the loop thread into a red TimeoutError instead.
     """
     return await anyio.to_thread.run_sync(os.read, fd, 65536, abandon_on_cancel=True)
+
+
+@pytest.mark.anyio
+async def test_stdio_server_ends_a_message_with_lf_on_every_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: a message on the process stdout ends in LF, even on Windows where text streams default to CRLF.
+
+    Reads the raw pipe because `Client` accepts either ending.
+    """
+    with _pipe_planted_on_fd1(monkeypatch) as (out_r, _), anyio.fail_after(5):
+        async with stdio_server(stdin=anyio.AsyncFile(io.StringIO())) as (read_stream, write_stream):
+            read_stream.close()
+            await write_stream.send(SessionMessage(JSONRPCResponse(jsonrpc="2.0", id=1, result={})))
+            await write_stream.aclose()
+        written = await _read_from(out_r)
+
+    assert written == snapshot(b'{"jsonrpc":"2.0","id":1,"result":{}}\n')
 
 
 @pytest.mark.anyio
