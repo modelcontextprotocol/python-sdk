@@ -15,6 +15,7 @@ from mcp_types import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, Resource
 from pydantic import BaseModel, ConfigDict
 
 from mcp.client.client import Client
+from mcp.client.extensions.skills import Skills as ClientSkills
 from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import MCPServer
 from mcp.server.skills import Skills
@@ -383,17 +384,17 @@ async def test_directory_read_reports_a_handler_that_fails_to_build_its_result_a
     it is built is a server fault, an Internal error, not the caller's Invalid params."""
 
     async def bad_directory(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
+        assert params.uri == "skill://git-workflow"
         return ReadDirectoryResult(resources=[], ttl_ms=-1)
 
     server = MCPServer(
         "catalog", extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=bad_directory)]
     )
-    async with Client(server) as client:
+    async with Client(server, extensions=[ClientSkills()]) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), _RawResult
-            )
+            await client.extension(ClientSkills).read_directory("skill://git-workflow")
     assert exc_info.value.code == INTERNAL_ERROR
+    assert exc_info.value.message == snapshot("Handler returned an invalid result")
 
 
 async def test_directory_read_rejects_a_result_mutated_after_it_is_built() -> None:
@@ -403,6 +404,7 @@ async def test_directory_read_rejects_a_result_mutated_after_it_is_built() -> No
     async def mutating_directory(
         ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams
     ) -> ReadDirectoryResult:
+        assert params.uri == "skill://git-workflow"
         result = ReadDirectoryResult(resources=[])
         result.ttl_ms = -1
         return result
@@ -411,12 +413,11 @@ async def test_directory_read_rejects_a_result_mutated_after_it_is_built() -> No
         "catalog",
         extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=mutating_directory)],
     )
-    async with Client(server) as client:
+    async with Client(server, extensions=[ClientSkills()]) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), _RawResult
-            )
+            await client.extension(ClientSkills).read_directory("skill://git-workflow")
     assert exc_info.value.code == INTERNAL_ERROR
+    assert exc_info.value.message == snapshot("Handler returned an invalid result")
 
 
 async def test_directory_read_rejects_a_handler_result_with_a_grandchild() -> None:

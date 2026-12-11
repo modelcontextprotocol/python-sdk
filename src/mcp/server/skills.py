@@ -141,8 +141,7 @@ async def _checked(
 
     The result models validate on construction, so a handler that builds a bad one raises
     `ValidationError` here: a server fault, not the framework's default Invalid params for a bad
-    request body. They also stay mutable, so the outbound payload is re-validated too: a handler
-    that mutates its result after building it can't ship a non-conformant one past this point.
+    request body. They also stay mutable, so the outbound payload is re-validated too.
     """
     try:
         result = await handler(ctx, params)
