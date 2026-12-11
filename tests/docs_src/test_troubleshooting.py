@@ -1,10 +1,11 @@
 """`docs/troubleshooting.md`: every error string the page names, reproduced against the real SDK."""
 
+import asyncio
 import logging
-import sys
 from typing import Annotated, Any
 
 import anyio
+import anyio.to_thread
 import httpx2
 import pytest
 from inline_snapshot import snapshot
@@ -80,41 +81,35 @@ async def test_a_client_outside_its_async_with_refuses_every_call() -> None:
         await client.list_tools()
 
 
-@pytest.mark.parametrize(
-    ("mistake", "error"),
-    [
-        pytest.param(
-            "await asyncio.gather(first.__aenter__())",
-            "Attempted to exit cancel scope in a different task than it was entered in",
-            id="another-task",
-        ),
-        pytest.param(
-            "await first.__aenter__(); await second.__aenter__()",
-            "Attempted to exit a cancel scope that isn't the current task",
-            id="out-of-order",
-        ),
-    ],
-)
-async def test_closing_a_client_from_another_task_or_out_of_order_raises(mistake: str, error: str) -> None:
-    """The `exit cancel scope` entry quotes anyio, so only a stable prefix of its text is matched.
+async def test_closing_a_client_from_another_task_raises() -> None:
+    """The `exit cancel scope` entry: `asyncio.gather()` opens the client in a task of its own."""
 
-    Runs in a subprocess because the mistake leaves cancel scopes that can never be unwound.
-    """
-    script = f"""
-import asyncio
-from mcp import Client
-from mcp.server import MCPServer
+    async def main() -> None:
+        client = Client(MCPServer("Weather"))
+        await asyncio.gather(client.__aenter__())
+        await client.__aexit__(None, None, None)
 
-async def main():
-    first, second = Client(MCPServer("first")), Client(MCPServer("second"))
-    {mistake}
-    await first.__aexit__(None, None, None)
+    with anyio.fail_after(5), pytest.raises(RuntimeError) as exc_info:
+        # A throwaway event loop, because the mistake leaves cancel scopes that can never be unwound.
+        await anyio.to_thread.run_sync(anyio.run, main, abandon_on_cancel=True)
+    # anyio's text, so only a stable prefix.
+    assert str(exc_info.value).startswith("Attempted to exit cancel scope in a different task than it was entered in")
 
-asyncio.run(main())
-"""
-    with anyio.fail_after(30):  # Includes starting an interpreter and importing the SDK.
-        result = await anyio.run_process([sys.executable, "-c", script], check=False)
-    assert f"RuntimeError: {error}" in result.stderr.decode()
+
+async def test_closing_clients_out_of_order_raises() -> None:
+    """The `exit cancel scope` entry: one task opens two clients and closes the older one first."""
+
+    async def main() -> None:
+        first, second = Client(MCPServer("first")), Client(MCPServer("second"))
+        await first.__aenter__()
+        await second.__aenter__()
+        await first.__aexit__(None, None, None)
+
+    with anyio.fail_after(5), pytest.raises(RuntimeError) as exc_info:
+        # A throwaway event loop, because the mistake leaves cancel scopes that can never be unwound.
+        await anyio.to_thread.run_sync(anyio.run, main, abandon_on_cancel=True)
+    # anyio's text, so only a stable prefix.
+    assert str(exc_info.value).startswith("Attempted to exit a cancel scope that isn't the current task")
 
 
 async def test_clients_with_a_task_each_can_close_in_the_order_they_opened() -> None:
@@ -128,8 +123,9 @@ async def test_clients_with_a_task_each_can_close_in_the_order_they_opened() -> 
 
             close_first.set()
             await anyio.wait_all_tasks_blocked()
-            with pytest.raises(RuntimeError, match="^Client must be used within an async context manager$"):
+            with pytest.raises(RuntimeError) as exc_info:
                 await first.list_tools()
+            assert str(exc_info.value) == snapshot("Client must be used within an async context manager")
 
             result = await second.call_tool("forecast", {"city": "Cairo"})
             assert result.structured_content == {"result": "Sun."}

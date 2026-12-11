@@ -36,3 +36,7 @@ async def main() -> None:
 
         await second.call_tool("forecast", {"city": "Cairo"})
         close_second.set()
+
+
+if __name__ == "__main__":
+    anyio.run(main)
