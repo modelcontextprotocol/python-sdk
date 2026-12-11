@@ -50,15 +50,17 @@ async def test_the_default_app_rejects_a_real_hostname_before_mcp_runs() -> None
 
 
 async def test_the_allowlisted_app_serves_its_hostname_and_still_rejects_others() -> None:
-    """tutorial001: `allowed_hosts=` opens exactly the hostname you named, and nothing else."""
+    """tutorial001: `allowed_hosts=` opens exactly the hostname you named, ignoring case, and nothing else."""
     transport = httpx2.ASGITransport(app=tutorial001.app)
     async with tutorial001.mcp.session_manager.run():
         async with httpx2.AsyncClient(transport=transport, base_url="https://mcp.example.com") as http:
             allowed = await http.post("/mcp", json=INITIALIZE, headers=MCP_HEADERS)
+            uppercase = await http.post("/mcp", json=INITIALIZE, headers=MCP_HEADERS | {"Host": "MCP.EXAMPLE.COM"})
         async with httpx2.AsyncClient(transport=transport, base_url="https://api.example.com") as http:
             rejected = await http.post("/mcp", json=INITIALIZE, headers=MCP_HEADERS)
     assert allowed.status_code == 200
     assert allowed.headers["mcp-session-id"]
+    assert uppercase.status_code == 200
     assert (rejected.status_code, rejected.text) == (421, "Invalid Host header")
 
 
