@@ -1037,6 +1037,13 @@ REQUIREMENTS: dict[str, Requirement] = {
             "with the validation failure described in content) without invoking the function."
         ),
     ),
+    "mcpserver:tool:input-validation:input-not-echoed": Requirement(
+        source="sdk",
+        behavior=(
+            "An input validation error names each failing field and the rule it broke, without attaching "
+            "the rejected value or the call's other arguments."
+        ),
+    ),
     "mcpserver:tool:naming-validation": Requirement(
         source="sdk",
         behavior=(
@@ -1431,6 +1438,13 @@ REQUIREMENTS: dict[str, Requirement] = {
                 "MCPServer logs a warning and keeps the first registration instead of rejecting; same "
                 "warn-and-ignore behaviour as duplicate tool names (mcpserver:tool:duplicate-name)."
             ),
+        ),
+    ),
+    "mcpserver:prompt:meta": Requirement(
+        source="sdk",
+        behavior=(
+            "The meta passed to @mcp.prompt() is the _meta of that prompt's prompts/list entry; "
+            "it is not copied onto the prompts/get result."
         ),
     ),
     "mcpserver:prompt:optional-args": Requirement(
@@ -2745,6 +2759,16 @@ REQUIREMENTS: dict[str, Requirement] = {
         removed_in="2026-07-28",
         note="removed in 2026-07-28 (SEP-2567); session DELETE removed with Mcp-Session-Id, no replacement.",
     ),
+    "hosting:session:ended-after-202": Requirement(
+        source="sdk",
+        behavior=(
+            "When a session ends after a notification or response was answered 202 but before it was delivered, "
+            "the server sends no second HTTP response and reports no error."
+        ),
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2567); Mcp-Session-Id removed, no replacement.",
+    ),
     "hosting:session:id-charset": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#session-management",
         behavior="Generated Mcp-Session-Id values contain only visible ASCII characters.",
@@ -3038,6 +3062,34 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
     ),
+    "hosting:auth:as:advertised-auth-methods": Requirement(
+        source="issue:#3472",
+        behavior=(
+            "The bundled authorization server's metadata lists, for the token and revocation endpoints, "
+            "exactly the authentication methods a client can register with, including `none`."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:public-client": Requirement(
+        source="issue:#3472",
+        behavior=(
+            "A client that registers with the `none` authentication method is issued no secret, and "
+            "exchanges its authorization code and refreshes its token without one."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:register-default-auth-method": Requirement(
+        source="sdk",
+        behavior="A client that registers without an authentication method gets `client_secret_post` and a secret.",
+        transports=("streamable-http",),
+        note=(
+            "Auth is enforced at the HTTP layer; the bundled AS is an ASGI app. RFC 7591 §2 defaults to "
+            "`client_secret_basic`; the SDK deliberately keeps `client_secret_post` and returns it in the "
+            "registration response, a substitution §3.2.1 allows."
+        ),
+    ),
     "hosting:auth:as:register-echo": Requirement(
         source="sdk",
         behavior=(
@@ -3162,6 +3214,15 @@ REQUIREMENTS: dict[str, Requirement] = {
             ),
         ),
     ),
+    "hosting:http:disconnect-mid-body": Requirement(
+        source="issue:#3469",
+        behavior=(
+            "A POST whose client disconnects before sending the whole body is answered 400, is not logged "
+            "as an error, and does not affect later requests."
+        ),
+        transports=("streamable-http", "sse"),
+        note="Only observable over HTTP: 400 is an HTTP status code.",
+    ),
     "hosting:http:disconnect-not-cancel": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#sending-messages-to-the-server",
         behavior=(
@@ -3239,7 +3300,7 @@ REQUIREMENTS: dict[str, Requirement] = {
         source=f"{SPEC_BASE_URL}/basic/transports#sending-messages-to-the-server",
         behavior=(
             "A POST body that is not valid JSON or not a valid JSON-RPC message is rejected with HTTP 400; "
-            "the body may carry a JSON-RPC error response (the SDK sends a Parse error body)."
+            "the body may carry a JSON-RPC error response (the SDK sends Parse error or Invalid Request)."
         ),
         transports=("streamable-http",),
         note="Only observable over HTTP: 400 is an HTTP status code.",
@@ -4047,6 +4108,12 @@ REQUIREMENTS: dict[str, Requirement] = {
             "Untestable negative through the public API: there is no path to inject a token obtained "
             "elsewhere into the auth provider's state, so the absence cannot be observed end to end."
         ),
+    ),
+    "client-auth:token-request:accept-json": Requirement(
+        source="issue:#1523",
+        behavior="Every token request carries Accept: application/json, the only response format the client parses.",
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
     ),
     "client-auth:user-agent": Requirement(
         source="issue:#1664",

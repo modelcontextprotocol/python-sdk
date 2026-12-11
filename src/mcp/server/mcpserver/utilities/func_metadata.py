@@ -118,7 +118,8 @@ class ArgModelBase(BaseModel):
             kwargs[output_name] = value
         return kwargs
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # Validation error text is sent to the client, and arguments may be sensitive.
+    model_config = ConfigDict(arbitrary_types_allowed=True, hide_input_in_errors=True)
 
 
 class FuncMetadata(BaseModel):

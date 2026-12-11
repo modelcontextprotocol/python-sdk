@@ -11,6 +11,7 @@ import base64
 import hashlib
 import secrets
 from collections.abc import AsyncIterator
+from typing import get_args
 from urllib.parse import parse_qs, urlsplit
 
 import anyio
@@ -96,13 +97,13 @@ async def _mint_code(
 def _token_form(client_info: OAuthClientInformationFull, **overrides: str) -> dict[str, str]:
     """Build the form body for an authorization-code token request, with the defaults a real client would send."""
     assert client_info.client_id is not None
-    assert client_info.client_secret is not None
     form = {
         "grant_type": "authorization_code",
         "client_id": client_info.client_id,
-        "client_secret": client_info.client_secret,
         "redirect_uri": REDIRECT_URI,
     }
+    if client_info.client_secret is not None:
+        form["client_secret"] = client_info.client_secret
     form.update(overrides)
     return form
 
@@ -143,12 +144,14 @@ async def test_authorize_without_a_code_challenge_is_rejected_with_invalid_reque
 
 
 @requirement("hosting:auth:as:verifier-mismatch")
+@pytest.mark.parametrize("auth_method", ["client_secret_post", "none"])
 async def test_a_mismatched_code_verifier_is_rejected_with_invalid_grant(
     as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+    auth_method: TokenEndpointAuthMethod,
 ) -> None:
     """A token exchange whose `code_verifier` does not hash to the stored challenge is rejected."""
     http, _ = as_app
-    client_info, code, _ = await _mint_code(http)
+    client_info, code, _ = await _mint_code(http, auth_method)
 
     response = await http.post("/token", data=_token_form(client_info, code=code, code_verifier="0" * 64))
 
@@ -426,3 +429,39 @@ async def test_only_a_public_client_can_revoke_its_token_without_a_secret(
     assert response.status_code == status
     assert response.text == body
     assert (token in provider.access_tokens) is still_valid
+
+
+@requirement("hosting:auth:as:advertised-auth-methods")
+async def test_metadata_advertises_exactly_the_auth_methods_a_client_can_register_with(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+) -> None:
+    """The token and revocation metadata list the methods the server supports (RFC 8414 §2).
+
+    Raw HTTP, because the SDK's own client never consults these lists.
+    """
+    http, _ = as_app
+    body = oauth_client_metadata().model_dump(mode="json", exclude_none=True)
+    accepted: set[str] = set()
+    for method in get_args(TokenEndpointAuthMethod):
+        response = await http.post("/register", json=body | {"token_endpoint_auth_method": method})
+        if response.status_code == 201:
+            accepted.add(method)
+
+    metadata = (await http.get("/.well-known/oauth-authorization-server")).json()
+
+    assert set(metadata["token_endpoint_auth_methods_supported"]) == accepted
+    assert set(metadata["revocation_endpoint_auth_methods_supported"]) == accepted
+
+
+@requirement("hosting:auth:as:register-default-auth-method")
+async def test_registration_without_an_auth_method_gets_client_secret_post_and_a_secret(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+) -> None:
+    """Omitting the method registers a confidential client. SDK-defined: RFC 7591 §2 defaults to Basic."""
+    http, _ = as_app
+
+    response = await http.post("/register", json={"redirect_uris": [REDIRECT_URI]})
+
+    assert response.status_code == 201
+    assert response.json()["token_endpoint_auth_method"] == "client_secret_post"
+    assert response.json()["client_secret"]

@@ -134,6 +134,10 @@ To watch all three parties move, run `examples/servers/simple-auth/` from the SD
     server inside your MCP server. It predates the AS/RS separation that the MCP authorization spec
     is built around. New servers should not reach for it.
 
+    On that embedded server, a client that registers with `token_endpoint_auth_method="none"` is a
+    **public client** and gets no secret. A client that leaves the method out gets
+    `client_secret_post`, and a secret it has to send.
+
     If you already use it and advertise a new scope, add it to the `scope` of each client your provider
     has stored, or their sign-ins fail with `invalid_scope`. If you set
     `ClientRegistrationOptions.valid_scopes`, add it there too, or registration fails.
