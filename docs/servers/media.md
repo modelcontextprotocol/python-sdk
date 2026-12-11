@@ -75,6 +75,8 @@ With `path=` there is nothing to declare: the file is read when the result is bu
 
 A suffix it doesn't recognise falls back to `application/octet-stream`.
 
+`format=` uses the same table, without the dot: `format="jpg"` is `image/jpeg` and `format="mp3"` is `audio/mpeg`. A format it doesn't recognise becomes `image/<format>` or `audio/<format>`.
+
 !!! check
     With `data=` there is no filename, so there is nothing to guess from. Forget `format=` and
     the SDK falls back to a default: `image/png` for images, `audio/wav` for audio. Build an

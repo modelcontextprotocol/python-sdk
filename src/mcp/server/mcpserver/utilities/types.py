@@ -5,6 +5,23 @@ from pathlib import Path
 
 from mcp_types import AudioContent, ImageContent
 
+_IMAGE_MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+_AUDIO_MIME_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".aac": "audio/aac",
+    ".m4a": "audio/mp4",
+}
+
 
 class Image:
     """Helper class for returning images from tools."""
@@ -28,17 +45,12 @@ class Image:
     def _get_mime_type(self) -> str:
         """Get MIME type from format or guess from file extension."""
         if self._format:
-            return f"image/{self._format.lower()}"
+            name = self._format.lower()
+            return _IMAGE_MIME_TYPES.get(f".{name}", f"image/{name}")
 
         if self.path:
             suffix = self.path.suffix.lower()
-            return {
-                ".png": "image/png",
-                ".jpg": "image/jpeg",
-                ".jpeg": "image/jpeg",
-                ".gif": "image/gif",
-                ".webp": "image/webp",
-            }.get(suffix, "application/octet-stream")
+            return _IMAGE_MIME_TYPES.get(suffix, "application/octet-stream")
         return "image/png"  # default for raw binary data
 
     def to_image_content(self) -> ImageContent:
@@ -63,8 +75,11 @@ class Audio:
         data: bytes | None = None,
         format: str | None = None,
     ):
-        if not bool(path) ^ bool(data):  # pragma: no cover
-            raise ValueError("Either path or data can be provided")
+        # Empty bytes are a payload on their own, but yield to a path.
+        if not path and data is None:
+            raise ValueError("Either path or data must be provided")
+        if path and data:
+            raise ValueError("Only one of path or data can be provided")
 
         self.path = Path(path) if path else None
         self.data = data
@@ -74,18 +89,12 @@ class Audio:
     def _get_mime_type(self) -> str:
         """Get MIME type from format or guess from file extension."""
         if self._format:
-            return f"audio/{self._format.lower()}"
+            name = self._format.lower()
+            return _AUDIO_MIME_TYPES.get(f".{name}", f"audio/{name}")
 
         if self.path:
             suffix = self.path.suffix.lower()
-            return {
-                ".wav": "audio/wav",
-                ".mp3": "audio/mpeg",
-                ".ogg": "audio/ogg",
-                ".flac": "audio/flac",
-                ".aac": "audio/aac",
-                ".m4a": "audio/mp4",
-            }.get(suffix, "application/octet-stream")
+            return _AUDIO_MIME_TYPES.get(suffix, "application/octet-stream")
         return "audio/wav"  # default for raw binary data
 
     def to_audio_content(self) -> AudioContent:
