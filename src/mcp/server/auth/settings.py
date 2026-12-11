@@ -61,6 +61,11 @@ class AuthSettings(BaseModel):
 
     Used as the resource identifier and base route to look up OAuth Protected Resource Metadata.
     """
+    scopes_supported: list[str] | None = None
+    """The scopes to advertise in the Protected Resource Metadata. `None` advertises `required_scopes`.
+
+    Clients request all of them when they sign in. Tokens are checked only against `required_scopes`.
+    """
     validate_token_resource: bool | None = None
     """Only accept tokens the token verifier reports as issued for `resource_server_url`.
 

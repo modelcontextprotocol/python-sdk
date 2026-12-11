@@ -1187,11 +1187,11 @@ class MCPServer(Generic[LifespanResultT]):
         required_scopes: list[str] = []
 
         # Set up auth if configured
-        if self.settings.auth:  # pragma: no cover
+        if self.settings.auth:
             required_scopes = self.settings.auth.required_scopes or []
 
             # Add auth middleware if token verifier is available
-            if self._token_verifier:
+            if self._token_verifier:  # pragma: no branch
                 middleware = [
                     # extract auth info from request (but do not require it)
                     Middleware(
@@ -1209,7 +1209,7 @@ class MCPServer(Generic[LifespanResultT]):
                 ]
 
             # Add auth endpoints if auth server provider is configured
-            if self._auth_server_provider:
+            if self._auth_server_provider:  # pragma: no cover
                 from mcp.server.auth.routes import create_auth_routes
 
                 routes.extend(
@@ -1224,10 +1224,10 @@ class MCPServer(Generic[LifespanResultT]):
                 )
 
         # When auth is configured, require authentication
-        if self._token_verifier:  # pragma: no cover
+        if self._token_verifier:
             # Determine resource metadata URL
             resource_metadata_url = None
-            if self.settings.auth and self.settings.auth.resource_server_url:
+            if self.settings.auth and self.settings.auth.resource_server_url:  # pragma: no branch
                 from mcp.server.auth.routes import build_resource_metadata_url
 
                 # Build compliant metadata URL for WWW-Authenticate header
@@ -1268,14 +1268,15 @@ class MCPServer(Generic[LifespanResultT]):
                 )
             )
         # Add protected resource metadata endpoint if configured as RS
-        if self.settings.auth and self.settings.auth.resource_server_url:  # pragma: no cover
+        auth = self.settings.auth
+        if auth and auth.resource_server_url:
             from mcp.server.auth.routes import create_protected_resource_routes
 
             routes.extend(
                 create_protected_resource_routes(
-                    resource_url=self.settings.auth.resource_server_url,
-                    authorization_servers=[self.settings.auth.issuer_url],
-                    scopes_supported=self.settings.auth.required_scopes,
+                    resource_url=auth.resource_server_url,
+                    authorization_servers=[auth.issuer_url],
+                    scopes_supported=auth.required_scopes if auth.scopes_supported is None else auth.scopes_supported,
                 )
             )
 

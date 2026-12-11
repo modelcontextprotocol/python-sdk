@@ -6,7 +6,7 @@ from inline_snapshot import snapshot
 from mcp_types import TextContent
 from starlette.routing import Route
 
-from docs_src.authorization import tutorial001, tutorial002
+from docs_src.authorization import tutorial001, tutorial002, tutorial003
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
@@ -96,3 +96,35 @@ async def test_get_access_token_is_the_callers_access_token() -> None:
             result = await client.call_tool("whoami", {})
             assert result.content == [TextContent(type="text", text="alice (scopes: notes:read)")]
             assert result.structured_content == {"result": "alice (scopes: notes:read)"}
+
+
+async def test_the_metadata_document_lists_the_optional_scope() -> None:
+    """tutorial003: `notes:write` is advertised although only `notes:read` is required."""
+    transport = httpx2.ASGITransport(app=tutorial003.mcp.streamable_http_app())
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as http_client:
+        response = await http_client.get("/.well-known/oauth-protected-resource/mcp")
+    assert response.json()["scopes_supported"] == ["notes:read", "notes:write"]
+
+
+@pytest.mark.parametrize(
+    ("token", "is_error", "text"),
+    [
+        ("alice-token", True, "Error executing tool add_note: Adding a note needs the notes:write scope."),
+        ("bob-token", False, "Added: Buy milk"),
+    ],
+    ids=["read-only", "read-write"],
+)
+async def test_the_optional_scope_is_needed_to_add_a_note_but_not_to_connect(
+    token: str, is_error: bool, text: str
+) -> None:
+    """tutorial003: both tokens reach `add_note`, which refuses the one without `notes:write`."""
+    url = "http://127.0.0.1:8000/mcp"
+    transport = httpx2.ASGITransport(app=tutorial003.mcp.streamable_http_app())
+    async with (
+        tutorial003.mcp.session_manager.run(),
+        httpx2.AsyncClient(transport=transport, headers={"Authorization": f"Bearer {token}"}) as http_client,
+        Client(streamable_http_client(url, http_client=http_client)) as client,
+    ):
+        result = await client.call_tool("add_note", {"text": "Buy milk"})
+    assert result.is_error is is_error
+    assert result.content == [TextContent(type="text", text=text)]

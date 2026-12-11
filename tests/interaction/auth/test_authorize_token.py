@@ -26,7 +26,7 @@ from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
-from mcp.client.auth import OAuthFlowError
+from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata
 from tests.interaction._connect import BASE_URL
@@ -360,6 +360,59 @@ async def test_scope_is_selected_from_the_www_authenticate_challenge_over_prm_me
 
     [register] = find(recorded, "POST", "/register")
     assert json.loads(register.content)["scope"] == "from-header"
+
+
+@requirement("hosting:auth:prm:scopes-supported")
+async def test_the_client_requests_a_scope_the_server_advertises_but_does_not_require() -> None:
+    """SDK-defined: the client signs in with all of `AuthSettings.scopes_supported`, not just `required_scopes`."""
+    advertised = ["read", "write"]
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    # `admin` rules out the client having fallen back to the authorization server's own list.
+    settings = auth_settings(required_scopes=["read"], scopes_supported=advertised, valid_scopes=[*advertised, "admin"])
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, settings=settings) as (client, headless):
+            await client.list_tools()
+
+    assert headless.authorize_url is not None
+    assert authorize_params(headless.authorize_url)["scope"].split() == advertised
+
+
+@requirement("hosting:auth:as:advertised-scopes")
+async def test_registration_fails_when_an_advertised_scope_is_not_in_valid_scopes() -> None:
+    """SDK-defined: advertising a scope does not add it to the bundled authorization server's `valid_scopes`."""
+    provider = InMemoryAuthorizationServerProvider()
+    settings = auth_settings(required_scopes=["read"], scopes_supported=["read", "write"], valid_scopes=["read"])
+
+    with anyio.fail_after(5), pytest.RaisesGroup(OAuthRegistrationError, flatten_subgroups=True):
+        async with connect_with_oauth(Server("guarded"), provider=provider, settings=settings):
+            raise NotImplementedError
+
+    assert provider.clients == {}
+
+
+@requirement("hosting:auth:as:advertised-scopes")
+async def test_a_client_registered_before_a_scope_was_advertised_is_refused_at_its_next_sign_in() -> None:
+    """SDK-defined: the bundled authorization server holds a client to the scopes it registered with."""
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    before = auth_settings(required_scopes=["read"])
+    after = auth_settings(required_scopes=["read"], scopes_supported=["read", "write"], valid_scopes=["read", "write"])
+    storage = InMemoryTokenStorage()
+    headless = HeadlessOAuth()
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, settings=before, storage=storage) as (client, _):
+            await client.list_tools()
+
+    storage.tokens = None
+
+    with anyio.fail_after(5), pytest.RaisesGroup(OAuthFlowError, flatten_subgroups=True):
+        async with connect_with_oauth(server, provider=provider, settings=after, storage=storage, headless=headless):
+            raise NotImplementedError
+
+    assert headless.error == "invalid_scope"
 
 
 @requirement("client-auth:pkce:refuse-if-unsupported")
