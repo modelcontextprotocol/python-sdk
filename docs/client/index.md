@@ -218,7 +218,7 @@ Set one with `read_timeout_seconds`:
 
 * On the `Client`, it is how long each request waits for its answer. Here, `30` seconds.
 * On `call_tool`, it replaces that limit for one call. The search gets `120`.
-* When time runs out, the call raises `MCPError: Request 'tools/call' timed out`, with the code `REQUEST_TIMEOUT` (`-32001`). The client is still usable.
+* When time runs out, the call raises `MCPError` with the code `REQUEST_TIMEOUT` (`-32001`) and a message like `Request 'tools/call' timed out`. The client is still usable.
 
 Progress updates don't restart the clock, so allow for the whole job.
 

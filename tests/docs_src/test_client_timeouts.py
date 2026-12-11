@@ -35,7 +35,7 @@ def slow_bookshop(seconds: float) -> MCPServer:
     async def search_books(query: str, ctx: Context) -> str:
         for step in range(2):
             await ctx.report_progress(step)
-            await anyio.sleep(seconds / 2)
+            await anyio.sleep(seconds / 2)  # Virtual time: the clock jumps ahead.
         return query
 
     return mcp
