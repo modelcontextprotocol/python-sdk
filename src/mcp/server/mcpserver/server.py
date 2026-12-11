@@ -472,7 +472,7 @@ class MCPServer(Generic[LifespanResultT]):
             else:
                 logger.info("Resource %r failed: %r", str(params.uri), str(err))
             code = INVALID_PARAMS if isinstance(err, ResourceNotFoundError) else INTERNAL_ERROR
-            raise MCPError(code=code, message=str(err), data={"uri": str(params.uri)})
+            raise MCPError(code=code, message=str(err), data={"uri": str(params.uri)}) from err
         if isinstance(results, InputRequiredResult):
             return results
         contents: list[TextResourceContents | BlobResourceContents] = []

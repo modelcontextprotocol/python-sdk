@@ -1207,7 +1207,7 @@ class ClientSession:
         try:
             validator_cls.check_schema(output_schema)
         except SchemaError as e:
-            raise RuntimeError(f"Invalid schema for tool {name}: {e}")
+            raise RuntimeError(f"Invalid schema for tool {name}: {e}") from e
         # An explicit empty registry: `$ref`s resolve within the schema document and the bundled metaschemas.
         validator = validator_cls(output_schema, registry=Registry())
         self._tool_output_validators[name] = validator

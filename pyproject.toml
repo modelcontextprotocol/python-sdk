@@ -209,6 +209,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = [
+    "B904",   # flake8-bugbear: raise-without-from-inside-except
     "C4",     # flake8-comprehensions
     "C90",    # mccabe
     "D212",   # pydocstyle: multi-line docstring summary should start at the first line
