@@ -75,6 +75,9 @@ If the inbound message carries no trace context, for example a request from a cl
 the SDK, the server span simply parents to whatever span is already current on the server, rather
 than starting a brand-new orphan trace.
 
+A failed tool call shows up at both ends. When the result has `is_error=True`, the client span and
+the server span both get an error status, with `error.type` set to `"tool_error"`.
+
 ## Turning it off
 
 Tracing is a middleware, the first one on your server's list. If you really want a server that

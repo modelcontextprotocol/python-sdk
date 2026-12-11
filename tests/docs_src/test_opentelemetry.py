@@ -3,7 +3,7 @@
 import pytest
 from inline_snapshot import snapshot
 from logfire.testing import CaptureLogfire
-from opentelemetry.trace import SpanKind
+from opentelemetry.trace import SpanKind, StatusCode
 
 from docs_src.opentelemetry import tutorial001, tutorial002
 from mcp import Client
@@ -35,6 +35,18 @@ async def test_client_and_server_share_one_trace(capfire: CaptureLogfire) -> Non
     client_span = spans["MCP send tools/call search_books"]
     server_span = spans["tools/call search_books"]
     assert server_span["context"]["trace_id"] == client_span["context"]["trace_id"]
+
+
+async def test_a_failed_tool_call_shows_up_at_both_ends(capfire: CaptureLogfire) -> None:
+    """tutorial001: a call with no `query` is an `is_error=True` result, which fails the client and server spans."""
+    async with Client(tutorial001.mcp, mode="legacy") as client:
+        result = await client.call_tool("search_books", {})
+
+    assert result.is_error
+    failed = [span for span in capfire.exporter.exported_spans if span.status.status_code == StatusCode.ERROR]
+    assert {span.name: (span.attributes or {})["error.type"] for span in failed} == snapshot(
+        {"tools/call search_books": "tool_error", "MCP send tools/call search_books": "tool_error"}
+    )
 
 
 async def test_a_server_without_its_first_middleware_answers_but_emits_no_spans(capfire: CaptureLogfire) -> None:
