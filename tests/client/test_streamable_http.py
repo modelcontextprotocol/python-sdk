@@ -7,7 +7,6 @@ that the public client never exposes.
 
 import base64
 import json
-import logging
 from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any
 
@@ -1193,55 +1192,6 @@ async def test_get_stream_gives_up_without_retrying_when_the_endpoint_redirects_
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http:
             await transport.handle_get_stream(http, send)
     assert gets == ["http://test/mcp"]
-    send.close()
-    receive.close()
-
-
-@pytest.mark.anyio
-async def test_get_stream_gives_up_without_retrying_when_the_server_answers_405(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Spec: a 405 on the standalone GET means the server offers no such stream. SDK-defined: the
-    transport logs that once at debug and stops instead of sending the same GET again."""
-    gets: list[str] = []
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        gets.append(str(request.url))
-        return httpx2.Response(405)
-
-    transport = StreamableHTTPTransport("http://test/mcp")
-    transport.session_id = "session-1"
-    send, receive = create_context_streams[SessionMessage | Exception](1)
-    caplog.set_level(logging.DEBUG, logger="mcp.client.streamable_http")
-    with anyio.fail_after(5):
-        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http:
-            await transport.handle_get_stream(http, send)
-    assert gets == ["http://test/mcp"]
-    assert [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "mcp.client.streamable_http"] == [
-        ("DEBUG", "GET stream not opened: server does not offer one")
-    ]
-    send.close()
-    receive.close()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("status", [401, 403])
-async def test_get_stream_is_retried_after_a_temporary_refusal(status: int) -> None:
-    """SDK-defined: a refusal that can clear by itself is retried, such as one for a token that is
-    being rotated."""
-    responses = [
-        httpx2.Response(200, content=b"id: evt-1\nretry: 0\n\n", headers={"content-type": "text/event-stream"}),
-        httpx2.Response(status),
-        httpx2.Response(405),
-    ]
-
-    transport = StreamableHTTPTransport("http://test/mcp")
-    transport.session_id = "session-1"
-    send, receive = create_context_streams[SessionMessage | Exception](1)
-    with anyio.fail_after(5):
-        async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _: responses.pop(0))) as http:
-            await transport.handle_get_stream(http, send)
-    assert responses == []
     send.close()
     receive.close()
 

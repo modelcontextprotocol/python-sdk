@@ -161,12 +161,7 @@ async def test_concurrent_tool_calls_each_open_a_post_stream_and_receive_their_o
 @requirement("client-transport:http:sse-405-tolerated")
 @requirement("client-transport:http:terminate-405-ok")
 async def test_client_tolerates_405_on_get_and_delete() -> None:
-    """A 405 on the standalone GET stream or the closing DELETE does not fail the connection.
-
-    The GET-stream task swallows the failure and schedules a reconnect that the closing cancel
-    interrupts before it ever sleeps the full default delay; the DELETE 405 is logged and ignored.
-    Neither surfaces to the caller.
-    """
+    """A 405 on the standalone GET stream or the closing DELETE does not fail the connection."""
     server = _tooled_server()
     real_app = server.streamable_http_app(transport_security=NO_DNS_REBINDING_PROTECTION)
 
