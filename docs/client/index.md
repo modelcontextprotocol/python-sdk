@@ -35,7 +35,7 @@ That serves it at `http://localhost:8000/mcp`. The client is its own program. Sa
 * A **transport**: anything you can `async with ... as (read, write)`, such as `streamable_http_client(url, http_client=...)` around your own HTTP client.
 * An `MCPServer` (or low-level `Server`) instance: connected **in-process**, with no subprocess and no port. That one is for tests, and **[Testing](../get-started/testing.md)** builds on it.
 
-Everything else on this page is identical across all four. Headers, subprocesses, timeouts, and the `Transport` protocol get their own page: **[Client transports](transports.md)**.
+Everything else on this page is identical across all four. Headers, subprocesses, HTTP timeouts, and the `Transport` protocol get their own page: **[Client transports](transports.md)**.
 
 ### What's on a connected client
 
@@ -206,15 +206,32 @@ Every `list_*` method takes a `cursor=` keyword and every result carries a `next
 
 `list_all_tools` is correct against every server. `MCPServer` returns everything in one page, so `next_cursor` is `None` and the loop runs once, which is why most code never writes it. Servers that genuinely page, and the rules cursors obey, are in **[Pagination](../advanced/pagination.md)**.
 
-## Timeouts and lost connections
+## Timeouts
 
-Sometimes the answer never comes. Set `read_timeout_seconds` to limit how long a request waits, and catch `RequestTimeoutError`:
+By default a call has **no time limit**. If a tool hangs, `call_tool` keeps waiting.
 
-```python title="client.py" hl_lines="10-11 17"
+Set one with `read_timeout_seconds`:
+
+```python title="client.py" hl_lines="8 10 15"
 --8<-- "docs_src/client/tutorial008.py"
 ```
 
-It is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
+* On the `Client`, it is how long each request waits for its answer. Here, `30` seconds.
+* On `call_tool`, it replaces that limit for one call. The search gets `120`.
+* When time runs out, the call raises `RequestTimeoutError` with a message like `Request 'tools/call' timed out`. The client is still usable.
+
+Progress updates don't restart the clock, so allow for the whole job.
+
+The client also cancels the request, but the tool may finish anyway, so be careful about retrying one that changes something. **[Cancellation](../handlers/cancellation.md)** has the server's side.
+
+!!! info
+    The HTTP client has a read timeout of its own, 300 seconds when you pass a URL. It measures
+    **silence**, so a server's keep-alives restart it. If your server can stay silent for longer,
+    also raise `timeout=` on **[your own `httpx2.AsyncClient`](transports.md#bring-your-own-httpx2asyncclient)**.
+
+## Lost requests
+
+`RequestTimeoutError` is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
 
 * `RequestTimeoutError`: `read_timeout_seconds` ran out. You can keep using the client.
 * `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the answer arrived.
@@ -249,6 +266,7 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * `content` is a union of block types; narrow with `isinstance` before reading.
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt`, and `complete` round out the verbs.
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
+* A call has no time limit until you set `read_timeout_seconds`, on the `Client` or on one `call_tool`.
 * `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` tell a lost request from a server's own `MCPError`.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.

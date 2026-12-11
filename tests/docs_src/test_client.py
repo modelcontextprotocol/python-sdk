@@ -4,7 +4,6 @@
 by URL, so each test drives the same calls in-process against `tutorial001.mcp` instead.
 """
 
-import anyio
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import REQUEST_TIMEOUT, Prompt, PromptArgument, PromptReference, TextContent, TextResourceContents, Tool
@@ -184,37 +183,19 @@ async def test_the_pagination_loop_collects_every_tool_from_a_single_page_server
         assert (await client.list_tools(cursor=None)).next_cursor is None
 
 
-async def test_search_tells_a_timeout_from_a_server_error_with_the_same_code(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """tutorial008's `search` against server.py, a server that never answers, and one that refuses with -32001."""
-    stalled = MCPServer("Stalled")
+async def test_search_does_not_mistake_a_server_error_with_the_same_code_for_a_timeout() -> None:
+    """tutorial008: a server that refuses with -32001 raises a plain `MCPError`, which `search` doesn't catch."""
     locked = MCPServer("Locked")
+    refusal = MCPError(code=REQUEST_TIMEOUT, message="API key required")
 
-    @stalled.tool(name="search_books")
-    async def never_answer(query: str) -> None:
-        await anyio.Event().wait()
+    @locked.tool()
+    async def search_books(query: str) -> None:
+        raise refusal
 
-    @locked.tool(name="search_books")
-    async def refuse(query: str) -> None:
-        raise MCPError(code=REQUEST_TIMEOUT, message="API key required")
-
-    with anyio.fail_after(5):
-        async with Client(tutorial001.mcp) as client:
-            await tutorial008.search(client, "dune")
-        # Pinning the version skips negotiation, so only the tool call meets the zero timeout.
-        async with Client(stalled, mode="2026-07-28", read_timeout_seconds=0) as client:
-            await tutorial008.search(client, "dune")
-        async with Client(locked) as client:
-            await tutorial008.search(client, "dune")
-
-    assert capsys.readouterr().out.splitlines() == snapshot(
-        [
-            """{'result': "Found 3 books matching 'dune' (showing up to 10)."}""",
-            "The Bookshop took too long to answer.",
-            "The search failed: API key required",
-        ]
-    )
+    async with Client(locked) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await tutorial008.search(client)
+    assert exc_info.value.error == refusal.error
 
 
 async def test_raise_exceptions_is_a_constructor_flag() -> None:

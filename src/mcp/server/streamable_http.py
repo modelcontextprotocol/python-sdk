@@ -23,7 +23,6 @@ from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStre
 from mcp_types import (
     DEFAULT_NEGOTIATED_VERSION,
     INTERNAL_ERROR,
-    INVALID_PARAMS,
     INVALID_REQUEST,
     PARSE_ERROR,
     ErrorData,
@@ -37,7 +36,7 @@ from mcp_types import (
 from mcp_types.version import is_version_at_least
 from pydantic import ValidationError
 from sse_starlette import EventSourceResponse
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
@@ -575,22 +574,28 @@ class StreamableHTTPServerTransport:
                 return
 
             # Parse the body - only read it once
-            body = await request.body()
+            try:
+                body = await request.body()
+            except ClientDisconnect:
+                logger.debug("Client disconnected before the request body was read")
+                # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+                await Response(status_code=HTTPStatus.BAD_REQUEST)(scope, receive, send)
+                return
 
             try:
                 raw_message = pydantic_core.from_json(body)
-            except ValueError as e:
-                response = self._create_error_response(f"Parse error: {str(e)}", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
+            except ValueError:
+                logger.debug("POST body is not JSON", exc_info=True)
+                response = self._create_error_response("Parse error", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
                 await response(scope, receive, send)
                 return
 
             try:
                 message = jsonrpc_message_adapter.validate_python(raw_message, by_name=False)
-            except ValidationError as e:
+            except ValidationError:
+                logger.debug("POST body is not a JSON-RPC message", exc_info=True)
                 response = self._create_error_response(
-                    f"Validation error: {str(e)}",
-                    HTTPStatus.BAD_REQUEST,
-                    INVALID_PARAMS,
+                    "Body must be a single JSON-RPC message", HTTPStatus.BAD_REQUEST, INVALID_REQUEST
                 )
                 await response(scope, receive, send)
                 return
@@ -626,7 +631,11 @@ class StreamableHTTPServerTransport:
 
                 # Process the message after sending the response
                 session_message = SessionMessage(message, metadata=self._message_metadata(request))
-                await writer.send(session_message)
+                try:
+                    await writer.send(session_message)
+                except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+                    # The 202 is already out, so this must not reach the 500 handler below.
+                    logger.debug(f"Dropped accepted message: session {self.mcp_session_id} has ended")
 
                 return
 
@@ -852,7 +861,8 @@ class StreamableHTTPServerTransport:
         """
 
         self._terminated = True
-        logger.info(f"Terminating session: {self.mcp_session_id}")
+        if self.mcp_session_id is not None:
+            logger.info(f"Terminating session: {self.mcp_session_id}")
 
         # We need a copy of the keys to avoid modification during iteration
         request_stream_keys = list(self._request_streams.keys())

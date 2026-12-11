@@ -46,7 +46,7 @@ import anyio
 import mcp_types as types
 from pydantic import ValidationError
 from sse_starlette import EventSourceResponse
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
@@ -265,7 +265,12 @@ class SseServerTransport:
             response = Response("Could not find session", status_code=404)
             return await response(scope, receive, send)
 
-        body = await request.body()
+        try:
+            body = await request.body()
+        except ClientDisconnect:
+            logger.debug("Client disconnected before the request body was read")
+            # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+            return await Response(status_code=400)(scope, receive, send)
         logger.debug("Received JSON: %s", body)
 
         try:

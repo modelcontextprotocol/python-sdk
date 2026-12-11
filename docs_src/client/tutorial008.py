@@ -1,21 +1,19 @@
 import anyio
 
-from mcp import Client, MCPError, RequestTimeoutError
+from mcp import Client, RequestTimeoutError
 
 
-async def search(client: Client, query: str) -> None:
+async def search(client: Client) -> None:
     try:
-        result = await client.call_tool("search_books", {"query": query})
+        result = await client.call_tool("search_books", {"query": "dune"}, read_timeout_seconds=120)
         print(result.structured_content)
     except RequestTimeoutError:
-        print("The Bookshop took too long to answer.")
-    except MCPError as error:
-        print(f"The search failed: {error.message}")
+        print("The search took too long.")
 
 
 async def main() -> None:
-    async with Client("http://localhost:8000/mcp", read_timeout_seconds=10) as client:
-        await search(client, "dune")
+    async with Client("http://localhost:8000/mcp", read_timeout_seconds=30) as client:
+        await search(client)
 
 
 if __name__ == "__main__":

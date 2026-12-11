@@ -2,10 +2,15 @@ import json
 import threading
 from typing import Any
 
+import anyio
+import anyio.from_thread
+import anyio.to_thread
 import pytest
-from mcp_types import Annotations, ElicitRequest, ElicitRequestFormParams, InputRequiredResult
+from inline_snapshot import snapshot
+from mcp_types import Annotations, ElicitRequest, ElicitRequestFormParams, InputRequiredResult, TextResourceContents
 from pydantic import BaseModel
 
+from mcp import Client
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError
 from mcp.server.mcpserver.resources import FunctionResource, ResourceTemplate
@@ -478,6 +483,123 @@ async def test_sync_fn_runs_in_worker_thread():
     assert isinstance(resource, FunctionResource)
     assert await resource.read() == "hello world"
     assert fn_thread[0] != main_thread
+
+
+@pytest.mark.anyio
+async def test_async_template_can_be_read_while_every_worker_thread_is_busy() -> None:
+    """SDK-defined: reading an `async def` template needs no worker thread, so it does not queue
+    behind blocking tools."""
+    mcp = MCPServer()
+    tool_started = anyio.Event()
+    read_finished = anyio.Event()
+
+    @mcp.tool()
+    def block() -> None:
+        anyio.from_thread.run_sync(tool_started.set)
+        anyio.from_thread.run(read_finished.wait)
+
+    @mcp.resource("orders://{order_id}")
+    async def order(order_id: str) -> str:
+        return f"order {order_id}"
+
+    limiter = anyio.to_thread.current_default_thread_limiter()
+    total_tokens = limiter.total_tokens
+
+    async with Client(mcp) as client, anyio.create_task_group() as tg:
+        limiter.total_tokens = 1
+        tg.start_soon(client.call_tool, "block")
+        try:
+            with anyio.fail_after(5):
+                await tool_started.wait()
+                assert limiter.available_tokens == 0
+                result = await client.read_resource("orders://42")
+        finally:
+            read_finished.set()
+            limiter.total_tokens = total_tokens
+
+        assert result.contents == snapshot(
+            [TextResourceContents(uri="orders://42", mime_type="text/plain", text="order 42")]
+        )
+
+
+@pytest.mark.anyio
+async def test_reading_an_async_template_that_never_awaits_lets_other_tasks_run() -> None:
+    """SDK-defined: server code that polls a template does not starve the task it is waiting for."""
+    mcp = MCPServer()
+    shipped = anyio.Event()
+
+    @mcp.resource("orders://{order_id}")
+    async def order(order_id: str) -> str:
+        return f"order {order_id}"
+
+    async def ship() -> None:
+        shipped.set()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(ship)
+        assert not shipped.is_set()
+        # Not through a `Client`, which yields on every request anyway.
+        await mcp.read_resource("orders://42")
+        assert shipped.is_set()
+
+
+@pytest.mark.anyio
+async def test_read_cancelled_while_a_sync_template_runs_discards_the_result() -> None:
+    """SDK-defined: a worker thread cannot be interrupted, so the cancellation lands once the
+    function has returned."""
+    mcp = MCPServer()
+    read_scope = anyio.CancelScope()
+
+    @mcp.resource("orders://{order_id}")
+    def order(order_id: str) -> str:
+        anyio.from_thread.run_sync(read_scope.cancel)
+        return f"order {order_id}"
+
+    async with Client(mcp) as client:
+        with read_scope:
+            await client.read_resource("orders://42")
+
+        assert read_scope.cancelled_caught
+
+
+@pytest.mark.anyio
+async def test_read_cancelled_while_an_async_template_awaits_a_thread_discards_the_result() -> None:
+    """SDK-defined: an `async def` template that offloads its own blocking work also outlives the
+    cancellation, which lands once it has returned."""
+    mcp = MCPServer()
+    read_scope = anyio.CancelScope()
+
+    def load_order(order_id: str) -> str:
+        anyio.from_thread.run_sync(read_scope.cancel)
+        return f"order {order_id}"
+
+    @mcp.resource("orders://{order_id}")
+    async def order(order_id: str) -> str:
+        return await anyio.to_thread.run_sync(load_order, order_id)
+
+    async with Client(mcp) as client:
+        with read_scope:
+            await client.read_resource("orders://42")
+
+        assert read_scope.cancelled_caught
+
+
+@pytest.mark.anyio
+async def test_read_cancelled_while_a_sync_template_runs_discards_an_input_required_result() -> None:
+    """SDK-defined: a cancelled read does not hand its caller another round to answer."""
+    mcp = MCPServer()
+    read_scope = anyio.CancelScope()
+
+    @mcp.resource("orders://{order_id}")
+    def order(order_id: str) -> InputRequiredResult:
+        anyio.from_thread.run_sync(read_scope.cancel)
+        return InputRequiredResult(request_state=order_id)
+
+    async with Client(mcp) as client:
+        with read_scope:
+            await client.session.read_resource("orders://42", allow_input_required=True)
+
+        assert read_scope.cancelled_caught
 
 
 @pytest.mark.anyio

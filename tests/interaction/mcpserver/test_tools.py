@@ -14,7 +14,7 @@ from mcp_types import (
     LoggingMessageNotificationParams,
     TextContent,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from mcp import MCPError
 from mcp.client import IncomingMessage
@@ -239,6 +239,39 @@ async def test_call_tool_invalid_arguments_become_error_result(connect: Connect)
     assert result.is_error is True
     assert isinstance(result.content[0], TextContent)
     assert result.content[0].text.startswith("Error executing tool add: 1 validation error")
+
+
+@requirement("mcpserver:tool:input-validation:input-not-echoed")
+@pytest.mark.parametrize(
+    ("arguments", "field", "rule"),
+    [
+        pytest.param({"ward": "SECRET", "patient": {"name": "Ada"}}, "ward", "int_parsing", id="rejected-value"),
+        pytest.param({"ward": 7, "patient": {"name": ["SECRET"]}}, "patient.name", "string_type", id="nested-value"),
+        pytest.param({"patient": {"name": "SECRET"}}, "ward", "missing", id="valid-value-beside-missing-argument"),
+    ],
+)
+async def test_invalid_arguments_error_names_the_field_and_rule_without_echoing_the_input(
+    connect: Connect, arguments: dict[str, JsonValue], field: str, rule: str
+) -> None:
+    """SDK-defined: the caller learns which field broke which rule, and the values it sent are not repeated."""
+    mcp = MCPServer("hospital")
+
+    class Patient(BaseModel):
+        name: str
+
+    @mcp.tool()
+    def admit(ward: int, patient: Patient) -> str:
+        raise NotImplementedError
+
+    async with connect(mcp) as client:
+        result = await client.call_tool("admit", arguments)
+
+    assert result.is_error is True
+    assert isinstance(result.content[0], TextContent)
+    # The wording is pydantic's, so only the field path and its stable error code are pinned.
+    assert field in result.content[0].text
+    assert rule in result.content[0].text
+    assert "SECRET" not in result.model_dump_json()
 
 
 @requirement("mcpserver:output-schema:server-validate")

@@ -82,6 +82,45 @@ async def main() -> None:
 
 `__aexit__` is the disconnection, which is why there is no `client.close()` to forget. **[Testing](get-started/testing.md)** is built on exactly this pattern.
 
+## `RuntimeError: Attempted to exit cancel scope in a different task than it was entered in`
+
+One task opened a `Client` and another one closed it. Or you never closed it, and Python tried to clean it up for you.
+
+An open `Client` holds an anyio task group, and that comes with two rules. Any task can *call* the client, but **the task that opened it has to close it**. And a task that opens several closes them **in reverse order**. Break that second rule and you get:
+
+```text
+RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope
+```
+
+The same rules apply to `ClientSession` and to transports like `stdio_client`.
+
+The usual cause is a `connect()` and `close()` pair of your own, built on `AsyncExitStack` or `__aenter__()`. Run `connect()` through `asyncio.gather()`, or in one web request with `close()` in another, and you have two tasks.
+
+Replace the pair with one `async with` around the code that uses the clients. In a web app, that's the lifespan.
+
+```python
+async def main() -> None:
+    url = "http://localhost:8000/mcp"
+    async with Client(url) as first, Client(url) as second:
+        await first.call_tool("forecast", {"city": "London"})
+        await second.call_tool("forecast", {"city": "Cairo"})
+```
+
+If your clients need to come and go independently, give each one a task of its own:
+
+```python title="client.py" hl_lines="14-17 31-32 35"
+--8<-- "docs_src/troubleshooting/tutorial009.py"
+```
+
+* `tg.start()` returns once the client is connected, and raises if it can't connect.
+* Setting the event tells `keep_open` to close its client. You can do that from any task, in any order.
+* The `except` stops a lost connection from cancelling your other clients.
+* The task group waits for every client to close, so set every event before you leave it.
+
+!!! warning
+    A long-lived client doesn't recover from `MCPError: Connection closed`, even after the server
+    comes back. Catch it where you make the call, and open a new `Client`.
+
 ## `Error executing tool <name>: <message>`, `Error executing tool <name>`, and `Unknown tool: <name>`
 
 You are reading a **result**, not an exception. `call_tool` did not raise, and it never will for a failing tool.
@@ -217,7 +256,7 @@ Invalid Host header
 
 The fix is the same `transport_security=TransportSecuritySettings(allowed_hosts=[...], allowed_origins=[...])` shown under `Server returned an error response`. Two of its edges are worth naming:
 
-* An `allowed_hosts` entry is an exact string. `"mcp.example.com"` matches a bare `Host` header and `"mcp.example.com:*"` matches any explicit port. List both.
+* An `allowed_hosts` entry must match exactly, apart from case. `"mcp.example.com"` matches a bare `Host` header and `"mcp.example.com:*"` matches any explicit port. List both.
 * A `403` with the body `Invalid Origin header` is the sibling check on the `Origin` header. It only fires for browsers (nothing else sends `Origin`), and `allowed_origins=` is its allowlist.
 
 **[Deploy & scale](run/deploy.md)** has the full treatment, including when switching the check off is the honest configuration.
@@ -275,6 +314,14 @@ The class is the same however the server words its `404`, so you may also see `S
 If it happens *without* a restart and without the client having gone quiet that long, you are running more than one worker without sticky sessions: each worker holds its own session table, so a request routed to the wrong one lands here. **[Deploy & scale](run/deploy.md)** and **[Serving legacy clients](run/legacy-clients.md)** own that story and its two fixes (sticky routing, or `stateless_http=True`).
 
 For the server operator, the matching log line is `Rejected request with unknown or expired session ID: <id>`. It is logged at `INFO`, so it is invisible at the usual `WARNING` threshold. Seeing it in bursts right after a deploy is normal; every connected client is reconnecting. When the session expired instead, that line is preceded by `Session <id> idle timeout`, also at `INFO`.
+
+## `MCPError: Received request before initialization was complete`
+
+The client sent a request before the `initialize` handshake.
+
+If you use `ClientSession` directly, call `await session.initialize()` first. Or use `Client`, which sets up the connection for you.
+
+If it started after a server **restart**, an SSE client has probably reopened its stream without repeating the handshake. Every SSE stream is a new session, so disconnect the client and connect it again.
 
 ## `MCPError: Method not found`
 
@@ -430,6 +477,7 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 * `ExceptionGroup: unhandled errors in a TaskGroup` is never the error. Read the **last line**; catching `MCPError` *inside* the `async with Client(...)` block skips the wrapping entirely.
 * `call_tool` does not raise for a failing tool. `Error executing tool ...` and `Unknown tool: ...` are results: check `result.is_error`. No message after the tool name means it crashed, and the traceback is in the server log.
 * `Client must be used within an async context manager` -> use `async with`. `Use @tool() instead of @tool` -> add the parentheses.
+* `Attempted to exit cancel scope in a different task` -> close each `Client` in the task that opened it, in reverse order.
 * `has an invalid x-mcp-header annotation` -> only `str`, `int` and `bool` arguments can be marked.
 * `Tool already exists:` in the server log is the only sign that two same-named tools collapsed into one.
 * One 421, three spellings: `Server returned an error response` (the python `Client`), `421 Misdirected Request` / `Invalid Host header` (everything else), `Invalid Host header: <host>` (the server log). Fix: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.

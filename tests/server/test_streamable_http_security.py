@@ -3,11 +3,14 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import anyio
 import httpx2
 import pytest
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -111,6 +114,73 @@ async def test_streamable_http_security_custom_allowed_hosts() -> None:
     async with streamable_http_security_client(settings) as client:
         response = await client.post("/", json=_initialize_body(), headers=_base_headers() | {"Host": "custom.host"})
         assert response.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_client_connects_to_a_host_allowlisted_in_uppercase() -> None:
+    """An uppercase entry, such as a Windows machine name, admits a client whose URL spells it the same way.
+
+    The client lowercases the host it sends, and RFC 9110 section 4.2.3 makes the two equivalent.
+    """
+    settings = TransportSecuritySettings(allowed_hosts=["MYHOST:*"])
+
+    with anyio.fail_after(5):
+        async with (
+            streamable_http_security_client(settings) as http,
+            Client(streamable_http_client("http://MYHOST:8000/", http_client=http)) as client,
+        ):
+            server_info = client.server_info
+
+    assert server_info is not None
+    assert server_info.name == SERVER_NAME
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("entry", "host", "status"),
+    [
+        ("MYHOST", "myhost", 200),
+        ("myhost", "MYHOST", 200),
+        ("MYHOST:*", "myhost:8000", 200),
+        ("myhost:*", "MYHOST:8000", 200),
+        ("MYHOST:80", "myhost:8000", 421),
+        ("MYHOST:*", "myhost.evil.example:8000", 421),
+        ("MYHOST:*", "evilmyhost:8000", 421),
+    ],
+)
+async def test_host_may_differ_from_its_allowlist_entry_only_by_case(entry: str, host: str, status: int) -> None:
+    """Hosts are case-insensitive (RFC 9110 section 4.2.3). Raw HTTP, because `Client` hides the status code."""
+    settings = TransportSecuritySettings(allowed_hosts=[entry])
+
+    async with streamable_http_security_client(settings) as http:
+        response = await http.post("/", json=_initialize_body(), headers=_base_headers() | {"Host": host})
+
+    assert response.status_code == status
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("entry", "origin", "status"),
+    [
+        ("HTTP://MYHOST", "http://myhost", 200),
+        ("http://myhost", "HTTP://MYHOST", 200),
+        ("HTTP://MYHOST:*", "http://myhost:8000", 200),
+        ("http://myhost:*", "HTTP://MYHOST:8000", 200),
+        ("HTTPS://MYHOST", "http://myhost", 403),
+        ("HTTP://MYHOST:*", "http://myhost.evil.example:8000", 403),
+    ],
+)
+async def test_origin_may_differ_from_its_allowlist_entry_only_by_case(entry: str, origin: str, status: int) -> None:
+    """An origin's scheme and host are case-insensitive (RFC 6454 section 4).
+
+    Raw HTTP, because `Client` hides the status code.
+    """
+    settings = TransportSecuritySettings(allowed_hosts=["127.0.0.1:*"], allowed_origins=[entry])
+
+    async with streamable_http_security_client(settings) as http:
+        response = await http.post("/", json=_initialize_body(), headers=_base_headers() | {"Origin": origin})
+
+    assert response.status_code == status
 
 
 @pytest.mark.anyio

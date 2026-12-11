@@ -1,12 +1,16 @@
 """`docs/troubleshooting.md`: every error string the page names, reproduced against the real SDK."""
 
+import asyncio
 import logging
 from typing import Annotated, Any
 
+import anyio
+import anyio.to_thread
 import httpx2
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    CONNECTION_CLOSED,
     INVALID_PARAMS,
     INVALID_REQUEST,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
@@ -26,9 +30,11 @@ from docs_src.troubleshooting import (
     tutorial006,
     tutorial007,
     tutorial008,
+    tutorial009,
 )
-from mcp import Client, MCPError
+from mcp import Client, ClientSession, MCPError
 from mcp.client import ClientRequestContext
+from mcp.client._memory import InMemoryTransport
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 from mcp.server.mcpserver import RequestStateSecurity
@@ -74,6 +80,107 @@ async def test_a_client_outside_its_async_with_refuses_every_call() -> None:
     client = Client(tutorial001.mcp)
     with pytest.raises(RuntimeError, match="^Client must be used within an async context manager$"):
         await client.list_tools()
+
+
+async def test_closing_a_client_from_another_task_raises() -> None:
+    """The `exit cancel scope` entry: `asyncio.gather()` opens the client in a task of its own."""
+
+    async def main() -> None:
+        client = Client(MCPServer("Weather"))
+        await asyncio.gather(client.__aenter__())
+        await client.__aexit__(None, None, None)
+
+    with anyio.fail_after(5), pytest.raises(RuntimeError) as exc_info:
+        # A throwaway event loop, because the mistake leaves cancel scopes that can never be unwound.
+        await anyio.to_thread.run_sync(anyio.run, main, abandon_on_cancel=True)
+    # anyio's text, so only a stable prefix.
+    assert str(exc_info.value).startswith("Attempted to exit cancel scope in a different task than it was entered in")
+
+
+async def test_closing_clients_out_of_order_raises() -> None:
+    """The `exit cancel scope` entry: one task opens two clients and closes the older one first."""
+
+    async def main() -> None:
+        first, second = Client(MCPServer("first")), Client(MCPServer("second"))
+        await first.__aenter__()
+        await second.__aenter__()
+        await first.__aexit__(None, None, None)
+
+    with anyio.fail_after(5), pytest.raises(RuntimeError) as exc_info:
+        # A throwaway event loop, because the mistake leaves cancel scopes that can never be unwound.
+        await anyio.to_thread.run_sync(anyio.run, main, abandon_on_cancel=True)
+    # anyio's text, so only a stable prefix.
+    assert str(exc_info.value).startswith("Attempted to exit a cancel scope that isn't the current task")
+
+
+async def test_clients_with_a_task_each_can_close_in_the_order_they_opened() -> None:
+    """tutorial009: closing the first client leaves the second one working."""
+    first, second = Client(tutorial001.mcp), Client(tutorial001.mcp)
+    close_first, close_second = anyio.Event(), anyio.Event()
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg:
+            await tg.start(tutorial009.keep_open, first, close_first)
+            await tg.start(tutorial009.keep_open, second, close_second)
+
+            close_first.set()
+            await anyio.wait_all_tasks_blocked()
+            with pytest.raises(RuntimeError) as exc_info:
+                await first.list_tools()
+            assert str(exc_info.value) == snapshot("Client must be used within an async context manager")
+
+            result = await second.call_tool("forecast", {"city": "Cairo"})
+            assert result.structured_content == {"result": "Sun."}
+            close_second.set()
+
+
+async def test_starting_a_client_that_cannot_connect_raises_the_connection_error() -> None:
+    """tutorial009: `keep_open` doesn't swallow a failure to connect."""
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused")
+
+    with anyio.fail_after(5):
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(refuse)) as http, anyio.create_task_group() as tg:
+            client = Client(streamable_http_client("http://localhost:8000/mcp", http_client=http))
+            with pytest.RaisesGroup(httpx2.ConnectError, flatten_subgroups=True):  # pragma: no branch
+                await tg.start(tutorial009.keep_open, client, anyio.Event())
+
+
+async def test_a_lost_connection_stays_closed_and_leaves_the_other_client_running() -> None:
+    """tutorial009: one server goes away and comes back. Only its own client is affected, for good."""
+    server = MCPServer("Flaky")
+    down = False
+
+    async def refuse_while_down(request: httpx2.Request) -> None:
+        if down:
+            raise httpx2.ConnectError("refused")
+
+    transport = httpx2.ASGITransport(app=server.streamable_http_app())
+    http = httpx2.AsyncClient(transport=transport, event_hooks={"request": [refuse_while_down]})
+    flaky = Client(streamable_http_client("http://localhost:8000/mcp", http_client=http))
+    healthy = Client(tutorial001.mcp)
+    close = anyio.Event()
+    with anyio.fail_after(5):
+        async with server.session_manager.run(), http, anyio.create_task_group() as tg:
+            await tg.start(tutorial009.keep_open, flaky, close)
+            await tg.start(tutorial009.keep_open, healthy, close)
+
+            down = True
+            with pytest.raises(MCPError) as exc_info:
+                await flaky.list_tools()
+            assert exc_info.value.code == CONNECTION_CLOSED
+            assert str(exc_info.value) == snapshot("Connection closed")
+            await anyio.wait_all_tasks_blocked()
+
+            down = False
+            with pytest.raises(MCPError) as exc_info:
+                await flaky.list_tools()
+            assert exc_info.value.code == CONNECTION_CLOSED
+            assert str(exc_info.value) == snapshot("Connection closed")
+
+            result = await healthy.call_tool("forecast", {"city": "Cairo"})
+            assert result.structured_content == {"result": "Sun."}
+            close.set()
 
 
 async def test_a_failing_tool_returns_is_error_true_instead_of_raising() -> None:
@@ -220,6 +327,24 @@ async def test_a_session_id_the_server_never_issued_gets_a_404_session_not_found
     assert response.status_code == 404
     assert response.headers["content-type"] == "application/json"
     assert response.json() == {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Session not found"}}
+
+
+async def test_a_call_rejected_before_initialize_succeeds_after_it() -> None:
+    """The SDK-defined error and the page's fix, on a bare `ClientSession` because `Client` connects for you."""
+    async with (
+        InMemoryTransport(tutorial001.mcp) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as session,
+    ):
+        with anyio.fail_after(5):
+            with pytest.raises(MCPError) as exc_info:
+                await session.call_tool("forecast", {"city": "London"})
+
+            await session.initialize()
+            result = await session.call_tool("forecast", {"city": "London"})
+
+    assert exc_info.value.code == INVALID_PARAMS
+    assert str(exc_info.value) == snapshot("Received request before initialization was complete")
+    assert result.structured_content == snapshot({"result": "Rain."})
 
 
 async def test_ctx_elicit_at_2026_has_no_back_channel() -> None:
