@@ -121,7 +121,7 @@ def _import_server(file: Path, server_object: str | None = None):  # pragma: no 
 
     Args:
         file: Path to the file
-        server_object: Optional object name in format "module:object" or just "object"
+        server_object: Optional name of the server object in the file
 
     Returns:
         The server object
@@ -177,21 +177,7 @@ def _import_server(file: Path, server_object: str | None = None):  # pragma: no 
         )
         sys.exit(1)
 
-    # Handle module:object syntax
-    if ":" in server_object:
-        module_name, object_name = server_object.split(":", 1)
-        try:
-            server_module = importlib.import_module(module_name)
-            server = getattr(server_module, object_name, None)
-        except ImportError:
-            logger.error(
-                f"Could not import module '{module_name}'",
-                extra={"file": str(file)},
-            )
-            sys.exit(1)
-    else:
-        # Just object name
-        server = getattr(module, server_object, None)
+    server = getattr(module, server_object, None)
 
     if server is None:
         logger.error(
