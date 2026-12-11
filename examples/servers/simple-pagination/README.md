@@ -34,21 +34,17 @@ from mcp import Client, StdioServerParameters
 
 async def main():
     async with Client(StdioServerParameters(command="uv", args=["run", "mcp-simple-pagination"])) as client:
-        # Get first page of tools
         tools_page1 = await client.list_tools()
         print(f"First page: {len(tools_page1.tools)} tools")
         print(f"Next cursor: {tools_page1.next_cursor}")
 
-        # Get second page using cursor
-        if tools_page1.next_cursor:
+        if tools_page1.next_cursor is not None:
             tools_page2 = await client.list_tools(cursor=tools_page1.next_cursor)
             print(f"Second page: {len(tools_page2.tools)} tools")
 
-        # Similarly for resources
         resources_page1 = await client.list_resources()
         print(f"First page: {len(resources_page1.resources)} resources")
 
-        # And for prompts
         prompts_page1 = await client.list_prompts()
         print(f"First page: {len(prompts_page1.prompts)} prompts")
 
