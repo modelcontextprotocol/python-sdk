@@ -19,6 +19,7 @@ from mcp_types import (
     CLIENT_INFO_META_KEY,
     CONNECTION_CLOSED,
     INTERNAL_ERROR,
+    INVALID_PARAMS,
     LOG_LEVEL_META_KEY,
     METHOD_NOT_FOUND,
     PROTOCOL_VERSION_META_KEY,
@@ -385,6 +386,13 @@ def _input_required_unexpected(method: str) -> RuntimeError:
     )
 
 
+def _declares_elicitation_mode(capability: types.ElicitationCapability, mode: Literal["form", "url"]) -> bool:
+    if mode == "url":
+        return capability.url is not None
+    # A bare `{}` predates modes, so the spec reads it as form only.
+    return capability.form is not None or capability.url is None
+
+
 class ClientSession:
     """Client half of an MCP connection, running on a `Dispatcher`.
 
@@ -415,6 +423,7 @@ class ClientSession:
         *,
         log_level: types.LoggingLevel | None = None,
         sampling_capabilities: types.SamplingCapability | None = None,
+        elicitation_capabilities: types.ElicitationCapability | None = None,
         extensions: dict[str, dict[str, Any]] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
         notification_bindings: Sequence[NotificationBinding[Any]] | None = None,
@@ -433,6 +442,7 @@ class ClientSession:
             str, tuple[MemoryObjectSendStream[BaseModel], MemoryObjectReceiveStream[BaseModel]]
         ] = {}
         self._elicitation_callback = elicitation_callback or _default_elicitation_callback
+        self._elicitation_capabilities = elicitation_capabilities if elicitation_callback else None
         self._list_roots_callback = list_roots_callback or _default_list_roots_callback
         self._logging_callback = logging_callback or _default_logging_callback
         self._log_level: types.LoggingLevel | None = log_level
@@ -637,8 +647,11 @@ class ClientSession:
             if self._sampling_callback is not _default_sampling_callback
             else None
         )
+        all_modes = types.ElicitationCapability(
+            form=types.FormElicitationCapability(), url=types.UrlElicitationCapability()
+        )
         elicitation = (
-            types.ElicitationCapability(form=types.FormElicitationCapability(), url=types.UrlElicitationCapability())
+            (self._elicitation_capabilities or all_modes)
             if self._elicitation_callback is not _default_elicitation_callback
             else None
         )
@@ -1395,12 +1408,16 @@ class ClientSession:
         2026-07-28 multi-round-trip driver, which dispatches the embedded
         `InputRequiredResult.input_requests` through the same callbacks.
 
-        Returns the callback's `InputResponse`, or `ErrorData` when the callback declines.
+        Returns the callback's `InputResponse`, or `ErrorData` when the callback declines
+        or the request uses an elicitation mode this client did not declare.
         """
         match request:
             case types.CreateMessageRequest(params=p):
                 return await self._sampling_callback(ctx, p)
             case types.ElicitRequest(params=p):
+                capability = self._elicitation_capabilities
+                if capability is not None and not _declares_elicitation_mode(capability, p.mode):
+                    return types.ErrorData(code=INVALID_PARAMS, message=f"Elicitation mode {p.mode!r} not supported")
                 return await self._elicitation_callback(ctx, p)
             case types.ListRootsRequest():  # pragma: no branch
                 return await self._list_roots_callback(ctx)

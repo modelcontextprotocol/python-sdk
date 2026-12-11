@@ -16,6 +16,7 @@ import httpx2
 from httpx2 import ServerSentEvent
 from mcp_types import (
     ClientCapabilities,
+    ElicitationCapability,
     Implementation,
     InitializeRequestParams,
     JSONRPCMessage,
@@ -73,6 +74,7 @@ class Connect(Protocol):
         message_handler: MessageHandlerFnT | None = None,
         client_info: Implementation | None = None,
         elicitation_callback: ElicitationFnT | None = None,
+        elicitation_capabilities: ElicitationCapability | None = None,
         extensions: Sequence[ClientExtension] | None = None,
         spec_version: str = LATEST_HANDSHAKE_VERSION,
     ) -> AbstractAsyncContextManager[Client]: ...
@@ -90,6 +92,7 @@ async def connect_in_memory(
     message_handler: MessageHandlerFnT | None = None,
     client_info: Implementation | None = None,
     elicitation_callback: ElicitationFnT | None = None,
+    elicitation_capabilities: ElicitationCapability | None = None,
     extensions: Sequence[ClientExtension] | None = None,
     spec_version: str = LATEST_HANDSHAKE_VERSION,
 ) -> AsyncIterator[Client]:
@@ -110,6 +113,7 @@ async def connect_in_memory(
         message_handler=message_handler,
         client_info=client_info,
         elicitation_callback=elicitation_callback,
+        elicitation_capabilities=elicitation_capabilities,
         extensions=extensions,
     ) as client:
         yield client
@@ -131,6 +135,7 @@ async def connect_over_streamable_http(
     message_handler: MessageHandlerFnT | None = None,
     client_info: Implementation | None = None,
     elicitation_callback: ElicitationFnT | None = None,
+    elicitation_capabilities: ElicitationCapability | None = None,
     extensions: Sequence[ClientExtension] | None = None,
     spec_version: str = LATEST_HANDSHAKE_VERSION,
 ) -> AsyncIterator[Client]:
@@ -167,6 +172,7 @@ async def connect_over_streamable_http(
             message_handler=message_handler,
             client_info=client_info,
             elicitation_callback=elicitation_callback,
+            elicitation_capabilities=elicitation_capabilities,
             extensions=extensions,
         ) as client,
     ):
@@ -372,6 +378,7 @@ async def connect_over_sse(
     message_handler: MessageHandlerFnT | None = None,
     client_info: Implementation | None = None,
     elicitation_callback: ElicitationFnT | None = None,
+    elicitation_capabilities: ElicitationCapability | None = None,
     extensions: Sequence[ClientExtension] | None = None,
     spec_version: str = LATEST_HANDSHAKE_VERSION,
 ) -> AsyncIterator[Client]:
@@ -407,6 +414,7 @@ async def connect_over_sse(
         message_handler=message_handler,
         client_info=client_info,
         elicitation_callback=elicitation_callback,
+        elicitation_capabilities=elicitation_capabilities,
         extensions=extensions,
     ) as client:
         yield client
