@@ -46,7 +46,7 @@ from mcp_types import (
 )
 from mcp_types import methods as _methods
 from pydantic import ValidationError
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
@@ -397,7 +397,13 @@ async def handle_modern_request(
         await Response(status_code=406)(scope, receive, send)
         return
 
-    body = await request.body()
+    try:
+        body = await request.body()
+    except ClientDisconnect:
+        logger.debug("Client disconnected before the request body was read")
+        # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+        await Response(status_code=400)(scope, receive, send)
+        return
     try:
         decoded = json.loads(body)
     except (ValueError, RecursionError):

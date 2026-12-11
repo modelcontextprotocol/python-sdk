@@ -3144,6 +3144,15 @@ REQUIREMENTS: dict[str, Requirement] = {
             ),
         ),
     ),
+    "hosting:http:disconnect-mid-body": Requirement(
+        source="issue:#3469",
+        behavior=(
+            "A POST whose client disconnects before sending the whole body is answered 400, is not logged "
+            "as an error, and does not affect later requests."
+        ),
+        transports=("streamable-http", "sse"),
+        note="Only observable over HTTP: 400 is an HTTP status code.",
+    ),
     "hosting:http:disconnect-not-cancel": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#sending-messages-to-the-server",
         behavior=(
