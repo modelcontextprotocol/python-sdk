@@ -43,6 +43,30 @@ async def test_scalar_return_is_wrapped() -> None:
         assert result.structured_content == {"result": 17}
 
 
+async def test_bytes_are_sent_as_text_and_fail_when_not_utf8() -> None:
+    """SDK-defined: a `bytes` result is decoded as UTF-8, so anything else is a tool error."""
+    mcp = MCPServer("Weather")
+    city = "Reykjavík"
+
+    @mcp.tool()
+    def get_city() -> bytes:
+        return city.encode()
+
+    @mcp.tool()
+    def get_radar() -> bytes:
+        return b"\x89PNG"
+
+    async with Client(mcp) as client:
+        text = await client.call_tool("get_city", {})
+        binary = await client.call_tool("get_radar", {})
+
+    assert not text.is_error
+    assert text.content == snapshot([TextContent(text='"Reykjavík"')])
+    assert text.structured_content == {"result": city}
+    assert binary.is_error
+    assert binary.content == snapshot([TextContent(text="Error executing tool get_radar")])
+
+
 async def test_basemodel_is_the_schema() -> None:
     """tutorial002: a `BaseModel` return type is the output schema itself: no wrapper."""
     async with Client(tutorial002.mcp) as client:

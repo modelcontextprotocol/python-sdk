@@ -35,6 +35,8 @@ result.structured_content  # {"result": 17}
 
 Every scalar gets the same wrapper: `str`, `int`, `float`, `bool`, `bytes`, `None`.
 
+A `bytes` value is sent as text, not base64, so it must be valid UTF-8 or the call fails. For binary data, return an `Image`, `Audio` or `EmbeddedResource` instead (see **[Images, audio & icons](media.md)**).
+
 ## Two channels
 
 Why send the same value twice?
