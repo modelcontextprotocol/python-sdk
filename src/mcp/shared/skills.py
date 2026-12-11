@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from mcp_types import CacheableResult, PaginatedRequestParams, PaginatedResult, Request, RequestParams, Resource
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -218,6 +218,27 @@ class ReadDirectoryRequest(Request[ReadDirectoryParams, Literal["resources/direc
     params: ReadDirectoryParams
 
 
+def _split_resource_uri(role: str, uri: str) -> SplitResult:
+    """Split an absolute resource URI, which error messages refer to as `role`.
+
+    Raises:
+        ValueError: If `uri` has no scheme, has a query or fragment, or its path has a
+            `.` or `..` segment or a doubled slash once percent-decoded.
+    """
+    parts = urlsplit(uri)
+    # `urlsplit` reports an empty query or fragment the same as an absent one.
+    if not parts.scheme or "?" in uri or "#" in uri:
+        raise ValueError(f"{role} {uri!r} is not a valid absolute resource URI")
+    # The authority is the first skill path segment (SEP-2640), and Windows also splits on backslashes.
+    path = unquote(parts.netloc + parts.path).replace("\\", "/")
+    if any(segment in (".", "..") for segment in path.split("/")):
+        raise ValueError(f"{role} {uri!r} contains a traversal segment")
+    # What follows an empty segment reads as an absolute path when joined onto a directory.
+    if "//" in path:
+        raise ValueError(f"{role} {uri!r} contains an empty segment")
+    return parts
+
+
 def skill_name_from_uri(uri: str) -> str:
     """Return the skill `name` encoded in a `SKILL.md` resource URI.
 
@@ -226,11 +247,10 @@ def skill_name_from_uri(uri: str) -> str:
     prefix) that segment is the authority.
 
     Raises:
-        ValueError: If `uri` is not an absolute URI ending in `/SKILL.md`.
+        ValueError: If `uri` is not an absolute URI ending in `/SKILL.md`, or has a
+            query, a fragment, a doubled slash or a traversal segment.
     """
-    parts = urlsplit(uri)
-    if not parts.scheme or parts.query or parts.fragment:
-        raise ValueError(f"skill URI {uri!r} is not a valid absolute resource URI")
+    parts = _split_resource_uri("skill URI", uri)
     if not parts.path.endswith("/SKILL.md"):
         raise ValueError(f"skill URI {uri!r} must end in /SKILL.md")
     directory = parts.path[: -len("/SKILL.md")].strip("/")
@@ -246,9 +266,7 @@ def skill_name_from_uri(uri: str) -> str:
 def _validate_resource_uri_in_skill(skill_uri: str, resource_uri: str) -> None:
     """Raise `ValueError` unless `resource_uri` names a file within `skill_uri`'s directory."""
     skill_parts = urlsplit(skill_uri)
-    resource_parts = urlsplit(resource_uri)
-    if not resource_parts.scheme or resource_parts.query or resource_parts.fragment:
-        raise ValueError(f"resource URI {resource_uri!r} is invalid")
+    resource_parts = _split_resource_uri("resource URI", resource_uri)
     if resource_uri.endswith("/"):
         raise ValueError(f"resource URI {resource_uri!r} names a directory, not a file")
     if skill_parts.scheme != resource_parts.scheme or skill_parts.netloc != resource_parts.netloc:
@@ -256,22 +274,18 @@ def _validate_resource_uri_in_skill(skill_uri: str, resource_uri: str) -> None:
     root = skill_parts.path[: -len("/SKILL.md")]
     if resource_parts.path != skill_parts.path and not resource_parts.path.startswith(root + "/"):
         raise ValueError(f"resource URI {resource_uri!r} is outside the skill root {skill_uri!r}")
-    if any(segment in (".", "..") for segment in resource_parts.path.split("/")):
-        raise ValueError(f"resource URI {resource_uri!r} contains a traversal segment")
 
 
 def parse_directory_uri(uri: str) -> tuple[str, str, str]:
     """Split a directory resource URI into `(scheme, netloc, path)`.
 
     Raises:
-        ValueError: If `uri` has a trailing slash, or is otherwise not a valid
-            absolute resource URI.
+        ValueError: If `uri` has a trailing slash, a query, a fragment, a doubled slash
+            or a traversal segment, or is otherwise not a valid absolute resource URI.
     """
     if uri.endswith("/"):
         raise ValueError(f"directory URI {uri!r} must not have a trailing slash")
-    parts = urlsplit(uri)
-    if not parts.scheme or parts.query or parts.fragment:
-        raise ValueError(f"directory URI {uri!r} is not a valid absolute resource URI")
+    parts = _split_resource_uri("directory URI", uri)
     return parts.scheme, parts.netloc, parts.path
 
 
@@ -290,13 +304,11 @@ def validate_directory_result(uri: str, result: ReadDirectoryResult) -> None:
     seen_uris: set[str] = set()
     prefix = parent_path.rstrip("/") + "/" if parent_path.rstrip("/") else "/"
     for resource in result.resources:
-        child = urlsplit(resource.uri)
-        if not child.scheme or child.query or child.fragment:
-            raise ValueError(f"directory {uri!r} child has invalid URI {resource.uri!r}")
+        child = _split_resource_uri(f"directory {uri!r} child", resource.uri)
         if child.scheme != scheme or child.netloc != netloc:
             raise ValueError(f"resource {resource.uri!r} is not a child of directory {uri!r}")
         relative = child.path.removeprefix(prefix)
-        if relative == child.path or not relative or "/" in relative or relative in (".", ".."):
+        if relative == child.path or not relative or "/" in relative:
             raise ValueError(f"resource {resource.uri!r} is not a direct child of directory {uri!r}")
         if resource.uri in seen_uris:
             raise ValueError(f"directory {uri!r} contains a duplicate child {resource.uri!r}")

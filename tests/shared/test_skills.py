@@ -132,7 +132,7 @@ def test_skill_rejects_names_violating_the_agent_skills_grammar(name: str) -> No
 
 def test_skill_rejects_an_invalid_resource_uri() -> None:
     """A resource URI with a query component fails the same shape check as a skill URI."""
-    with pytest.raises(ValidationError, match="is invalid"):
+    with pytest.raises(ValidationError, match="absolute resource URI"):
         _skill(extra_resources=[_resource("skill://git-workflow/x.md?y=1")])
 
 
@@ -308,7 +308,7 @@ def test_parse_directory_uri_rejects_malformed_uris(uri: str) -> None:
 
 def test_validate_directory_result_rejects_a_child_with_a_query_component() -> None:
     result = ReadDirectoryResult(resources=[Resource(uri="skill://pdf/templates/x.md?y=1", name="x.md")])
-    with pytest.raises(ValueError, match="invalid URI"):
+    with pytest.raises(ValueError, match="absolute resource URI"):
         validate_directory_result("skill://pdf/templates", result)
 
 
@@ -346,7 +346,7 @@ def test_validate_directory_result_rejects_a_grandchild() -> None:
 def test_validate_directory_result_rejects_a_dot_segment_child(child_uri: str) -> None:
     """A `.`/`..` child is a traversal segment, not a real direct child of the directory."""
     result = ReadDirectoryResult(resources=[Resource(uri=child_uri, name="x")])
-    with pytest.raises(ValueError, match="direct child"):
+    with pytest.raises(ValueError, match="traversal segment"):
         validate_directory_result("skill://pdf/templates", result)
 
 
