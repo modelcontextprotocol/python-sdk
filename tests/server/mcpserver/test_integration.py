@@ -350,11 +350,11 @@ async def test_structured_output() -> None:
         assert "5.2" in result_text  # wind_speed
 
 
-@pytest.mark.parametrize("mode", ["RGB", "CMYK"])
-async def test_images_thumbnail_is_a_decodable_png(tmp_path: Path, mode: str) -> None:
+@pytest.mark.parametrize(("mode", "keeps_profile"), [("RGB", True), ("CMYK", False)])
+async def test_images_thumbnail_is_a_decodable_png(tmp_path: Path, mode: str, keeps_profile: bool) -> None:
     """The images example returns a real PNG file under `image/png`, so a client can decode it."""
     source = tmp_path / "photo.jpg"
-    PILImage.new(mode, (400, 300)).save(source)
+    PILImage.new(mode, (400, 300)).save(source, icc_profile=b"profile")
 
     async with Client(images.mcp) as client:
         result = await client.call_tool("create_thumbnail", {"image_path": str(source)})
@@ -364,4 +364,6 @@ async def test_images_thumbnail_is_a_decodable_png(tmp_path: Path, mode: str) ->
     assert isinstance(content, ImageContent)
     assert content.mime_type == "image/png"
     thumbnail = PILImage.open(io.BytesIO(base64.b64decode(content.data)))
+    thumbnail.load()  # `open` reads only the header.
     assert (thumbnail.format, thumbnail.size) == ("PNG", (100, 75))
+    assert ("icc_profile" in thumbnail.info) is keeps_profile
