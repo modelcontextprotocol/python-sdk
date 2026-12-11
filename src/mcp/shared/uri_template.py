@@ -461,12 +461,10 @@ class UriTemplate:
 
         This is the inverse of :meth:`expand`. The URI is matched via a
         linear scan of the template and captured values are
-        percent-decoded. The round-trip ``match(expand({k: v})) == {k: v}``
-        holds when ``v`` does not contain its operator's separator
-        unencoded: ``{.ext}`` with ``ext="tar.gz"`` expands to
-        ``.tar.gz`` but does not match — the scan stops ``ext`` at the
-        first ``.`` and the trailing ``.gz`` has nothing to consume it.
-        RFC 6570 §1.4 notes this is an inherent reversal limitation.
+        percent-decoded. Expansion loses information (RFC 6570 §1.4), so
+        `match(expand(values))` is not guaranteed to return `values`. For
+        example, `file{.ext}` with `ext="tar.gz"` does not match its own
+        expansion, and `{+v}` with `v="%33"` matches back as `"3"`.
 
         Matching is structural at the URI level only: a simple ``{name}``
         will not match across a literal ``/`` in the URI (the scan stops
