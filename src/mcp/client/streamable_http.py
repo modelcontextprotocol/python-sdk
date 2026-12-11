@@ -629,7 +629,7 @@ class StreamableHTTPTransport:
                 )
             else:
                 await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
-        except Exception as e:  # pragma: no cover
+        except Exception as e:
             logger.debug(f"Reconnection failed: {e}")
             # Try to reconnect again if we still have an event ID
             await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)

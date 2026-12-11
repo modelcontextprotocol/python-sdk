@@ -102,6 +102,8 @@ class ServerSession:
 
         Raises:
             MCPError: The peer responded with an error.
+            RequestTimeoutError: The read timeout elapsed.
+            ConnectionClosedError: The connection closed first.
             NoBackChannelError: The connection has no back-channel for
                 server-initiated requests (raised by the held `Outbound`).
             pydantic.ValidationError: The peer's result does not match `result_type`.

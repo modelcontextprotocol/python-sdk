@@ -373,6 +373,40 @@ async def test_a_response_stream_that_ends_before_the_response_raises_connection
             )
 
 
+@requirement("protocol:error:connection-closed")
+async def test_a_response_stream_that_cannot_be_resumed_raises_connection_closed() -> None:
+    """SDK-defined: the server had accepted the call, so 404s while resuming it are not `SessionNotFoundError`."""
+    resumable = anyio.Event()
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "block"
+        assert ctx.close_sse_stream is not None
+        # Once the client has seen an event, it has an ID to resume from.
+        await ctx.session.report_progress(1)
+        await resumable.wait()
+        await ctx.close_sse_stream()
+        await anyio.Event().wait()
+        raise NotImplementedError
+
+    server = Server("blocker", on_call_tool=call_tool)
+
+    async def on_progress(progress: float, total: float | None, message: str | None) -> None:
+        resumable.set()
+
+    async def lose_session(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            request.headers["mcp-session-id"] = "unknown"
+
+    app = mounted_app(server, event_store=SequencedEventStore(), retry_interval=0, on_request=lose_session)
+    with anyio.fail_after(5):
+        async with app as (http, _), client_via_http(http) as client:
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("block", {}, progress_callback=on_progress)
+            assert exc_info.value.error == snapshot(
+                ErrorData(code=CONNECTION_CLOSED, message="SSE stream ended and reconnection attempts were exhausted")
+            )
+
+
 @requirement("client-transport:http:null-id-error")
 async def test_a_null_id_error_in_a_200_json_response_fails_only_the_call_it_answers() -> None:
     """SDK-defined: the call whose POST got the error raises it, and another call in flight completes.
