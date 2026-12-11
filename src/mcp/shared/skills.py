@@ -222,19 +222,21 @@ def _split_resource_uri(role: str, uri: str) -> SplitResult:
     """Split an absolute resource URI, which error messages refer to as `role`.
 
     Raises:
-        ValueError: If `uri` has no scheme, has a query or fragment, or its path has a
-            `.` or `..` segment or a doubled slash once percent-decoded.
+        ValueError: If `uri` has no scheme, has a query, a fragment or a control character,
+            or has a `.`, `..` or empty segment once percent-decoded.
     """
     parts = urlsplit(uri)
-    # `urlsplit` reports an empty query or fragment the same as an absent one.
-    if not parts.scheme or "?" in uri or "#" in uri:
+    # `urlsplit` silently drops leading spaces, some control characters, and an empty query or fragment.
+    if not parts.scheme or re.search(r"^ |[\x00-\x1f?#]", uri):
         raise ValueError(f"{role} {uri!r} is not a valid absolute resource URI")
-    # The authority is the first skill path segment (SEP-2640), and Windows also splits on backslashes.
-    path = unquote(parts.netloc + parts.path).replace("\\", "/")
-    if any(segment in (".", "..") for segment in path.split("/")):
+    # The authority is the first skill path segment (SEP-2640), whether read whole or as a host.
+    pieces = (parts.netloc, parts.hostname, parts.path.removeprefix("/"))
+    # Windows also splits on backslashes.
+    segments = [segment for piece in pieces if piece for segment in re.split(r"[/\\]", unquote(piece))]
+    if "." in segments or ".." in segments:
         raise ValueError(f"{role} {uri!r} contains a traversal segment")
     # What follows an empty segment reads as an absolute path when joined onto a directory.
-    if "//" in path:
+    if "" in segments:
         raise ValueError(f"{role} {uri!r} contains an empty segment")
     return parts
 
@@ -266,9 +268,9 @@ def skill_name_from_uri(uri: str) -> str:
 def _validate_resource_uri_in_skill(skill_uri: str, resource_uri: str) -> None:
     """Raise `ValueError` unless `resource_uri` names a file within `skill_uri`'s directory."""
     skill_parts = urlsplit(skill_uri)
-    resource_parts = _split_resource_uri("resource URI", resource_uri)
     if resource_uri.endswith("/"):
         raise ValueError(f"resource URI {resource_uri!r} names a directory, not a file")
+    resource_parts = _split_resource_uri("resource URI", resource_uri)
     if skill_parts.scheme != resource_parts.scheme or skill_parts.netloc != resource_parts.netloc:
         raise ValueError(f"resource URI {resource_uri!r} is outside the skill root {skill_uri!r}")
     root = skill_parts.path[: -len("/SKILL.md")]

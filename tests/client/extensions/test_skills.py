@@ -383,7 +383,12 @@ async def test_list_skills_threads_request_meta_onto_every_page() -> None:
         ("skill://acme/%2e%2E/{}", "contains a traversal segment"),
         ("skill://acme/..%5Cprivate/{}", "contains a traversal segment"),
         ("skill://../{}", "contains a traversal segment"),
+        ("skill://user@..:80/{}", "contains a traversal segment"),
         ("skill://acme//etc/{}", "contains an empty segment"),
+        ("skill://%2Fetc/{}", "contains an empty segment"),
+        ("skill://acme/{}%2F", "contains an empty segment"),
+        ("skill://acme/{}\n", "is not a valid absolute resource URI"),
+        (" skill://acme/{}", "is not a valid absolute resource URI"),
         ("skill://acme/{}?", "is not a valid absolute resource URI"),
         ("skill://acme/{}#", "is not a valid absolute resource URI"),
     ],
@@ -416,6 +421,7 @@ async def test_server_refuses_a_malformed_uri_before_any_handler_runs(template: 
         ("..%2Fsecret.md", "contains a traversal segment"),
         (r"..\secret.md", "contains a traversal segment"),
         ("%2Fetc%2Fpasswd", "contains an empty segment"),
+        ("notes%2F", "contains an empty segment"),
         ("notes.md?", "is not a valid absolute resource URI"),
         ("notes.md#", "is not a valid absolute resource URI"),
     ],
@@ -427,11 +433,13 @@ async def test_client_refuses_a_malformed_file_uri_in_a_manifest_or_directory(na
     uri = f"{root}/{name}"
 
     async def get_skill(ctx: ServerRequestContext, params: GetSkillParams) -> dict[str, Any]:
+        assert params.uri == _SKILL_URI
         skill = _skill().model_dump(exclude_none=True)
         skill["resources"].append({"uri": uri, "digest": _SKILL_DIGEST, "size": 1})
         return {"skill": skill}
 
     async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+        assert params.uri == root
         return ReadDirectoryResult(resources=[Resource(uri=uri, name=name)])
 
     class UncheckedSkills(Extension):
@@ -457,7 +465,7 @@ async def test_client_refuses_a_malformed_file_uri_in_a_manifest_or_directory(na
     assert str(read.value) == f"directory {root!r} child {uri!r} {reason}"
 
 
-@pytest.mark.parametrize("root", ["skill://pdf", "file:///skills/pdf"])
+@pytest.mark.parametrize("root", ["skill://pdf", "file:///skills/pdf", "file:///C:/skills/pdf"])
 async def test_file_names_that_only_resemble_a_malformed_uri_reach_the_client(root: str) -> None:
     """SDK-defined: only whole segments count, decoded once, and an empty authority is not an empty segment."""
     names = [".hidden", "...", "v1..2.md", "why%3F.md", "a%5Cb.md", "%252e%252e"]

@@ -7,6 +7,7 @@ Server- and client-side end-to-end wiring live in `tests/server/test_skills.py` 
 from typing import Any
 
 import pytest
+from inline_snapshot import snapshot
 from mcp_types import Resource
 from pydantic import ValidationError
 
@@ -132,8 +133,10 @@ def test_skill_rejects_names_violating_the_agent_skills_grammar(name: str) -> No
 
 def test_skill_rejects_an_invalid_resource_uri() -> None:
     """A resource URI with a query component fails the same shape check as a skill URI."""
-    with pytest.raises(ValidationError, match="absolute resource URI"):
+    with pytest.raises(ValidationError) as exc_info:
         _skill(extra_resources=[_resource("skill://git-workflow/x.md?y=1")])
+    # Pydantic wraps the SDK's message in its own text.
+    assert "resource URI 'skill://git-workflow/x.md?y=1' is not a valid absolute resource URI" in str(exc_info.value)
 
 
 def test_skill_rejects_a_resource_with_the_same_authority_but_a_sibling_path() -> None:
@@ -308,8 +311,11 @@ def test_parse_directory_uri_rejects_malformed_uris(uri: str) -> None:
 
 def test_validate_directory_result_rejects_a_child_with_a_query_component() -> None:
     result = ReadDirectoryResult(resources=[Resource(uri="skill://pdf/templates/x.md?y=1", name="x.md")])
-    with pytest.raises(ValueError, match="absolute resource URI"):
+    with pytest.raises(ValueError) as exc_info:
         validate_directory_result("skill://pdf/templates", result)
+    assert str(exc_info.value) == snapshot(
+        "directory 'skill://pdf/templates' child 'skill://pdf/templates/x.md?y=1' is not a valid absolute resource URI"
+    )
 
 
 def test_validate_directory_result_rejects_a_duplicate_child_uri() -> None:
@@ -346,8 +352,9 @@ def test_validate_directory_result_rejects_a_grandchild() -> None:
 def test_validate_directory_result_rejects_a_dot_segment_child(child_uri: str) -> None:
     """A `.`/`..` child is a traversal segment, not a real direct child of the directory."""
     result = ReadDirectoryResult(resources=[Resource(uri=child_uri, name="x")])
-    with pytest.raises(ValueError, match="traversal segment"):
+    with pytest.raises(ValueError) as exc_info:
         validate_directory_result("skill://pdf/templates", result)
+    assert str(exc_info.value) == f"directory 'skill://pdf/templates' child {child_uri!r} contains a traversal segment"
 
 
 def test_validate_directory_result_rejects_a_uri_outside_the_directory() -> None:
