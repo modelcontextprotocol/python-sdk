@@ -3266,7 +3266,7 @@ REQUIREMENTS: dict[str, Requirement] = {
         source=f"{SPEC_BASE_URL}/basic/transports#sending-messages-to-the-server",
         behavior=(
             "A POST body that is not valid JSON or not a valid JSON-RPC message is rejected with HTTP 400; "
-            "the body may carry a JSON-RPC error response (the SDK sends a Parse error body)."
+            "the body may carry a JSON-RPC error response (the SDK sends Parse error or Invalid Request)."
         ),
         transports=("streamable-http",),
         note="Only observable over HTTP: 400 is an HTTP status code.",
