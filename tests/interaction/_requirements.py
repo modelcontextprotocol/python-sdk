@@ -1440,6 +1440,13 @@ REQUIREMENTS: dict[str, Requirement] = {
             ),
         ),
     ),
+    "mcpserver:prompt:meta": Requirement(
+        source="sdk",
+        behavior=(
+            "The meta passed to @mcp.prompt() is the _meta of that prompt's prompts/list entry; "
+            "it is not copied onto the prompts/get result."
+        ),
+    ),
     "mcpserver:prompt:optional-args": Requirement(
         source="sdk",
         behavior="A prompt with optional arguments can be fetched without supplying them.",
