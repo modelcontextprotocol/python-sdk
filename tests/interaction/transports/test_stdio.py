@@ -84,6 +84,20 @@ async def test_tool_call_and_notification_round_trip_over_a_stdio_subprocess(
     assert captured_stderr == snapshot("stdio-echo: clean exit\n")
 
 
+@requirement("transport:stdio")
+async def test_a_tool_result_spanning_many_pipe_reads_reaches_the_client_intact() -> None:
+    """Spec-mandated: only a newline ends a message, however many reads of a real pipe it takes to arrive."""
+    server = StdioServerParameters(command=sys.executable, args=["-m", _stdio_server.__name__], cwd=_REPO_ROOT)
+    # Several times the 64 KiB read size, and non-repeating so that a misplaced chunk shows.
+    text = " ".join(str(n) for n in range(50_000))
+
+    with anyio.fail_after(30):  # includes interpreter startup
+        async with Client(server) as client:
+            result = await client.call_tool("echo", {"text": text})
+
+    assert result.content == [TextContent(text=text)]
+
+
 @requirement("transport:stdio:stream-purity")
 @requirement("transport:stdio:no-embedded-newlines")
 async def test_stdio_server_writes_one_jsonrpc_message_per_line() -> None:

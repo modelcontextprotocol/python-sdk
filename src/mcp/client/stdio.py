@@ -147,10 +147,13 @@ async def stdio_client(
             async with read_stream_writer:
                 try:
                     # One line at a time; no read-ahead while a delivery is blocked.
-                    buffer = ""
+                    pending: list[str] = []
                     async for chunk in stdout:
-                        lines = (buffer + chunk).split("\n")
-                        buffer = lines.pop()
+                        pending.append(chunk)
+                        if "\n" not in chunk:
+                            continue  # joining on every chunk would take quadratic time on a long line
+                        *lines, rest = "".join(pending).split("\n")
+                        pending = [rest]
                         for line in lines:
                             try:
                                 await read_stream_writer.send(_parse_line(line))
