@@ -18,7 +18,11 @@ from mcp_types import INTERNAL_ERROR, ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
 from mcp import MCPError
-from mcp.client.auth.extensions.client_credentials import ClientCredentialsOAuthProvider, PrivateKeyJWTOAuthProvider
+from mcp.client.auth.extensions.client_credentials import (
+    ClientCredentialsOAuthProvider,
+    PrivateKeyJWTOAuthProvider,
+    static_assertion_provider,
+)
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata
 from tests.interaction._connect import BASE_URL
@@ -479,6 +483,79 @@ async def test_private_key_jwt_provider_authenticates_the_token_request_with_an_
     )
     assert "client_secret" not in body
     assert "authorization" not in token_req.headers
+
+
+@requirement("client-auth:token-request:accept-json")
+async def test_the_code_exchange_and_the_refresh_both_ask_for_json() -> None:
+    """Both token requests ask for JSON (SDK-defined), without which some endpoints answer form-encoded."""
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider(issue_expired_first=True)
+    server = Server("guarded", on_list_tools=list_tools)
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, on_request=on_request) as (client, _):
+            await client.list_tools()
+
+    token_posts = find(recorded, "POST", "/token")
+    assert [(form_body(r)["grant_type"], r.headers.get("accept")) for r in token_posts] == snapshot(
+        [("authorization_code", "application/json"), ("refresh_token", "application/json")]
+    )
+
+
+@requirement("client-auth:token-request:accept-json")
+async def test_client_credentials_provider_asks_for_a_json_token_response() -> None:
+    """A `client_credentials` request authenticated with a secret asks for JSON (SDK-defined)."""
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    auth = ClientCredentialsOAuthProvider(
+        server_url=f"{BASE_URL}/mcp",
+        storage=InMemoryTokenStorage(),
+        client_id="m2m-client",
+        client_secret="m2m-secret",
+        issuer=BASE_URL,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server,
+            provider=provider,
+            auth=auth,
+            app_shim=m2m_token_shim(provider, scopes=["mcp"]),
+            on_request=on_request,
+        ) as (client, _):
+            await client.list_tools()
+
+    [token_req] = find(recorded, "POST", "/token")
+    assert token_req.headers.get("accept") == "application/json"
+
+
+@requirement("client-auth:token-request:accept-json")
+async def test_private_key_jwt_provider_asks_for_a_json_token_response() -> None:
+    """A `client_credentials` request authenticated with a JWT asks for JSON (SDK-defined)."""
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    auth = PrivateKeyJWTOAuthProvider(
+        server_url=f"{BASE_URL}/mcp",
+        storage=InMemoryTokenStorage(),
+        client_id="m2m-jwt-client",
+        assertion_provider=static_assertion_provider("header.payload.sig"),
+        issuer=BASE_URL,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server,
+            provider=provider,
+            auth=auth,
+            app_shim=m2m_token_shim(provider, scopes=["mcp"]),
+            on_request=on_request,
+        ) as (client, _):
+            await client.list_tools()
+
+    [token_req] = find(recorded, "POST", "/token")
+    assert token_req.headers.get("accept") == "application/json"
 
 
 @pytest.mark.parametrize(
