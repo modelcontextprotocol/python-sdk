@@ -44,7 +44,10 @@ class AuthSettings(BaseModel):
     revocation_options: RevocationOptions | None = None
     """Token revocation, off by default. Only used with an `auth_server_provider`."""
     required_scopes: list[str] | None = None
-    """The scopes every token must carry. A token missing any of them is refused with a 403."""
+    """The scopes every token must carry. A token missing any of them is refused with a 403.
+
+    The low-level `Server.streamable_http_app()` checks tokens only when it is also given a `token_verifier`.
+    """
     identity_assertion_enabled: bool = False
     """Advertise and accept the SEP-990 Identity Assertion Authorization Grant at the token endpoint.
 
