@@ -5,6 +5,7 @@
 # pyright: reportUnknownLambdaType=false
 # pyright: reportMissingTypeArgument=false
 # pyright: reportUnknownVariableType=false
+import math
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from typing_extensions import ReadOnly
 
 from mcp import MCPDeprecationWarning
 from mcp.server.mcpserver import Audio, Image
-from mcp.server.mcpserver.exceptions import InvalidSignature
+from mcp.server.mcpserver.exceptions import InvalidSignature, ToolError
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata, func_metadata
 
 if TYPE_CHECKING:
@@ -913,6 +914,23 @@ def test_func_metadata_built_by_hand_keeps_a_given_output_schema():
     assert meta.output_schema == {"x": 1}
     with pytest.raises(ValidationError):
         meta.convert_result({"x": "not an int"})
+
+
+@pytest.mark.parametrize(
+    ("value", "name"),
+    [
+        (math.nan, "NaN"),
+        (math.inf, "Infinity"),
+        (-math.inf, "-Infinity"),
+    ],
+)
+def test_func_metadata_rejects_non_finite_structured_output(value: float, name: str):
+    def metrics() -> dict[str, float]:
+        return {"accuracy": 0.9, "auc": value}
+
+    meta = func_metadata(metrics)
+    with pytest.raises(ToolError, match=f"non-finite float {name}"):
+        meta.convert_result(metrics())
 
 
 def test_func_metadata_output_fields_are_read_live():

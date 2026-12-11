@@ -1,10 +1,11 @@
+import math
 from collections.abc import Callable
 from typing import Annotated
 
 import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from mcp import Client
 from mcp.server.mcpserver import Context, MCPServer
@@ -61,6 +62,36 @@ async def test_non_mcperror_exception_raised_from_a_tool_is_wrapped_as_an_is_err
 
     assert isinstance(result, types.CallToolResult)
     assert result.is_error is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("value", "name"),
+    [
+        (math.nan, "NaN"),
+        (math.inf, "Infinity"),
+        (-math.inf, "-Infinity"),
+    ],
+)
+async def test_non_finite_structured_output_is_returned_as_a_tool_error(value: float, name: str):
+    mcp = MCPServer(name="srv")
+
+    class Metrics(BaseModel):
+        accuracy: float
+        auc: float
+
+    @mcp.tool()
+    def evaluate() -> Metrics:
+        return Metrics(accuracy=0.9, auc=value)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("evaluate", {})
+
+    assert result.is_error is True
+    assert len(result.content) == 1
+    assert isinstance(result.content[0], types.TextContent)
+    assert f"non-finite float {name}" in result.content[0].text
+    assert "auc" in result.content[0].text
 
 
 def array_header(tags: Annotated[list[str], Field(json_schema_extra={"x-mcp-header": "Tags"})]) -> str:

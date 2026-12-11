@@ -1,8 +1,9 @@
 import functools
 import inspect
 import json
+import math
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from itertools import chain
 from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin
 
@@ -31,7 +32,7 @@ from typing_inspection.introspection import (
     is_union_origin,
 )
 
-from mcp.server.mcpserver.exceptions import InvalidSignature
+from mcp.server.mcpserver.exceptions import InvalidSignature, ToolError
 from mcp.server.mcpserver.utilities.logging import get_logger
 from mcp.server.mcpserver.utilities.types import Audio, Image
 from mcp.shared.exceptions import MCPDeprecationWarning
@@ -46,6 +47,26 @@ def _is_input_required_type(obj: Any) -> bool:
 _CONTENT_TYPES = (*get_args(ContentBlock), Image, Audio)
 # `_convert_to_content` unrolls list/tuple values; a `Sequence[...]` annotation is one of those at runtime.
 _CONTENT_SEQUENCE_ORIGINS = (list, tuple, Sequence)
+
+
+def _reject_non_finite_floats(value: Any, path: str = "$") -> None:
+    if isinstance(value, float):
+        if math.isnan(value):
+            raise ToolError(f"Tool result contains non-finite float NaN at {path}")
+        if math.isinf(value):
+            name = "Infinity" if value > 0 else "-Infinity"
+            raise ToolError(f"Tool result contains non-finite float {name} at {path}")
+        return
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="python", by_alias=True)
+    if isinstance(value, Mapping):
+        for key, item in cast(Mapping[Any, Any], value).items():
+            child_path = f"{path}.{key}"
+            _reject_non_finite_floats(item, child_path)
+        return
+    if isinstance(value, list | tuple):
+        for index, item in enumerate(cast(list[Any] | tuple[Any, ...], value)):
+            _reject_non_finite_floats(item, f"{path}[{index}]")
 
 
 def _returns_content(annotation: Any) -> bool:
@@ -214,6 +235,8 @@ class FuncMetadata(BaseModel):
         # A schema published without a model (hand-built metadata) is advertised but not validated here.
         output_model = self.output_model if self.output_schema is not None else None
         if isinstance(result, CallToolResult):
+            if result.structured_content is not None:
+                _reject_non_finite_floats(result.structured_content)
             if output_model is not None and not result.is_error:
                 self._output_adapter(output_model).validate_python(result.structured_content)
             return result
@@ -229,6 +252,7 @@ class FuncMetadata(BaseModel):
         # The tool hands back Python-side names; the wire (and outputSchema) use aliases.
         adapter = self._output_adapter(output_model)
         validated = adapter.validate_python(result, by_alias=True, by_name=True)
+        _reject_non_finite_floats(validated)
         if isinstance(validated, BaseModel):
             # Dump via the instance so a returned subclass keeps its own fields.
             structured_content = validated.model_dump(mode="json", by_alias=True)
