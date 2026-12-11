@@ -66,7 +66,10 @@ async def sse_client(
         auth: Optional httpx2 authentication handler.
         on_session_created: Optional callback invoked with the session ID when received.
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
-            A larger event ends the session.
+
+    Raises:
+        httpx2.SSEError: If an event exceeds `max_sse_event_size`. This ends the session, and the
+            error leaves the `async with` block inside an `ExceptionGroup`.
     """
     if max_sse_event_size is not None and max_sse_event_size <= 0:
         raise ValueError("max_sse_event_size must be positive or None")

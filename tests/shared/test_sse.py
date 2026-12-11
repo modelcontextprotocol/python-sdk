@@ -43,7 +43,6 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared._httpx_utils import McpHttpClientFactory
 from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
-from tests.interaction._connect import build_sse_app
 from tests.interaction.transports import StreamingASGITransport
 
 SERVER_NAME = "test_server_for_SSE"
@@ -539,8 +538,7 @@ async def test_sse_client_receives_a_result_over_one_mebibyte_when_the_limit_all
     def export() -> str:
         return text
 
-    app, _ = build_sse_app(server)
-    factory = in_process_client_factory(app)
+    factory = in_process_client_factory(server.sse_app())
     transport = sse_client(f"{BASE_URL}/sse", httpx_client_factory=factory, max_sse_event_size=limit)
 
     with anyio.fail_after(5):
@@ -568,7 +566,7 @@ async def test_sse_client_ends_the_session_on_a_result_over_the_limit(options: d
         requested.append(size)
         return "x" * size
 
-    sse_app, _ = build_sse_app(server)
+    sse_app = server.sse_app()
 
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
         # In process, the client's error would cancel the server before it saw the disconnect and cleaned up.
