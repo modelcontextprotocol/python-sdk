@@ -642,7 +642,7 @@ def _convert_to_content(result: Any) -> list[ContentBlock]:
     output than the lowlevel server tool call handler, which just serializes structured
     content verbatim. `_returns_content` is the annotation-level mirror of these branches.
     """
-    if result is None:  # pragma: no cover
+    if result is None:
         return []
 
     if isinstance(result, ContentBlock):
