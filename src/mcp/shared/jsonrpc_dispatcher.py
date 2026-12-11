@@ -276,6 +276,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         peer_cancel_mode: PeerCancelMode = "interrupt",
         raise_handler_exceptions: bool = False,
         inline_methods: frozenset[str] = frozenset(),
+        close_write_stream_on_read_close: bool = True,
+        read_eof_drain_timeout_seconds: float | None = None,
         on_stream_exception: Callable[[Exception], Awaitable[None]] | None = None,
     ) -> None:
         """Wire a dispatcher over a transport's `SessionMessage` stream pair.
@@ -288,6 +290,12 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             inline_methods: Methods awaited in the read loop before the next
                 message is dequeued (e.g. `initialize`); an inline handler
                 that awaits the peer deadlocks the parked loop.
+            close_write_stream_on_read_close: Cancel handlers at read EOF, then
+                close the write stream after their bounded shutdown responses.
+                False lets handlers finish during the configured drain window.
+            read_eof_drain_timeout_seconds: Maximum time to wait for in-flight
+                handlers to drain after read EOF when the write stream stays
+                open; None waits indefinitely.
             on_stream_exception: Observer for `Exception` items on the read
                 stream; without it they are debug-logged and dropped. Awaited
                 inline in the read loop, so a slow observer stalls dispatch.
@@ -302,6 +310,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         )
         self._peer_cancel_mode: PeerCancelMode = peer_cancel_mode
         self._raise_handler_exceptions = raise_handler_exceptions
+        self._close_write_stream_on_read_close = close_write_stream_on_read_close
+        self._read_eof_drain_timeout_seconds = read_eof_drain_timeout_seconds
         self._inline_methods = inline_methods
         self.on_stream_exception = on_stream_exception
         """Observer for ``Exception`` items on the read stream. Mutable so a session can
@@ -335,8 +345,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                 transport closed or the dispatcher shut down.
             RuntimeError: Called before `run()`.
         """
-        # Post-close sends get the same CONNECTION_CLOSED contract as in-flight waiters.
-        if self._closed:
+        # EOF ends back-channel requests while accepted handlers can still notify and respond.
+        if self._closed or (not self._running and self._tg is not None):
             raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
         if not self._running:
             raise RuntimeError("JSONRPCDispatcher.send_raw_request called before run()")
@@ -504,34 +514,43 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         Single-shot: once the loop ends the dispatcher stays closed and cannot be restarted.
         """
         self._on_notify_intercept = on_notify_intercept
+        normal_eof = False
         try:
-            # LIFO exits: the write stream closes only after the task-group join, so teardown writes still land.
-            async with self._write_stream:
-                async with anyio.create_task_group() as tg:
-                    self._tg = tg
-                    self._running = True
-                    task_status.started()
+            # Keep the writer open through handler cancellation and its bounded final responses.
+            with anyio.CancelScope() as writer_scope:
+                async with self._write_stream:
                     try:
-                        async with self._read_stream:
+                        async with anyio.create_task_group() as tg:
+                            self._tg = tg
+                            self._running = True
+                            task_status.started()
                             try:
-                                async for item in self._read_stream:
-                                    # Duck-typed: only `ContextReceiveStream` carries the
-                                    # sender's per-message contextvars snapshot.
-                                    sender_ctx: contextvars.Context | None = getattr(
-                                        self._read_stream, "last_context", None
+                                async with self._read_stream:
+                                    try:
+                                        async for item in self._read_stream:
+                                            # Duck-typed: only `ContextReceiveStream` carries the
+                                            # sender's per-message contextvars snapshot.
+                                            sender_ctx: contextvars.Context | None = getattr(
+                                                self._read_stream, "last_context", None
+                                            )
+                                            await self._dispatch(item, on_request, on_notify, sender_ctx)
+                                    except anyio.ClosedResourceError:
+                                        # Receive end closed under us (stateless SHTTP teardown); same as EOF.
+                                        logger.debug("read stream closed by transport; treating as EOF")
+                                self._running = False
+                                self._fan_out_closed()
+                                normal_eof = True
+                            finally:
+                                if not normal_eof or self._close_write_stream_on_read_close:
+                                    tg.cancel_scope.cancel()
+                                elif self._read_eof_drain_timeout_seconds is None:
+                                    pass
+                                else:
+                                    tg.cancel_scope.deadline = (
+                                        anyio.current_time() + self._read_eof_drain_timeout_seconds
                                     )
-                                    await self._dispatch(item, on_request, on_notify, sender_ctx)
-                            except anyio.ClosedResourceError:
-                                # Receive end closed under us (stateless SHTTP teardown); same as EOF.
-                                logger.debug("read stream closed by transport; treating as EOF")
-                        # EOF: wake blocked `send_raw_request` waiters with CONNECTION_CLOSED.
-                        self._running = False
-                        self._closed = True
-                        self._fan_out_closed()
                     finally:
-                        # Cancel in-flight handlers; otherwise the task-group join
-                        # waits on handlers whose callers are already gone.
-                        tg.cancel_scope.cancel()
+                        writer_scope.shield = True
         finally:
             # Covers cancel/crash paths that skip the inline fan-out; idempotent.
             self._running = False

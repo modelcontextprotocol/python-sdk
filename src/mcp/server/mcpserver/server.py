@@ -68,7 +68,7 @@ from mcp.server.extension import (
     validate_extension_identifier,
 )
 from mcp.server.lowlevel.helper_types import ReadResourceContents
-from mcp.server.lowlevel.server import LifespanResultT, Server
+from mcp.server.lowlevel.server import DEFAULT_READ_EOF_DRAIN_TIMEOUT_SECONDS, LifespanResultT, Server
 from mcp.server.lowlevel.server import lifespan as default_lifespan
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import (
@@ -368,7 +368,12 @@ class MCPServer(Generic[LifespanResultT]):
             )
 
     @overload
-    def run(self, transport: Literal["stdio"] = ...) -> None: ...
+    def run(
+        self,
+        transport: Literal["stdio"] = ...,
+        *,
+        read_eof_drain_timeout_seconds: float | None = ...,
+    ) -> None: ...
 
     @overload
     def run(
@@ -418,7 +423,7 @@ class MCPServer(Generic[LifespanResultT]):
 
         match transport:
             case "stdio":
-                anyio.run(self.run_stdio_async)
+                anyio.run(lambda: self.run_stdio_async(**kwargs))
             case "sse":  # pragma: no cover
                 anyio.run(lambda: self.run_sse_async(**kwargs))
             case "streamable-http":  # pragma: no cover
@@ -1071,13 +1076,21 @@ class MCPServer(Generic[LifespanResultT]):
 
         return decorator
 
-    async def run_stdio_async(self) -> None:
-        """Run the server using stdio transport."""
+    async def run_stdio_async(
+        self, *, read_eof_drain_timeout_seconds: float | None = DEFAULT_READ_EOF_DRAIN_TIMEOUT_SECONDS
+    ) -> None:
+        """Run using stdio, allowing accepted handlers to finish after stdin EOF.
+
+        `read_eof_drain_timeout_seconds` bounds the handler drain; `None` waits
+        indefinitely. The transport's separate output drain remains bounded.
+        """
         async with stdio_server() as (read_stream, write_stream):
             await self._lowlevel_server.run(
                 read_stream,
                 write_stream,
                 self._lowlevel_server.create_initialization_options(),
+                drain_on_read_close=True,
+                read_eof_drain_timeout_seconds=read_eof_drain_timeout_seconds,
             )
 
     async def run_sse_async(  # pragma: no cover

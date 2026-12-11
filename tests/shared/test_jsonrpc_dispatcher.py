@@ -10,6 +10,7 @@ from typing import Any
 import anyio
 import anyio.lowlevel
 import pytest
+from anyio.abc import ObjectSendStream
 from mcp_types import (
     CONNECTION_CLOSED,
     INTERNAL_ERROR,
@@ -367,6 +368,96 @@ async def test_run_cancels_in_flight_handlers_when_read_stream_eofs():
             await run_returned.wait()
     assert handler_cancelled.is_set()
     s2c_recv.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("drain", [False, True])
+async def test_cancelling_run_closes_a_cancellation_sensitive_writer(drain: bool) -> None:
+    """External cancellation must finish a transport's checkpointing cleanup (SDK-defined)."""
+    inbound, read_stream = anyio.create_memory_object_stream[SessionMessage | Exception](1)
+    write_stream, outbound = anyio.create_memory_object_stream[SessionMessage](1)
+
+    class YieldingCloseStream(ObjectSendStream[SessionMessage]):
+        async def send(self, item: SessionMessage) -> None:
+            await write_stream.send(item)
+
+        async def aclose(self) -> None:
+            await anyio.lowlevel.checkpoint()
+            await write_stream.aclose()
+
+    dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        read_stream, YieldingCloseStream(), close_write_stream_on_read_close=not drain
+    )
+    on_request, on_notify = echo_handlers(Recorder())
+    try:
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                await tg.start(dispatcher.run, on_request, on_notify)
+                await inbound.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")))
+                response = await outbound.receive()
+                assert response.message == JSONRPCResponse(jsonrpc="2.0", id=1, result={"echoed": "ping", "params": {}})
+                tg.cancel_scope.cancel()
+            with pytest.raises(anyio.EndOfStream):
+                await outbound.receive()
+    finally:
+        for stream in (inbound, read_stream, write_stream, outbound):
+            stream.close()
+
+
+@pytest.mark.anyio
+async def test_run_closes_write_stream_after_clean_eof_without_drain_timeout():
+    c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](32)
+    s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](32)
+    server: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        c2s_recv,
+        s2c_send,
+        close_write_stream_on_read_close=False,
+        read_eof_drain_timeout_seconds=None,
+    )
+    on_request, on_notify = echo_handlers(Recorder())
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg, c2s_send, c2s_recv, s2c_send, s2c_recv:
+            await tg.start(server.run, on_request, on_notify)
+            c2s_send.close()
+            with pytest.raises(anyio.EndOfStream):  # pragma: no branch
+                await s2c_recv.receive()
+
+
+@pytest.mark.anyio
+async def test_run_drains_in_flight_handlers_on_clean_eof_without_timeout():
+    c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](32)
+    s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](32)
+    server: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        c2s_recv,
+        s2c_send,
+        close_write_stream_on_read_close=False,
+        read_eof_drain_timeout_seconds=None,
+    )
+    handler_started = anyio.Event()
+    handler_allowed_to_finish = anyio.Event()
+
+    async def handle_request(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
+        handler_started.set()
+        await handler_allowed_to_finish.wait()
+        return {"drained": True}
+
+    async def on_notify(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> None:
+        raise NotImplementedError
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg, c2s_send, c2s_recv, s2c_send, s2c_recv:
+            await tg.start(server.run, handle_request, on_notify)
+            await c2s_send.send(SessionMessage(message=JSONRPCRequest(jsonrpc="2.0", id=1, method="x", params=None)))
+            await handler_started.wait()
+            c2s_send.close()
+            handler_allowed_to_finish.set()
+
+            response = await s2c_recv.receive()
+            assert isinstance(response, SessionMessage)
+            assert isinstance(response.message, JSONRPCResponse)
+            assert response.message.id == 1
+            assert response.message.result == {"drained": True}
 
 
 @pytest.mark.anyio
@@ -1042,10 +1133,14 @@ async def test_shutdown_error_response_write_is_bounded_when_the_transport_is_we
 ):
     """Cancelling the task group hosting run() completes even when the shutdown error write wedges:
     only `_SHUTDOWN_WRITE_TIMEOUT` releases the join (SDK-defined). A 0-buffer stream nobody reads
-    expresses the wedge: run() closes its write stream only after the join, so the send stays parked."""
+    expresses the wedge: drain-mode run() closes its write stream only after the join, so the send stays parked."""
     c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](0)
-    server: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(c2s_recv, s2c_send)
+    server: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        c2s_recv,
+        s2c_send,
+        close_write_stream_on_read_close=False,
+    )
     handler_started = anyio.Event()
 
     async def park(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -1074,12 +1169,18 @@ async def test_shutdown_error_response_write_is_bounded_when_the_transport_is_we
 
 
 @pytest.mark.anyio
-async def test_shutdown_answers_in_flight_request_with_connection_closed():
+@pytest.mark.parametrize("drain", [False, True])
+async def test_shutdown_answers_in_flight_request_with_connection_closed(drain: bool):
     """Read-stream EOF answers a still-running request with CONNECTION_CLOSED (SDK-defined):
-    run() keeps the write stream open until the task-group join, so the shielded teardown write lands."""
+    drain-mode run() keeps the write stream open until the task-group join, so the shielded teardown write lands."""
     c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](4)
     s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](4)
-    server: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(c2s_recv, s2c_send)
+    server: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        c2s_recv,
+        s2c_send,
+        close_write_stream_on_read_close=not drain,
+        read_eof_drain_timeout_seconds=0.05,
+    )
     handler_started = anyio.Event()
 
     async def park(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -1585,6 +1686,47 @@ async def test_send_raw_request_after_connection_close_raises_connection_closed(
     finally:
         for s in (c2s_send, c2s_recv, s2c_send, s2c_recv):
             s.close()
+
+
+@pytest.mark.anyio
+async def test_send_raw_request_during_eof_drain_raises_connection_closed():
+    """An accepted handler sees CONNECTION_CLOSED for new back-channel requests after EOF.
+
+    Raw streams express the half-close while retaining the accepted handler's response channel.
+    """
+    inbound, read_stream = anyio.create_memory_object_stream[SessionMessage | Exception](1)
+    write_stream, outbound = anyio.create_memory_object_stream[SessionMessage](2)
+    dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
+        read_stream, write_stream, close_write_stream_on_read_close=False
+    )
+
+    async def on_request(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
+        with pytest.raises(MCPError) as first:
+            await dispatcher.send_raw_request("waiting", None)
+        with pytest.raises(MCPError) as second:
+            await dispatcher.send_raw_request("after-eof", None)
+        await ctx.notify("notifications/message", {"level": "info", "data": "finishing"})
+        return {"codes": [first.value.error.code, second.value.error.code]}
+
+    async def on_notify(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> None:
+        raise NotImplementedError
+
+    with anyio.fail_after(5):
+        async with inbound, read_stream, write_stream, outbound, anyio.create_task_group() as tg:
+            await tg.start(dispatcher.run, on_request, on_notify)
+            await inbound.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="test")))
+            request = await outbound.receive()
+            assert isinstance(request.message, JSONRPCRequest)
+            assert request.message.method == "waiting"
+            await inbound.aclose()
+            notification = await outbound.receive()
+            assert notification.message == JSONRPCNotification(
+                jsonrpc="2.0", method="notifications/message", params={"level": "info", "data": "finishing"}
+            )
+            response = await outbound.receive()
+            assert response.message == JSONRPCResponse(
+                jsonrpc="2.0", id=1, result={"codes": [CONNECTION_CLOSED, CONNECTION_CLOSED]}
+            )
 
 
 @pytest.mark.anyio
