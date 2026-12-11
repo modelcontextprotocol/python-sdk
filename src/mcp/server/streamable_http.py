@@ -626,7 +626,11 @@ class StreamableHTTPServerTransport:
 
                 # Process the message after sending the response
                 session_message = SessionMessage(message, metadata=self._message_metadata(request))
-                await writer.send(session_message)
+                try:
+                    await writer.send(session_message)
+                except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+                    # The 202 is already out, so this must not reach the 500 handler below.
+                    logger.debug(f"Dropped accepted message: session {self.mcp_session_id} has ended")
 
                 return
 

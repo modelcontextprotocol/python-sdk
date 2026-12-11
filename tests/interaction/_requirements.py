@@ -2745,6 +2745,16 @@ REQUIREMENTS: dict[str, Requirement] = {
         removed_in="2026-07-28",
         note="removed in 2026-07-28 (SEP-2567); session DELETE removed with Mcp-Session-Id, no replacement.",
     ),
+    "hosting:session:ended-after-202": Requirement(
+        source="sdk",
+        behavior=(
+            "When a session ends after a notification or response was answered 202 but before it was delivered, "
+            "the server sends no second HTTP response and reports no error."
+        ),
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2567); Mcp-Session-Id removed, no replacement.",
+    ),
     "hosting:session:id-charset": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#session-management",
         behavior="Generated Mcp-Session-Id values contain only visible ASCII characters.",
