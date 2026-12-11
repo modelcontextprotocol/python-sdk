@@ -86,7 +86,10 @@ emits no spans, take it off:
 
 !!! warning
     That line removes whichever middleware is first, so run it once, right after you create the
-    server. The [middleware list](../advanced/middleware.md) is provisional, so it is something
+    server. Running it again silently removes the one that
+    [protects `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    The [middleware list](../advanced/middleware.md) is provisional, so it is something
     you should expect to change. You almost never need this: with no exporter installed the spans
     are free, so the usual answer is to leave them on and not install an exporter.
 
