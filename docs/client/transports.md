@@ -124,6 +124,8 @@ The child's stderr goes to yours. To send it somewhere else, build the transport
     A server that needs an API key won't find it there. Pass it explicitly with `env=`; those
     variables are merged on top of the allow-list. That is what `BOOKSHOP_API_KEY` is doing above.
 
+On Windows, the allow-list holds system variables such as `PATH`, `SYSTEMROOT` and `PROGRAMDATA`. Names ignore case there, so a `Path` in `env=` replaces the whole inherited `PATH`.
+
 ## In memory
 
 In a test there is nothing to deploy and nothing to launch. Pass the server object itself:
