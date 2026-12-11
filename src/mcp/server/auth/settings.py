@@ -65,6 +65,7 @@ class AuthSettings(BaseModel):
     """The scopes to advertise in the Protected Resource Metadata. `None` advertises `required_scopes`.
 
     Clients request all of them when they sign in. Tokens are checked only against `required_scopes`.
+    Only used with a `resource_server_url`.
     """
     validate_token_resource: bool | None = None
     """Only accept tokens the token verifier reports as issued for `resource_server_url`.

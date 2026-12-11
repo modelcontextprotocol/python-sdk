@@ -2949,7 +2949,7 @@ REQUIREMENTS: dict[str, Requirement] = {
         source="sdk",
         behavior=(
             "Advertising a scope does not widen what the bundled authorization server allows: registration is "
-            "still limited to `valid_scopes`, and authorization to the scopes the client registered with."
+            "still limited to `valid_scopes`, and authorization to the scopes in the client's stored registration."
         ),
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",

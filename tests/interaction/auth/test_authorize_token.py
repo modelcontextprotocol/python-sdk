@@ -393,8 +393,14 @@ async def test_registration_fails_when_an_advertised_scope_is_not_in_valid_scope
 
 
 @requirement("hosting:auth:as:advertised-scopes")
-async def test_a_client_registered_before_a_scope_was_advertised_is_refused_at_its_next_sign_in() -> None:
-    """SDK-defined: the bundled authorization server holds a client to the scopes it registered with."""
+async def test_an_existing_client_cannot_sign_in_until_a_newly_advertised_scope_is_added_to_its_registration() -> None:
+    """SDK-defined: the bundled authorization server holds a client to the scopes in its stored registration.
+
+    Steps:
+    1. The client registers and signs in while only `read` is advertised.
+    2. The server advertises `write` too, and the client's next sign-in is refused.
+    3. The operator adds `write` to the provider's record, and the same client signs in with both scopes.
+    """
     provider = InMemoryAuthorizationServerProvider()
     server = Server("guarded", on_list_tools=list_tools)
     before = auth_settings(required_scopes=["read"])
@@ -413,6 +419,18 @@ async def test_a_client_registered_before_a_scope_was_advertised_is_refused_at_i
             raise NotImplementedError
 
     assert headless.error == "invalid_scope"
+
+    [registration] = provider.clients.values()
+    registration.scope = "read write"
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, settings=after, storage=storage) as (client, retry):
+            await client.list_tools()
+
+    assert retry.authorize_url is not None
+    params = authorize_params(retry.authorize_url)
+    assert params["client_id"] == registration.client_id
+    assert params["scope"] == registration.scope
 
 
 @requirement("client-auth:pkce:refuse-if-unsupported")
