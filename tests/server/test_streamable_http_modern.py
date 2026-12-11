@@ -444,6 +444,23 @@ async def test_handle_modern_request_rejects_mismatched_name_header_with_400_and
     assert response.json()["error"]["code"] == HEADER_MISMATCH
 
 
+async def test_handle_modern_request_rejects_name_header_with_non_ascii_base64_payload_with_400() -> None:
+    """SDK-defined: an `Mcp-Name` sentinel whose payload holds a non-ASCII byte is a malformed sentinel, so it is
+    rejected as HTTP 400 with HEADER_MISMATCH like any other undecodable header."""
+    body = _list_tools_body()
+    body["method"] = "tools/call"
+    body["params"]["name"] = "real"
+    body["params"]["arguments"] = {}
+    async with _asgi_client(Server("test")) as http:
+        response = await http.post(
+            "/mcp",
+            json=body,
+            headers={MCP_METHOD_HEADER.encode(): b"tools/call", MCP_NAME_HEADER.encode(): b"=?base64?\xe9?="},
+        )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == HEADER_MISMATCH
+
+
 # --- SSE response mode ---------------------------------------------------------
 
 
