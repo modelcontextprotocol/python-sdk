@@ -625,6 +625,13 @@ REQUIREMENTS: dict[str, Requirement] = {
         source="sdk",
         behavior="Closing the transport fails all in-flight requests with a connection-closed error.",
     ),
+    "protocol:error:from-peer": Requirement(
+        source="sdk",
+        behavior=(
+            "An error from the peer's handler is never raised as RequestTimeoutError, ConnectionClosedError "
+            "or SessionNotFoundError, whatever its code and message."
+        ),
+    ),
     "protocol:error:internal-error": Requirement(
         source=f"{SPEC_BASE_URL}/basic#responses",
         behavior=(
@@ -3422,7 +3429,10 @@ REQUIREMENTS: dict[str, Requirement] = {
     # ═══════════════════════════════════════════════════════════════════════════
     "client-transport:http:404-surfaces": Requirement(
         source="sdk",
-        behavior="A 404 (session expired) on a request surfaces as an error to the caller.",
+        behavior=(
+            "A 404 (session expired) on a 2025-era request carrying a session ID raises SessionNotFoundError; "
+            "no other HTTP error does."
+        ),
         transports=("streamable-http",),
         note="Only observable over HTTP: 404 is an HTTP status code.",
     ),

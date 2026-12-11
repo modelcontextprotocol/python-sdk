@@ -12,7 +12,7 @@ import pytest
 from mcp_types import SubscriptionFilter
 
 import mcp.client.subscriptions as subscriptions_module
-from mcp import Client, MCPError
+from mcp import Client, ConnectionClosedError, MCPError
 from mcp.client.session import ClientSession
 from mcp.client.subscriptions import (
     ListenNotSupportedError,
@@ -354,10 +354,11 @@ async def test_session_teardown_unblocks_a_sibling_consumer_with_subscription_lo
     entered = anyio.Event()
 
     async def consume(client: Client) -> None:
-        with pytest.raises(SubscriptionLost):
+        with pytest.raises(SubscriptionLost) as exc_info:
             async with client.listen(tools_list_changed=True) as sub:
                 entered.set()
                 await anext(sub)
+        assert isinstance(exc_info.value.__cause__, ConnectionClosedError)
         outcome.append("lost")
 
     with anyio.fail_after(5):

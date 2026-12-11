@@ -5,7 +5,10 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    CONNECTION_CLOSED,
     INVALID_PARAMS,
+    INVALID_REQUEST,
+    REQUEST_TIMEOUT,
     AudioContent,
     CallToolResult,
     EmbeddedResource,
@@ -20,7 +23,7 @@ from mcp_types import (
     ToolAnnotations,
 )
 
-from mcp import MCPError
+from mcp import ConnectionClosedError, MCPError, RequestTimeoutError, SessionNotFoundError
 from mcp.server import Server, ServerRequestContext
 from tests._stamp import Unstamp
 from tests.interaction._connect import Connect
@@ -94,6 +97,33 @@ async def test_call_tool_unknown_tool_is_protocol_error(connect: Connect) -> Non
     assert exc_info.value.error == snapshot(
         ErrorData(code=INVALID_PARAMS, message="Unknown tool: nope", data={"requested": "nope"})
     )
+
+
+@requirement("protocol:error:from-peer")
+@pytest.mark.parametrize(
+    ("error_type", "code", "message"),
+    [
+        pytest.param(RequestTimeoutError, REQUEST_TIMEOUT, "Request 'tools/call' timed out", id="timeout"),
+        pytest.param(ConnectionClosedError, CONNECTION_CLOSED, "Connection closed", id="closed"),
+        pytest.param(SessionNotFoundError, INVALID_REQUEST, "Session not found", id="session"),
+    ],
+)
+async def test_a_handlers_own_upstream_failure_reaches_the_caller_as_a_plain_mcp_error(
+    connect: Connect, error_type: type[MCPError], code: int, message: str
+) -> None:
+    """SDK-defined: the caller's request was answered, even though the code and message match a local failure."""
+    upstream_failure = error_type(code, message, {"upstream": "inventory"})
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "forward"
+        raise upstream_failure
+
+    async with connect(Server("gateway", on_call_tool=call_tool)) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("forward", {})
+
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.error == upstream_failure.error
 
 
 @requirement("protocol:error:internal-error")

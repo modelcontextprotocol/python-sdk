@@ -43,7 +43,7 @@ from mcp.client.extension import NotificationBinding, ResultClaim, UnexpectedCla
 from mcp.client.subscriptions import ListenRoute
 from mcp.shared._compat import resync_tracer
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, ProgressFnT, as_request_id
-from mcp.shared.exceptions import MCPDeprecationWarning, MCPError
+from mcp.shared.exceptions import ConnectionClosedError, MCPDeprecationWarning, MCPError
 from mcp.shared.inbound import (
     MCP_METHOD_HEADER,
     MCP_NAME_HEADER,
@@ -557,7 +557,10 @@ class ClientSession:
                 for this request.
 
         Raises:
-            MCPError: Error response, read timeout, or connection closed.
+            MCPError: Error response. Also the base class of the next three.
+            RequestTimeoutError: The read timeout elapsed.
+            ConnectionClosedError: The transport, or this response's SSE stream, closed first.
+            SessionNotFoundError: The Streamable HTTP server no longer has this session.
             RuntimeError: Called before entering the context manager.
             ValueError: The request declares `name_param` but its params carry no string name.
             pydantic.ValidationError: The server returned a result that does not
@@ -1417,7 +1420,7 @@ class ClientSession:
 
     def _settle_listen_routes_closed(self) -> None:
         """Settle all open listen routes as lost on session exit; cancelled driver tasks cannot."""
-        closed = MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+        closed = ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
         for route in self._listen_routes.values():
             route.settle("lost", error=closed)
         self._listen_routes.clear()

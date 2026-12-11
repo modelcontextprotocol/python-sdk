@@ -37,6 +37,7 @@ from pydantic import ValidationError
 from typing_extensions import TypeVar
 
 from mcp.shared._compat import resync_tracer
+from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._otel import inject_trace_context, otel_span, record_result
 from mcp.shared._request_clock import request_clock
 from mcp.shared._stream_protocols import ReadStream, WriteStream
@@ -52,7 +53,7 @@ from mcp.shared.dispatcher import (
     coerce_request_id,
     run_notify_intercept,
 )
-from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.exceptions import ConnectionClosedError, MCPError, NoBackChannelError, RequestTimeoutError
 from mcp.shared.message import (
     ClientMessageMetadata,
     MessageMetadata,
@@ -76,9 +77,6 @@ arm shields its write, so a wedged transport would otherwise hang it uncancellab
 
 _SHUTDOWN_WRITE_TIMEOUT: float = 1
 """Tighter bound for the shutdown-arm error write so a wedged transport can't hold session close."""
-
-_CLOSED_OUTCOME = ErrorData(code=CONNECTION_CLOSED, message="Connection closed")
-"""What a waiter receives when the connection closes; matched by identity, since a peer can send the same code."""
 
 TransportT = TypeVar("TransportT", bound=TransportContext, default=TransportContext)
 
@@ -120,12 +118,26 @@ def cancelled_request_id_from_params(params: Mapping[str, Any] | None) -> Reques
     return as_request_id((params or {}).get("requestId"))
 
 
+@dataclass(frozen=True, slots=True)
+class _Failure:
+    """The error an outbound request ended with, and the exception its waiter raises it as."""
+
+    error: ErrorData
+    error_type: type[MCPError]
+
+
+_Outcome = dict[str, Any] | _Failure
+
+_CLOSED_OUTCOME = _Failure(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"), ConnectionClosedError)
+"""What a waiter receives when the connection closes; matched by identity, since a peer can send the same code."""
+
+
 @dataclass(slots=True)
 class _Pending:
     """An outbound request awaiting its response."""
 
-    send: MemoryObjectSendStream[dict[str, Any] | ErrorData]
-    receive: MemoryObjectReceiveStream[dict[str, Any] | ErrorData]
+    send: MemoryObjectSendStream[_Outcome]
+    receive: MemoryObjectReceiveStream[_Outcome]
     on_progress: ProgressFnT | None = None
 
 
@@ -330,14 +342,14 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         mid-handler requests route onto the inbound request's SSE stream.
 
         Raises:
-            MCPError: Peer error response; `REQUEST_TIMEOUT` if
-                `opts["timeout"]` elapsed; `CONNECTION_CLOSED` if the
-                transport closed or the dispatcher shut down.
+            MCPError: Peer error response.
+            RequestTimeoutError: `opts["timeout"]` elapsed.
+            ConnectionClosedError: The transport closed or the dispatcher shut down.
             RuntimeError: Called before `run()`.
         """
         # Post-close sends get the same CONNECTION_CLOSED contract as in-flight waiters.
         if self._closed:
-            raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+            raise ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
         if not self._running:
             raise RuntimeError("JSONRPCDispatcher.send_raw_request called before run()")
         opts = opts or {}
@@ -366,7 +378,7 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
 
         # buffer=1: a close signal can arrive before the waiter parks in receive();
         # a WouldBlock later just means the waiter already has its one outcome.
-        send, receive = anyio.create_memory_object_stream[dict[str, Any] | ErrorData](1)
+        send, receive = anyio.create_memory_object_stream[_Outcome](1)
         pending = _Pending(send=send, receive=receive, on_progress=on_progress)
         self._pending[pending_key] = pending
 
@@ -410,16 +422,16 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                         await self._write(msg, plan.metadata)
                     except (anyio.BrokenResourceError, anyio.ClosedResourceError):
                         # Transport tore down before run() noticed EOF; surface the documented contract.
-                        raise MCPError(code=CONNECTION_CLOSED, message="Connection closed") from None
+                        raise ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed") from None
                     clock.start()
                     timeout_armed = True
                     outcome = await receive.receive()
-                if not isinstance(outcome, ErrorData):
+                if not isinstance(outcome, _Failure):
                     record_result(span, method, outcome)
                 elif outcome is not _CLOSED_OUTCOME:
-                    code = str(outcome.code)
+                    code = str(outcome.error.code)
                     span.set_attributes({"error.type": code, "rpc.response.status_code": code})
-                    span.set_status(StatusCode.ERROR, outcome.message)
+                    span.set_status(StatusCode.ERROR, outcome.error.message)
         except TimeoutError:
             if not timeout_armed:
                 # The clock starts only after the write, so this TimeoutError is the
@@ -441,7 +453,7 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                     timeout=_ABANDON_WRITE_TIMEOUT,
                     describe=f"courtesy cancel for timed-out request {request_id!r}",
                 )
-            raise MCPError(code=REQUEST_TIMEOUT, message=f"Request {method!r} timed out") from None
+            raise RequestTimeoutError(code=REQUEST_TIMEOUT, message=f"Request {method!r} timed out") from None
         except anyio.get_cancelled_exc_class():
             # Caller cancelled: bare awaits re-raise here, so the shielded helper
             # lets the courtesy cancel go out before we propagate.
@@ -459,8 +471,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             send.close()
             receive.close()
 
-        if isinstance(outcome, ErrorData):
-            raise MCPError(code=outcome.code, message=outcome.message, data=outcome.data)
+        if isinstance(outcome, _Failure):
+            raise outcome.error_type.from_error_data(outcome.error)
         return outcome
 
     async def notify(
@@ -574,7 +586,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                 self._resolve_pending(msg.id, msg.result)
             case JSONRPCError():  # pragma: no branch
                 # Exhaustive over JSONRPCMessage, so the no-match arc is unreachable.
-                self._resolve_pending(msg.id, msg.error)
+                error_type = metadata.error_type if isinstance(metadata, ErrorMetadata) else MCPError
+                self._resolve_pending(msg.id, _Failure(msg.error, error_type))
 
     async def _dispatch_request(
         self,
@@ -677,7 +690,7 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         )
         self._spawn(_contained_notify(on_notify), dctx, msg.method, msg.params, sender_ctx=sender_ctx)
 
-    def _resolve_pending(self, request_id: RequestId | None, outcome: dict[str, Any] | ErrorData) -> None:
+    def _resolve_pending(self, request_id: RequestId | None, outcome: _Outcome) -> None:
         pending = self._pending.get(coerce_request_id(request_id)) if request_id is not None else None
         if pending is None:
             logger.debug("dropping response for unknown/late request id %r", request_id)

@@ -4,12 +4,14 @@
 by URL, so each test drives the same calls in-process against `tutorial001.mcp` instead.
 """
 
+import anyio
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import Prompt, PromptArgument, PromptReference, TextContent, TextResourceContents, Tool
+from mcp_types import REQUEST_TIMEOUT, Prompt, PromptArgument, PromptReference, TextContent, TextResourceContents, Tool
 
-from docs_src.client import tutorial001, tutorial007
+from docs_src.client import tutorial001, tutorial007, tutorial008
 from mcp import Client, MCPDeprecationWarning, MCPError
+from mcp.server import MCPServer
 from mcp.shared.metadata_utils import get_display_name
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -180,6 +182,39 @@ async def test_the_pagination_loop_collects_every_tool_from_a_single_page_server
         tools = await tutorial007.list_all_tools(client)
         assert [tool.name for tool in tools] == ["search_books", "lookup_book"]
         assert (await client.list_tools(cursor=None)).next_cursor is None
+
+
+async def test_search_tells_a_timeout_from_a_server_error_with_the_same_code(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """tutorial008's `search` against server.py, a server that never answers, and one that refuses with -32001."""
+    stalled = MCPServer("Stalled")
+    locked = MCPServer("Locked")
+
+    @stalled.tool(name="search_books")
+    async def never_answer(query: str) -> None:
+        await anyio.Event().wait()
+
+    @locked.tool(name="search_books")
+    async def refuse(query: str) -> None:
+        raise MCPError(code=REQUEST_TIMEOUT, message="API key required")
+
+    with anyio.fail_after(5):
+        async with Client(tutorial001.mcp) as client:
+            await tutorial008.search(client, "dune")
+        # Pinning the version skips negotiation, so only the tool call meets the zero timeout.
+        async with Client(stalled, mode="2026-07-28", read_timeout_seconds=0) as client:
+            await tutorial008.search(client, "dune")
+        async with Client(locked) as client:
+            await tutorial008.search(client, "dune")
+
+    assert capsys.readouterr().out.splitlines() == snapshot(
+        [
+            """{'result': "Found 3 books matching 'dune' (showing up to 10)."}""",
+            "The Bookshop took too long to answer.",
+            "The search failed: API key required",
+        ]
+    )
 
 
 async def test_raise_exceptions_is_a_constructor_flag() -> None:

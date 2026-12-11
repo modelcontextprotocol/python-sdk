@@ -37,7 +37,13 @@ from mcp.shared.dispatcher import (
     coerce_request_id,
     run_notify_intercept,
 )
-from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.exceptions import (
+    ConnectionClosedError,
+    MCPError,
+    NoBackChannelError,
+    RequestTimeoutError,
+    SessionNotFoundError,
+)
 from mcp.shared.message import MessageMetadata
 from mcp.shared.transport_context import TransportContext
 
@@ -105,7 +111,7 @@ class DirectDispatcher:
 
     Lifecycle mirrors `JSONRPCDispatcher`: `send_raw_request` requires `run()`
     to have started, and once a side has closed - via `close()` or `run()`
-    ending - `send_raw_request` raises `MCPError` (`CONNECTION_CLOSED`) and
+    ending - `send_raw_request` raises `ConnectionClosedError` and
     inbound requests fail the peer's call the same way instead of invoking the
     handler. Notifications are fire-and-forget in both directions: after close
     they are silently dropped.
@@ -137,16 +143,16 @@ class DirectDispatcher:
         """Send a request by invoking the peer's `on_request` directly.
 
         Raises:
-            MCPError: The peer's handler raised; `REQUEST_TIMEOUT` if
-                `opts["timeout"]` elapsed; `CONNECTION_CLOSED` if either
-                side has closed.
+            MCPError: The peer's handler raised.
+            RequestTimeoutError: `opts["timeout"]` elapsed.
+            ConnectionClosedError: Either side has closed.
             RuntimeError: Called before `run()`.
         """
         if self._peer is None:
             raise RuntimeError("DirectDispatcher has no peer; use create_direct_dispatcher_pair()")
         # Post-close sends get the same CONNECTION_CLOSED contract as JSONRPCDispatcher.
         if self._closed:
-            raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+            raise ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
         if not self._running:
             raise RuntimeError("DirectDispatcher.send_raw_request called before run()")
         return await self._peer._dispatch_request(method, params, opts)
@@ -216,7 +222,7 @@ class DirectDispatcher:
         """Park until `run()` has started, waking early if this side closes.
 
         Raises:
-            MCPError: `CONNECTION_CLOSED` if this side has closed.
+            ConnectionClosedError: This side has closed.
         """
         if not self._ready.is_set() and not self._close_event.is_set():
             async with anyio.create_task_group() as tg:
@@ -228,7 +234,7 @@ class DirectDispatcher:
                 tg.start_soon(wake_on, self._ready)
                 tg.start_soon(wake_on, self._close_event)
         if self._closed:
-            raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+            raise ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
 
     async def _dispatch_request(
         self,
@@ -267,6 +273,10 @@ class DirectDispatcher:
                 dctx = self._make_context(on_progress=opts.get("on_progress"), request_id=request_id)
                 try:
                     return await self._on_request(dctx, method, params)
+                except (ConnectionClosedError, RequestTimeoutError, SessionNotFoundError) as e:
+                    # These describe a request the handler made. To our caller
+                    # they are the peer's answer, as they would be over a wire.
+                    raise MCPError.from_error_data(e.error) from e
                 except MCPError:
                     raise
                 except ValidationError as e:
@@ -285,7 +295,7 @@ class DirectDispatcher:
                 finally:
                     self._in_flight_ids.discard(in_flight_key)
         except TimeoutError:
-            raise MCPError(
+            raise RequestTimeoutError(
                 code=REQUEST_TIMEOUT,
                 message=f"Timed out after {opts.get('timeout')}s waiting for {method!r}",
             ) from None

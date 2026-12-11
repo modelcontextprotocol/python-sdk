@@ -36,11 +36,12 @@ from mcp.server import Server, ServerRequestContext
 from mcp.shared._compat import resync_tracer
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream
 from mcp.shared.dispatcher import CallOptions, DispatchContext, OnRequest, coerce_request_id
-from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.exceptions import ConnectionClosedError, MCPError, NoBackChannelError
 from mcp.shared.jsonrpc_dispatcher import (  # pyright: ignore[reportPrivateUsage]
     JSONRPCDispatcher,
     PeerCancelMode,
     _OutboundPlan,
+    _Outcome,
     _Pending,
     _plan_outbound,
 )
@@ -1189,7 +1190,7 @@ async def test_request_write_failure_propagates_and_leaves_no_pending_entry():
 
 @pytest.mark.anyio
 async def test_request_write_on_torn_down_transport_raises_connection_closed():
-    """A write onto a torn-down transport surfaces as MCPError(CONNECTION_CLOSED), not a raw `BrokenResourceError`."""
+    """A write onto a torn-down transport surfaces as `ConnectionClosedError`, not a raw `BrokenResourceError`."""
     c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     client: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(s2c_recv, c2s_send)
@@ -1199,7 +1200,7 @@ async def test_request_write_on_torn_down_transport_raises_connection_closed():
             await tg.start(client.run, on_request, on_notify)
             # Close only the peer's receive end, so run() has not observed EOF when the write fails.
             c2s_recv.close()
-            with anyio.fail_after(5), pytest.raises(MCPError) as exc:
+            with anyio.fail_after(5), pytest.raises(ConnectionClosedError) as exc:
                 await client.send_raw_request("ping", None)
             assert exc.value.error.code == CONNECTION_CLOSED
             tg.cancel_scope.cancel()
@@ -1569,7 +1570,7 @@ async def test_send_raw_request_before_run_raises_runtimeerror():
 
 @pytest.mark.anyio
 async def test_send_raw_request_after_connection_close_raises_connection_closed():
-    """Sending after run() saw EOF raises MCPError(CONNECTION_CLOSED) — the same contract
+    """Sending after run() saw EOF raises `ConnectionClosedError` — the same contract
     in-flight waiters get — not RuntimeError (SDK-defined)."""
     c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
@@ -1579,7 +1580,7 @@ async def test_send_raw_request_after_connection_close_raises_connection_closed(
         s2c_send.close()  # peer drops: run() sees immediate EOF and returns
         with anyio.fail_after(5):
             await client.run(on_request, on_notify)
-        with pytest.raises(MCPError) as exc:
+        with pytest.raises(ConnectionClosedError) as exc:
             await client.send_raw_request("ping", None)
         assert exc.value.error.code == CONNECTION_CLOSED
     finally:
@@ -1841,7 +1842,7 @@ def test_resolve_pending_drops_outcome_when_waiter_stream_already_closed():
     c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     d: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(s2c_recv, c2s_send)
-    send, recv = anyio.create_memory_object_stream[dict[str, Any] | ErrorData](1)
+    send, recv = anyio.create_memory_object_stream[_Outcome](1)
     d._pending[1] = _Pending(send=send, receive=recv)  # pyright: ignore[reportPrivateUsage]
     recv.close()  # waiter gone - send_nowait will raise BrokenResourceError
     d._resolve_pending(1, {"late": True})  # pyright: ignore[reportPrivateUsage]
@@ -1854,7 +1855,7 @@ def test_fan_out_closed_drops_signal_when_waiter_already_has_outcome():
     c2s_send, c2s_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     s2c_send, s2c_recv = anyio.create_memory_object_stream[SessionMessage | Exception](1)
     d: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(s2c_recv, c2s_send)
-    send, recv = anyio.create_memory_object_stream[dict[str, Any] | ErrorData](1)
+    send, recv = anyio.create_memory_object_stream[_Outcome](1)
     d._pending[1] = _Pending(send=send, receive=recv)  # pyright: ignore[reportPrivateUsage]
     send.send_nowait({"real": "result"})
     d._fan_out_closed()  # pyright: ignore[reportPrivateUsage]

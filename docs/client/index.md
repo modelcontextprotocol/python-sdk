@@ -141,7 +141,7 @@ A tool that raises does **not** raise in your client. It comes back as an ordina
     `is_error=True` covers more than your own `raise`. Ask for a tool the server doesn't even have
     (`call_tool("does_not_exist", {})`) and nothing raises. You get the same shape back,
     `is_error=True` with `Unknown tool: does_not_exist` in `content`. A `Client` method raises
-    `MCPError` only when the server answers with a JSON-RPC **error** instead of a result, and
+    `MCPError` when the server answers with a JSON-RPC **error** instead of a result, and
     **[Handling errors](../servers/handling-errors.md)** covers when a server produces which.
 
 ## Resources
@@ -206,6 +206,34 @@ Every `list_*` method takes a `cursor=` keyword and every result carries a `next
 
 `list_all_tools` is correct against every server. `MCPServer` returns everything in one page, so `next_cursor` is `None` and the loop runs once, which is why most code never writes it. Servers that genuinely page, and the rules cursors obey, are in **[Pagination](../advanced/pagination.md)**.
 
+## Timeouts and lost connections
+
+Sometimes the answer never comes. Set `read_timeout_seconds` to limit how long a request waits, and catch `RequestTimeoutError`:
+
+```python title="client.py" hl_lines="10-11 17"
+--8<-- "docs_src/client/tutorial008.py"
+```
+
+It is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
+
+* `RequestTimeoutError`: `read_timeout_seconds` ran out. You can keep using the client.
+* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the answer arrived.
+* `SessionNotFoundError`: the server no longer has your session (only 2025-era HTTP connections have one), usually because it restarted or the session expired. Leave the `async with` block and connect with a new `Client`.
+
+All three are subclasses of `MCPError`, so catch them first.
+
+Go by the **class**, not by `error.code`. A server can use the same codes for its own errors, and those arrive as a plain `MCPError`.
+
+!!! warning
+    No answer doesn't mean the tool didn't run. Only retry a call that is safe to repeat.
+
+!!! note
+    Over Streamable HTTP, a server that dies mid-call usually **doesn't** raise `ConnectionClosedError`.
+
+    Unless the server had started streaming its response, a dropped or refused connection raises
+    `httpx2`'s own error. It comes out of the `async with` block in an `ExceptionGroup`, so catch it
+    around the block with `except* httpx2.TransportError`.
+
 ## In tests
 
 Every `client.py` on this page reached `server.py` over HTTP. In a test you skip the network and hand `Client` the server object itself: `from server import mcp`, then `Client(mcp)`. No process, no port, and every method above works the same.
@@ -221,5 +249,6 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * `content` is a union of block types; narrow with `isinstance` before reading.
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt`, and `complete` round out the verbs.
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
+* `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` tell a lost request from a server's own `MCPError`.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.

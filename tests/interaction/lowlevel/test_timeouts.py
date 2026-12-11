@@ -15,7 +15,7 @@ from inline_snapshot import snapshot
 from mcp_types import REQUEST_TIMEOUT, CallToolResult, ErrorData, JSONRPCNotification, TextContent
 from trio.testing import MockClock
 
-from mcp import MCPError
+from mcp import MCPError, RequestTimeoutError
 from mcp.client import ClientRequestContext
 from mcp.client._memory import InMemoryTransport
 from mcp.client.client import Client
@@ -55,7 +55,7 @@ async def test_request_timeout_fails_the_pending_call() -> None:
     server = Server("blocker", on_call_tool=call_tool)
 
     async with Client(server, mode="legacy") as client:
-        with pytest.raises(MCPError) as exc_info:
+        with pytest.raises(RequestTimeoutError) as exc_info:
             await client.call_tool("block", {}, read_timeout_seconds=0.000001)
 
         # The request was already on the wire: the handler started and was then cancelled.
@@ -95,7 +95,7 @@ async def test_server_request_timeout_sends_cancellation_to_the_client() -> None
                 max_tokens=8,
             )
         )
-        with pytest.raises(MCPError) as exc_info:
+        with pytest.raises(RequestTimeoutError) as exc_info:
             await ctx.session.send_request(request, types.CreateMessageResult, request_read_timeout_seconds=0.000001)
         errors.append(exc_info.value.error)
         release.set()
@@ -186,7 +186,7 @@ async def test_session_level_timeout_applies_to_every_request() -> None:
     server = Server("blocker", on_call_tool=call_tool)
 
     async with Client(server, mode="legacy", read_timeout_seconds=0.05) as client:
-        with pytest.raises(MCPError) as exc_info:
+        with pytest.raises(RequestTimeoutError) as exc_info:
             await client.call_tool("block", {})
 
     assert exc_info.value.error == snapshot(

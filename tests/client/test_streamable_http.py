@@ -37,7 +37,7 @@ from starlette.applications import Starlette
 from starlette.routing import Mount
 from starlette.types import Receive, Scope, Send
 
-from mcp import Client, MCPError
+from mcp import Client, ConnectionClosedError, MCPError
 from mcp.client.streamable_http import (
     MAX_RECONNECTION_ATTEMPTS,
     RequestContext,
@@ -49,6 +49,7 @@ from mcp.server._streamable_http_modern import handle_modern_request
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ServerEvent
 from mcp.shared._context_streams import ContextSendStream, create_context_streams
+from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared.dispatcher import CallOptions, DispatchContext
 from mcp.shared.inbound import MCP_METHOD_HEADER, MCP_PROTOCOL_VERSION_HEADER, encode_header_value
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
@@ -114,6 +115,7 @@ async def test_default_sse_limit_fails_one_large_tool_call_and_keeps_the_session
                 await client.call_tool("large", {})
             result = await client.call_tool("small", {})
 
+    assert type(exc_info.value) is MCPError
     assert exc_info.value.error.code == CONNECTION_CLOSED
     # httpx2 owns the error detail after this prefix.
     assert exc_info.value.error.message.startswith("SSE stream failed: ")
@@ -1049,6 +1051,7 @@ async def test_exhausted_reconnection_attempts_resolve_the_request_with_an_error
     assert isinstance(reply.message, JSONRPCError)
     assert reply.message.id == "listen-1"
     assert reply.message.error.code == CONNECTION_CLOSED
+    assert reply.metadata == ErrorMetadata(error_type=ConnectionClosedError)
     send.close()
     receive.close()
 
