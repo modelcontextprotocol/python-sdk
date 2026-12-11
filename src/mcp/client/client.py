@@ -349,6 +349,13 @@ class Client:
     elicitation_callback: ElicitationFnT | None = None
     """Callback for handling elicitation requests."""
 
+    elicitation_capabilities: types.ElicitationCapability | None = None
+    """Elicitation modes to declare alongside `elicitation_callback`; no effect without it.
+
+    Defaults to form and url when a callback is installed. Pass an
+    `ElicitationCapability` with only the modes your callback can fulfill to avoid
+    advertising the others."""
+
     input_required_max_rounds: int = DEFAULT_INPUT_REQUIRED_MAX_ROUNDS
     """Cap on `InputRequiredResult` retry rounds before `call_tool` / `get_prompt` /
     `read_resource` give up. Use `client.session.<method>(..., allow_input_required=True)`
@@ -447,6 +454,7 @@ class Client:
             message_handler=message_handler,
             client_info=self.client_info,
             elicitation_callback=self.elicitation_callback,
+            elicitation_capabilities=self.elicitation_capabilities,
             extensions=self._folded_extensions.ad,
             result_claims=self._folded_extensions.claims,
             notification_bindings=self._folded_extensions.bindings,

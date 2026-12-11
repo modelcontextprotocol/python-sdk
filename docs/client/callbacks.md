@@ -78,7 +78,9 @@ When a client connects it declares its `capabilities`, the mirror image of the s
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | none of them | `{}` |
 
-Sampling sub-capabilities are the one refinement: pass `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` alongside `sampling_callback` when your sampler handles the `tools` / `tool_choice` parameters. Servers must see `sampling.tools` declared before they can send them.
+Sub-capabilities are the refinement: pass `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` alongside `sampling_callback` when your sampler handles the `tools` / `tool_choice` parameters, or `elicitation_capabilities=ElicitationCapability(form=FormElicitationCapability())` alongside `elicitation_callback` when your client handles forms but not URL interactions. Servers must see the mode declared before they can send it.
+
+On a 2026-07-28 connection each request carries its own capability ad. A request may narrow the session's ad through its `_meta` `io.modelcontextprotocol/clientCapabilities` entry — for example, pass `meta={"io.modelcontextprotocol/clientCapabilities": {}}` on an unattended call to disable interaction for that call. The SDK rejects a request that would advertise a capability the client did not configure.
 
 `logging_callback` and `message_handler` are not in the table. They handle notifications, and notifications need no capability.
 

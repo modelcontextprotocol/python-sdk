@@ -38,6 +38,7 @@ from mcp_types.version import (
 from pydantic import BaseModel, Discriminator, Tag, TypeAdapter, ValidationError
 from typing_extensions import TypeVar, deprecated
 
+from mcp.client._capabilities import elicitation_capability, narrow_capabilities
 from mcp.client._transport import ReadStream, WriteStream
 from mcp.client.extension import NotificationBinding, ResultClaim, UnexpectedClaimedResult
 from mcp.client.subscriptions import ListenRoute
@@ -163,7 +164,12 @@ def _make_modern_stamp(
         meta = params.setdefault("_meta", {})
         meta[PROTOCOL_VERSION_META_KEY] = protocol_version
         meta[CLIENT_INFO_META_KEY] = client_info
-        meta[CLIENT_CAPABILITIES_META_KEY] = capabilities
+        # A request may narrow the session ad (e.g. disable interaction for one
+        # unattended call) but never widen it beyond what the client can fulfill.
+        if CLIENT_CAPABILITIES_META_KEY in meta:
+            meta[CLIENT_CAPABILITIES_META_KEY] = narrow_capabilities(capabilities, meta[CLIENT_CAPABILITIES_META_KEY])
+        else:
+            meta[CLIENT_CAPABILITIES_META_KEY] = capabilities
         # The per-request log-delivery opt-in (2026 logging is opt-in per
         # request). A default the caller can override on any single call by
         # supplying the key in that request's `_meta`, hence setdefault.
@@ -415,6 +421,7 @@ class ClientSession:
         *,
         log_level: types.LoggingLevel | None = None,
         sampling_capabilities: types.SamplingCapability | None = None,
+        elicitation_capabilities: types.ElicitationCapability | None = None,
         extensions: dict[str, dict[str, Any]] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
         notification_bindings: Sequence[NotificationBinding[Any]] | None = None,
@@ -424,6 +431,7 @@ class ClientSession:
         self._client_info = client_info or DEFAULT_CLIENT_INFO
         self._sampling_callback = sampling_callback or _default_sampling_callback
         self._sampling_capabilities = sampling_capabilities
+        self._elicitation_capabilities = elicitation_capabilities
         self._extensions = dict(extensions) if extensions is not None else None
         self._result_claims = _index_claims(result_claims, extensions)
         self._notification_bindings = _index_bindings(notification_bindings)
@@ -631,10 +639,8 @@ class ClientSession:
             if self._sampling_callback is not _default_sampling_callback
             else None
         )
-        elicitation = (
-            types.ElicitationCapability(form=types.FormElicitationCapability(), url=types.UrlElicitationCapability())
-            if self._elicitation_callback is not _default_elicitation_callback
-            else None
+        elicitation = elicitation_capability(
+            self._elicitation_capabilities, installed=self._elicitation_callback is not _default_elicitation_callback
         )
         roots = (
             # TODO: Should this be based on whether we
