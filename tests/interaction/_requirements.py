@@ -3579,6 +3579,20 @@ REQUIREMENTS: dict[str, Requirement] = {
         removed_in="2026-07-28",
         note="removed in 2026-07-28 (SEP-2567); Mcp-Session-Id and protocol-level sessions removed, no replacement.",
     ),
+    "client-transport:http:sse-401-403-retried": Requirement(
+        source="sdk",
+        behavior="A standalone GET refused with 401 or 403 is retried, so the stream opens if the refusal clears.",
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2575); the standalone GET endpoint is replaced by subscriptions/listen.",
+    ),
+    "client-transport:http:sse-405-not-retried": Requirement(
+        source="issue:#3592",
+        behavior="A standalone GET answered with 405 is not sent again.",
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2575); the standalone GET endpoint is replaced by subscriptions/listen.",
+    ),
     "client-transport:http:sse-405-tolerated": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#listening-for-messages-from-the-server",
         behavior="Opening the standalone GET SSE stream tolerates a 405 response without failing the connection.",
