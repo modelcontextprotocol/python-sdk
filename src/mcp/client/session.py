@@ -548,7 +548,13 @@ class ClientSession:
         """Send a request and wait for its typed result.
 
         Args:
+            request: The request to send.
+            result_type: The model class or `TypeAdapter` the result is validated against.
+            request_read_timeout_seconds: How long to wait for the result. Defaults to the
+                session's `read_timeout_seconds`.
             metadata: Streamable HTTP resumption hints.
+            progress_callback: Called with each progress notification the server sends
+                for this request.
 
         Raises:
             MCPError: Error response, read timeout, or connection closed.
@@ -942,8 +948,10 @@ class ClientSession:
         """Send a resources/read request.
 
         Args:
+            uri: The URI of the resource to read.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When `False` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when `True`, it is returned
                 so the caller can resolve the requests and retry.
@@ -1070,8 +1078,15 @@ class ClientSession:
         the tool before calling it to enable header emission.
 
         Args:
+            name: The name of the tool to call.
+            arguments: Arguments to pass to the tool.
+            read_timeout_seconds: How long to wait for the result. Defaults to the
+                session's `read_timeout_seconds`.
+            progress_callback: Called with each progress notification the server sends
+                for this call.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When ``False`` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when ``True``, it is returned
                 so the caller can resolve the requests and retry.
@@ -1227,8 +1242,11 @@ class ClientSession:
         """Send a prompts/get request.
 
         Args:
+            name: The name of the prompt.
+            arguments: Arguments to pass to the prompt.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When `False` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when `True`, it is returned
                 so the caller can resolve the requests and retry.
