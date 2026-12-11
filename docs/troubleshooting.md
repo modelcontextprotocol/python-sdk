@@ -274,6 +274,14 @@ If it happens *without* a restart and without the client having gone quiet that 
 
 For the server operator, the matching log line is `Rejected request with unknown or expired session ID: <id>`. It is logged at `INFO`, so it is invisible at the usual `WARNING` threshold. Seeing it in bursts right after a deploy is normal; every connected client is reconnecting. When the session expired instead, that line is preceded by `Session <id> idle timeout`, also at `INFO`.
 
+## `MCPError: Received request before initialization was complete`
+
+The client sent a request before the `initialize` handshake.
+
+If you use `ClientSession` directly, call `await session.initialize()` first. Or use `Client`, which sets up the connection for you.
+
+If it started after a server **restart**, an SSE client has probably reopened its stream without repeating the handshake. Every SSE stream is a new session, so disconnect the client and connect it again.
+
 ## `MCPError: Method not found`
 
 One side sent a JSON-RPC request the other has no handler for, and `e.error.data` names the method. The usual cause is an **era mismatch**: a method that exists in one protocol revision and not in the other, sent to a peer on the wrong one, such as a `2025`-era `resources/subscribe` arriving at a `2026-07-28` connection, or a `2026`-only `subscriptions/listen` sent by a client pinned to `mode="legacy"`. **[Protocol versions](protocol-versions.md)** is the map of which side speaks what, and the other honest cause (an optional capability you never registered a handler for) is on **[Completions](servers/completions.md)**.
