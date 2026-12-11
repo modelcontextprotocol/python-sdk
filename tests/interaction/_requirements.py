@@ -1037,6 +1037,13 @@ REQUIREMENTS: dict[str, Requirement] = {
             "with the validation failure described in content) without invoking the function."
         ),
     ),
+    "mcpserver:tool:input-validation:input-not-echoed": Requirement(
+        source="sdk",
+        behavior=(
+            "An input validation error names each failing field and the rule it broke, without attaching "
+            "the rejected value or the call's other arguments."
+        ),
+    ),
     "mcpserver:tool:naming-validation": Requirement(
         source="sdk",
         behavior=(
