@@ -80,17 +80,16 @@ than starting a brand-new orphan trace.
 Tracing is a middleware, the first one on your server's list. If you really want a server that
 emits no spans, take it off:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    That import has a leading underscore, and that is on purpose. The class is provisional, the
-    same way [`Server.middleware`](../advanced/middleware.md) is provisional, so the import path is something
+    That line removes whichever middleware is first, so run it once, right after you create the
+    server. Running it again silently removes the one that
+    [protects `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    The [middleware list](../advanced/middleware.md) is provisional, so it is something
     you should expect to change. You almost never need this: with no exporter installed the spans
     are free, so the usual answer is to leave them on and not install an exporter.
 

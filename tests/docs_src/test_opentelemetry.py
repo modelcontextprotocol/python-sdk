@@ -1,9 +1,11 @@
 """`docs/run/opentelemetry.md`: every claim the page makes, proved against the real SDK."""
 
 import pytest
+from inline_snapshot import snapshot
 from logfire.testing import CaptureLogfire
+from opentelemetry.trace import SpanKind
 
-from docs_src.opentelemetry import tutorial001
+from docs_src.opentelemetry import tutorial001, tutorial002
 from mcp import Client
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -33,3 +35,13 @@ async def test_client_and_server_share_one_trace(capfire: CaptureLogfire) -> Non
     client_span = spans["MCP send tools/call search_books"]
     server_span = spans["tools/call search_books"]
     assert server_span["context"]["trace_id"] == client_span["context"]["trace_id"]
+
+
+async def test_a_server_without_its_first_middleware_answers_but_emits_no_spans(capfire: CaptureLogfire) -> None:
+    """tutorial002: the SDK puts tracing first on the list, so removing it leaves only the client's spans."""
+    # The default in-process mode emits no client spans, and they show that spans are being captured.
+    async with Client(tutorial002.mcp, mode="legacy") as client:
+        result = await client.call_tool("search_books", {"query": "dune"})
+
+    assert result.structured_content == snapshot({"result": "Found 3 books matching 'dune'."})
+    assert {span.kind for span in capfire.exporter.exported_spans} == {SpanKind.CLIENT}
