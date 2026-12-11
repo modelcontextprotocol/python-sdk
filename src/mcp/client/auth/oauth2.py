@@ -12,7 +12,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, get_args
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from urllib.parse import quote, unquote_plus, urlencode, urljoin, urlparse
 
 import anyio
 import httpx2
@@ -110,6 +110,30 @@ def check_registration_usable(client_info: OAuthClientInformationFull) -> None:
         raise OAuthRegistrationError(
             f"Authorization server registered the client for {method!r} but issued no client_secret"
         )
+
+
+def _build_authorization_url(endpoint: str, params: dict[str, str]) -> str:
+    """Add `params` to the endpoint's own query, which is retained as written (RFC 6749 §3.1).
+
+    That section also forbids repeating a parameter, so `params` wins, except for `resource` and `prompt`.
+    """
+    # A hash-routed page reads its parameters from the fragment.
+    page, hash_sign, route = endpoint.rpartition("#")
+    path, _, query = route.partition("?")
+
+    kept: list[str] = []
+    added = dict(params)
+    for pair in filter(None, query.split("&")):
+        name, _, value = map(unquote_plus, pair.partition("="))
+        if name not in params:
+            kept.append(pair)
+        elif name == "resource" and value != params[name]:  # May repeat (RFC 8707 §2).
+            kept.append(pair)
+        elif name == "prompt" and value != "none":  # A list, in which `none` must stand alone (OIDC Core §3.1.2.1).
+            added[name] = " ".join(sorted({*value.split(), params[name]}))
+
+    query = "&".join([*kept, urlencode(added)])
+    return f"{page}{hash_sign}{path}?{query}"
 
 
 class PKCEParameters(BaseModel):
@@ -425,7 +449,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             if "offline_access" in self.context.client_metadata.scope.split():
                 auth_params["prompt"] = "consent"
 
-        authorization_url = f"{auth_endpoint}?{urlencode(auth_params)}"
+        authorization_url = _build_authorization_url(auth_endpoint, auth_params)
         with waiting_on_a_person():
             await self.context.redirect_handler(authorization_url)
             result = await self.context.callback_handler()

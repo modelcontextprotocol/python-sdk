@@ -3721,6 +3721,16 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:authorize:endpoint-query": Requirement(
+        source="issue:#2776",
+        behavior=(
+            "The authorize URL retains the query of the advertised authorization endpoint (RFC 6749 §3.1). "
+            "Where both set a parameter, resource and prompt (unless it is none) carry both values; "
+            "otherwise the client's wins."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:authorize:error-surfaces": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#authorization-flow-steps",
         behavior=(
