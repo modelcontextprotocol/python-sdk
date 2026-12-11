@@ -31,16 +31,19 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Mount, Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 import mcp.client.sse
+from mcp import Client
 from mcp.client.session import ClientSession
 from mcp.client.sse import _extract_session_id_from_endpoint, sse_client
-from mcp.server import Server, ServerRequestContext
+from mcp.server import MCPServer, Server, ServerRequestContext
 from mcp.server.sse import SseServerTransport
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared._httpx_utils import McpHttpClientFactory
 from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
+from tests.interaction._connect import build_sse_app
 from tests.interaction.transports import StreamingASGITransport
 
 SERVER_NAME = "test_server_for_SSE"
@@ -49,7 +52,7 @@ SERVER_NAME = "test_server_for_SSE"
 BASE_URL = "http://127.0.0.1:8000"
 
 
-def in_process_client_factory(app: Starlette) -> McpHttpClientFactory:
+def in_process_client_factory(app: ASGIApp) -> McpHttpClientFactory:
     """An httpx_client_factory for sse_client whose clients are served in process by `app`."""
 
     def factory(
@@ -523,3 +526,72 @@ async def test_sse_session_cleanup_on_disconnect() -> None:
             headers={"Content-Type": "application/json"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("limit", [2 * 1024 * 1024, None], ids=["raised", "disabled"])
+async def test_sse_client_receives_a_result_over_one_mebibyte_when_the_limit_allows_it(limit: int | None) -> None:
+    """SDK-defined: raising or disabling `max_sse_event_size` delivers a result too large for the default."""
+    text = "x" * (1024 * 1024 + 1)
+    server = MCPServer(SERVER_NAME)
+
+    @server.tool(structured_output=False)
+    def export() -> str:
+        return text
+
+    app, _ = build_sse_app(server)
+    factory = in_process_client_factory(app)
+    transport = sse_client(f"{BASE_URL}/sse", httpx_client_factory=factory, max_sse_event_size=limit)
+
+    with anyio.fail_after(5):
+        async with Client(transport, mode="legacy") as client:
+            result = await client.call_tool("export")
+
+    assert result.content == [TextContent(text=text)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("options", "limit"),
+    [({}, 1024 * 1024), ({"max_sse_event_size": 2 * 1024 * 1024}, 2 * 1024 * 1024)],
+    ids=["default", "raised"],
+)
+async def test_sse_client_ends_the_session_on_a_result_over_the_limit(options: dict[str, Any], limit: int) -> None:
+    """SDK-defined: the session survives a result just under the limit. One over it ends the client's
+    `async with` block with an exception group that holds `SSEError`."""
+    under, over = limit - 1024, limit + 1
+    requested: list[int] = []
+    server = MCPServer(SERVER_NAME)
+
+    @server.tool(structured_output=False)
+    def export(size: int) -> str:
+        requested.append(size)
+        return "x" * size
+
+    sse_app, _ = build_sse_app(server)
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        # In process, the client's error would cancel the server before it saw the disconnect and cleaned up.
+        with anyio.fail_after(5, shield=True):
+            await sse_app(scope, receive, send)
+
+    transport = sse_client(f"{BASE_URL}/sse", httpx_client_factory=in_process_client_factory(app), **options)
+
+    with anyio.fail_after(5), pytest.raises(ExceptionGroup) as exc_info:
+        async with Client(transport, mode="legacy") as client:
+            await client.call_tool("export", {"size": under})
+            await client.call_tool("export", {"size": over})
+
+    assert requested == [under, over]
+    assert exc_info.group_contains(httpx2.SSEError)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("limit", [0, -1])
+async def test_sse_client_rejects_a_nonpositive_event_size_limit(limit: int) -> None:
+    """SDK-defined: a limit that no event could meet is rejected instead of connecting."""
+    with pytest.raises(ValueError) as exc_info:
+        async with sse_client(f"{BASE_URL}/sse", max_sse_event_size=limit):
+            raise NotImplementedError
+
+    assert str(exc_info.value) == snapshot("max_sse_event_size must be positive or None")
