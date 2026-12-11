@@ -58,6 +58,9 @@ dev = [
     # We add mcp[cli] so `uv sync` considers the extras.
     "mcp[cli]",
     "mcp-example-stories",
+    # battle-training-client is the one client example with tests; keep it
+    # installed so `pytest` can import it (its tests run in CI).
+    "battle-training-client",
     # pydantic-settings is used only by examples (simple-auth, mcpserver/text_me);
     # keep it reachable for pyright, which covers examples/servers.
     "pydantic-settings>=2.5.2",
@@ -198,6 +201,13 @@ executionEnvironments = [
     { root = "examples/servers", extraPaths = [
         "examples/servers/simple-auth",
     ], reportUnusedFunction = false },
+    # `battle-training` is the one client example that imports itself by
+    # absolute name (its tests import the package), so resolve it statically.
+    # Its tests also call the package's private helpers, as the repo's own
+    # tests do (see the `tests` environment above).
+    { root = "examples/clients", extraPaths = [
+        "examples/clients/battle-training",
+    ], reportUnusedFunction = false, reportPrivateUsage = false },
     # docs_src/ holds the complete, runnable code examples included into docs/*.md.
     # Decorated (@mcp.tool/...) module-level functions are never called by name.
     { root = "docs_src", reportUnusedFunction = false },
@@ -255,6 +265,7 @@ mcp = { workspace = true }
 mcp-example-stories = { workspace = true }
 mcp-types = { workspace = true }
 strict-no-cover = { git = "https://github.com/pydantic/strict-no-cover" }
+battle-training-client = { workspace = true }
 
 [tool.pytest.ini_options]
 log_cli = true

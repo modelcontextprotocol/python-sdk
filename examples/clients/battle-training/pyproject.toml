@@ -1,0 +1,44 @@
+[project]
+name = "battle-training-client"
+version = "0.1.0"
+description = "Drive a battle.training tank bot through the arena's MCP server"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "noble-pika-24-7377" }]
+keywords = ["mcp", "battle-training", "client", "cli"]
+license = { text = "MIT" }
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "mcp>=2.0",
+]
+
+[project.scripts]
+battle-training = "battle_training_client.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["battle_training_client"]
+
+[tool.pyright]
+include = ["battle_training_client"]
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = []
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[dependency-groups]
+dev = ["anyio", "pyright>=1.1.379", "pytest>=8.3.3", "ruff>=0.6.9"]
