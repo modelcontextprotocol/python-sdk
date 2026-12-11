@@ -297,9 +297,17 @@ class Client:
 
     _: KW_ONLY
 
-    # TODO(Marcelo): When do `raise_exceptions=True` actually raises?
     raise_exceptions: bool = False
-    """Whether to raise exceptions from the server."""
+    """Surface the real error when an in-process server's request handler fails. Meant for tests.
+
+    Has no effect unless `server` is a `Server` or `MCPServer` instance. With `True`, an unexpected
+    exception that escapes a request handler is chained as the `__cause__` of the `MCPError` the
+    client raises. With `mode="legacy"` it is re-raised inside the server instead, so leaving
+    `async with Client(...)` raises an `ExceptionGroup` that contains it.
+
+    Failures the server already turns into a response are unaffected, such as an `MCPError` or an
+    exception in an `MCPServer` tool or resource. See the Testing guide.
+    """
 
     read_timeout_seconds: float | None = None
     """Timeout for read operations."""
