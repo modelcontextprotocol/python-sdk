@@ -73,7 +73,8 @@ class _ElicitationJsonSchema(GenerateJsonSchema):
 
     def handle_ref_overrides(self, json_schema: JsonSchemaValue) -> JsonSchemaValue:
         # By default pydantic drops a field's title or description when it matches its enum's name or docstring.
-        return json_schema
+        labels = {key: json_schema[key] for key in ("title", "description") if key in json_schema}
+        return super().handle_ref_overrides(json_schema) | labels
 
 
 def _string_choices(schema: JsonSchemaValue) -> list[str]:

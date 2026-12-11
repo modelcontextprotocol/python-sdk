@@ -444,7 +444,9 @@ async def schema_sent_for(form: type[BaseModel]) -> types.ElicitRequestedSchema:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mode", ["legacy", "auto"])
-async def test_string_enum_fields_are_asked_as_inline_enums_and_answered_as_members(mode: Literal["legacy", "auto"]):
+async def test_string_enum_fields_are_asked_as_inline_enums_and_answered_as_members(
+    mode: Literal["legacy", "auto"],
+) -> None:
     """String `Enum` fields reach the client as the spec's single- and multi-select enums in both protocol eras.
     Titling them from the field name, and leaving out the class docstring, is SDK-defined."""
 
@@ -491,7 +493,7 @@ async def test_string_enum_fields_are_asked_as_inline_enums_and_answered_as_memb
 
 
 @pytest.mark.anyio
-async def test_one_value_literal_is_offered_as_an_enum_and_keeps_its_const():
+async def test_one_value_literal_is_offered_as_an_enum_and_keeps_its_const() -> None:
     """The spec lists even a single option under `enum`. Keeping `const` for clients that read it is SDK-defined."""
 
     class Form(BaseModel):
@@ -516,7 +518,7 @@ async def test_one_value_literal_is_offered_as_an_enum_and_keeps_its_const():
 
 
 @pytest.mark.anyio
-async def test_named_alias_of_a_literal_is_offered_as_an_inline_enum():
+async def test_named_alias_of_a_literal_is_offered_as_an_inline_enum() -> None:
     """SDK-defined: `type Size = Literal[...]`, which pydantic also moves to `$defs`, works like the bare `Literal`."""
 
     class Form(BaseModel):
@@ -533,7 +535,7 @@ async def test_named_alias_of_a_literal_is_offered_as_an_inline_enum():
 
 
 @pytest.mark.anyio
-async def test_enum_value_with_two_names_is_offered_once():
+async def test_enum_value_with_two_names_is_offered_once() -> None:
     """SDK-defined: an enum alias does not show the user the same option twice."""
 
     class Speed(StrEnum):
@@ -555,7 +557,7 @@ async def test_enum_value_with_two_names_is_offered_once():
 
 
 @pytest.mark.anyio
-async def test_enum_field_keeps_its_own_title_and_description():
+async def test_enum_field_keeps_its_own_title_and_description() -> None:
     """SDK-defined: labels set on the field are sent, even ones that repeat the enum's name and docstring."""
 
     class Form(BaseModel):
@@ -581,7 +583,7 @@ async def test_enum_field_keeps_its_own_title_and_description():
 
 
 @pytest.mark.anyio
-async def test_options_written_on_the_field_are_the_only_ones_offered():
+async def test_options_written_on_the_field_are_the_only_ones_offered() -> None:
     """SDK-defined: a hand-written `enum` is not widened, and titled options gain no untitled `enum` beside them."""
     titled: JsonValue = [{"const": "red", "title": "Brick"}]
 
@@ -614,7 +616,7 @@ async def test_options_written_on_the_field_are_the_only_ones_offered():
 
 
 @pytest.mark.anyio
-async def test_definition_is_kept_while_another_field_still_refers_to_it():
+async def test_definition_is_kept_while_another_field_still_refers_to_it() -> None:
     """SDK-defined: a titled multi-select is sent as written, so its `$ref` must still resolve."""
     titled: JsonValue = [{"const": "red", "title": "Brick"}]
 
@@ -645,7 +647,7 @@ async def test_definition_is_kept_while_another_field_still_refers_to_it():
 
 
 @pytest.mark.anyio
-async def test_definition_is_kept_while_a_union_member_still_refers_to_it():
+async def test_definition_is_kept_while_a_union_member_still_refers_to_it() -> None:
     """SDK-defined: a union declared to be a string is sent as written, so the `$ref` in its `anyOf` must resolve."""
 
     class Form(BaseModel):
@@ -666,7 +668,8 @@ async def test_definition_is_kept_while_a_union_member_still_refers_to_it():
     )
 
 
-def test_enum_of_integers_is_rejected():
+@pytest.mark.parametrize("extra", [{}, {"type": "integer"}], ids=["plain", "type-repeated-on-field"])
+def test_enum_of_integers_is_rejected(extra: dict[str, JsonValue]) -> None:
     """The spec's enum schemas hold only strings."""
 
     class Coats(IntEnum):
@@ -674,7 +677,7 @@ def test_enum_of_integers_is_rejected():
         TWO = 2
 
     class Form(BaseModel):
-        coats: Coats
+        coats: Coats = Field(json_schema_extra=extra)
 
     with pytest.raises(TypeError) as exc_info:
         render_elicitation_schema(Form)
