@@ -459,6 +459,9 @@ class StreamableHTTPTransport:
         try:
             content = await response.aread()
             message = jsonrpc_message_adapter.validate_json(content, by_name=False)
+            if isinstance(message, JSONRPCError):
+                # An error may carry `id: null`; it still answers this POST's request.
+                message = JSONRPCError(jsonrpc="2.0", id=request_id, error=message.error)
             session_message = SessionMessage(message)
             await read_stream_writer.send(session_message)
         except (httpx2.StreamError, ValidationError) as exc:

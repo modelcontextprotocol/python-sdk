@@ -3510,6 +3510,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Only observable over HTTP: stream reconnection is HTTP-specific.",
     ),
+    "client-transport:http:null-id-error": Requirement(
+        source="issue:#3639",
+        behavior=(
+            "A null-id JSON-RPC error in a POST's 200 JSON response fails the request that POST carried, "
+            "and no other request."
+        ),
+        transports=("streamable-http",),
+        note="Only observable over HTTP: the POST is what ties a null-id error to a request.",
+    ),
     "client-transport:http:protocol-version-header": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#protocol-version-header",
         behavior=(
