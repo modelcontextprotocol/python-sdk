@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import mcp_types as types
 import pytest
+from inline_snapshot import snapshot
 from logfire.testing import CaptureLogfire
+from mcp_types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
 from opentelemetry.trace import StatusCode
+from opentelemetry.util.types import AttributeValue
 
 from mcp.client.client import Client
 from mcp.server import Server, ServerRequestContext
+from mcp.server.context import CallNext, HandlerResult
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared._otel import extract_trace_context
 from mcp.shared.exceptions import MCPError
+from tests.interaction._connect import connect_over_streamable_http
 
 pytestmark = pytest.mark.anyio
 
@@ -91,3 +97,93 @@ async def test_client_span_records_error_status_when_peer_answers_with_jsonrpc_e
     assert failed.attributes is not None
     assert failed.attributes["error.type"] == str(types.INVALID_PARAMS)
     assert failed.attributes["rpc.response.status_code"] == str(types.INVALID_PARAMS)
+
+
+def span_outcomes(capfire: CaptureLogfire, method: str) -> dict[str, tuple[StatusCode, AttributeValue | None]]:
+    """The status and `error.type` of each finished span for `method`, by span name."""
+    return {
+        span.name: (span.status.status_code, span.attributes.get("error.type"))
+        for span in capfire.exporter.exported_spans
+        if span.attributes
+        and span.attributes.get("mcp.method.name") == method
+        and span.attributes.get("logfire.span_type") != "pending_span"
+    }
+
+
+@pytest.mark.parametrize("spec_version", [LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION])
+async def test_client_and_server_spans_agree_on_whether_a_tool_call_failed(
+    spec_version: str, capfire: CaptureLogfire
+) -> None:
+    """An `isError` result fails both spans and a successful result fails neither (OpenTelemetry MCP
+    semantic conventions). The `tool_error` value is SDK-defined.
+    """
+    server = MCPServer("test")
+
+    @server.tool()
+    def search() -> str:
+        return "Dune"
+
+    @server.tool()
+    def order() -> str:
+        raise ToolError("Out of stock")
+
+    async with connect_over_streamable_http(server, spec_version=spec_version) as client:
+        searched = await client.call_tool("search")
+        ordered = await client.call_tool("order")
+
+    assert not searched.is_error
+    assert ordered.is_error
+    assert span_outcomes(capfire, "tools/call") == snapshot(
+        {
+            "tools/call search": (StatusCode.UNSET, None),
+            "MCP send tools/call search": (StatusCode.UNSET, None),
+            "tools/call order": (StatusCode.ERROR, "tool_error"),
+            "MCP send tools/call order": (StatusCode.ERROR, "tool_error"),
+        }
+    )
+
+
+async def test_tool_error_returned_by_a_middleware_fails_both_spans(capfire: CaptureLogfire) -> None:
+    """SDK-defined: a middleware's own `CallToolResult`, which the server span sees before it is
+    serialized, counts the same as a tool's.
+    """
+
+    async def refuse_tool_calls(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        if ctx.method == "tools/call":
+            return types.CallToolResult(content=[], is_error=True)
+        return await call_next(ctx)
+
+    server = Server("test")
+    server.middleware.append(refuse_tool_calls)
+
+    async with Client(server, mode="legacy") as client:
+        result = await client.call_tool("order")
+
+    assert result.is_error
+    assert span_outcomes(capfire, "tools/call") == snapshot(
+        {
+            "tools/call order": (StatusCode.ERROR, "tool_error"),
+            "MCP send tools/call order": (StatusCode.ERROR, "tool_error"),
+        }
+    )
+
+
+async def test_is_error_in_the_result_of_another_method_fails_neither_span(capfire: CaptureLogfire) -> None:
+    """SDK-defined: `isError` is only read as a failure on a `tools/call` result."""
+
+    class JobStatus(types.Result):
+        is_error: bool
+
+    async def job_status(ctx: ServerRequestContext, params: types.RequestParams) -> JobStatus:
+        return JobStatus(is_error=True)
+
+    server = Server("test")
+    server.add_request_handler("jobs/status", types.RequestParams, job_status)
+
+    async with Client(server, mode="legacy") as client:
+        result = await client.session.send_request(types.Request(method="jobs/status", params=None), JobStatus)
+
+    assert result.is_error
+    assert span_outcomes(capfire, "jobs/status") == snapshot(
+        {"jobs/status": (StatusCode.UNSET, None), "MCP send jobs/status": (StatusCode.UNSET, None)}
+    )

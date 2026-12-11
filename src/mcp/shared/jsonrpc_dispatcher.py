@@ -37,7 +37,7 @@ from pydantic import ValidationError
 from typing_extensions import TypeVar
 
 from mcp.shared._compat import resync_tracer
-from mcp.shared._otel import inject_trace_context, otel_span
+from mcp.shared._otel import inject_trace_context, otel_span, record_result
 from mcp.shared._request_clock import request_clock
 from mcp.shared._stream_protocols import ReadStream, WriteStream
 from mcp.shared.dispatcher import (
@@ -414,7 +414,9 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                     clock.start()
                     timeout_armed = True
                     outcome = await receive.receive()
-                if isinstance(outcome, ErrorData) and outcome is not _CLOSED_OUTCOME:
+                if not isinstance(outcome, ErrorData):
+                    record_result(span, method, outcome)
+                elif outcome is not _CLOSED_OUTCOME:
                     code = str(outcome.code)
                     span.set_attributes({"error.type": code, "rpc.response.status_code": code})
                     span.set_status(StatusCode.ERROR, outcome.message)

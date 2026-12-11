@@ -6,10 +6,12 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
+from mcp_types import CallToolResult
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract, inject
-from opentelemetry.trace import SpanKind, get_current_span, get_tracer
+from opentelemetry.trace import SpanKind, StatusCode, get_current_span, get_tracer
 from opentelemetry.trace.span import Span
+from pydantic import BaseModel
 
 _tracer = get_tracer("mcp-python-sdk")
 
@@ -34,6 +36,19 @@ def otel_span(
         set_status_on_exception=set_status_on_exception,
     ) as span:
         yield span
+
+
+def record_result(span: Span, method: str, result: BaseModel | dict[str, Any] | None) -> None:
+    """Mark the span as failed if the result reports a tool error."""
+    if method != "tools/call":
+        return
+    # A result is already a wire dict here, unless a server middleware supplied its own.
+    match result:
+        case CallToolResult(is_error=True) | {"isError": True}:
+            span.set_attribute("error.type", "tool_error")
+            span.set_status(StatusCode.ERROR)
+        case _:
+            pass
 
 
 def inject_trace_context(meta: dict[str, Any]) -> None:
