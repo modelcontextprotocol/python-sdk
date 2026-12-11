@@ -3020,6 +3020,34 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
     ),
+    "hosting:auth:as:advertised-auth-methods": Requirement(
+        source="issue:#3472",
+        behavior=(
+            "The bundled authorization server's metadata lists, for the token and revocation endpoints, "
+            "exactly the authentication methods a client can register with, including `none`."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:public-client": Requirement(
+        source="issue:#3472",
+        behavior=(
+            "A client that registers with the `none` authentication method is issued no secret, and "
+            "exchanges its authorization code and refreshes its token without one."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:register-default-auth-method": Requirement(
+        source="sdk",
+        behavior="A client that registers without an authentication method gets `client_secret_post` and a secret.",
+        transports=("streamable-http",),
+        note=(
+            "Auth is enforced at the HTTP layer; the bundled AS is an ASGI app. RFC 7591 §2 defaults to "
+            "`client_secret_basic`; the SDK deliberately keeps `client_secret_post` and returns it in the "
+            "registration response, a substitution §3.2.1 allows."
+        ),
+    ),
     "hosting:auth:as:register-echo": Requirement(
         source="sdk",
         behavior=(
