@@ -4,6 +4,7 @@ The test bodies are excluded because non-Windows CI also enforces coverage.
 """
 
 import asyncio
+import select
 import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -16,6 +17,7 @@ from mcp_types import JSONRPCRequest, JSONRPCResponse, TextContent
 
 from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.os.win32 import utilities
 from mcp.os.win32.utilities import FallbackProcess
 from mcp.shared.message import SessionMessage
 from tests.transports.stdio._liveness import (
@@ -109,6 +111,108 @@ async def test_a_gracefully_exited_servers_child_is_reaped_when_the_job_handle_c
             leader = spawned_processes[0]
             assert leader.returncode == 0, server_stderr()
             assert terminate_calls == [], server_stderr()
+
+
+both_spawn_paths = pytest.mark.parametrize(
+    "anyio_backend",
+    ["asyncio", ("asyncio", {"loop_factory": asyncio.SelectorEventLoop})],
+    ids=["anyio-process", "fallback-process"],
+)
+
+
+@both_spawn_paths
+async def test_a_servers_child_is_reaped_even_when_the_job_assignment_is_slow(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server cannot start a child outside its Job Object, however late it is assigned (SDK-defined).
+
+    The assignment is patched because nothing public can stall the client between it and the spawn.
+    """
+    async with AsyncExitStack() as stack:
+        sock, port = await open_liveness_listener()
+        stack.push_async_callback(sock.aclose)
+        assign = utilities._maybe_assign_process_to_job
+
+        def slow_assign(process: anyio.abc.Process | FallbackProcess, job: object | None) -> None:
+            # Give the child a head start. A suspended server signals nothing, so this must time out.
+            select.select([sock.extra(anyio.abc.SocketAttribute.raw_socket)], [], [], 1.0)
+            assign(process, job)
+
+        monkeypatch.setattr(utilities, "_maybe_assign_process_to_job", slow_assign)
+
+        server = (
+            f"import subprocess, sys\n"
+            f"subprocess.Popen([sys.executable, '-c', {connect_back_script(port)!r}], "
+            f"stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)\n"
+            f"sys.stdin.read()\n"
+        )
+
+        # Allow two cold interpreter starts on loaded CI.
+        with anyio.fail_after(15.0):
+            async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", server])):
+                child = await accept_alive(sock)
+                stack.push_async_callback(child.aclose)
+
+        await assert_stream_closed(child)
+
+
+async def test_a_server_still_runs_when_no_job_object_can_be_created(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Job Object is best-effort (SDK-defined): a server without one is not left suspended."""
+    monkeypatch.setattr(utilities, "_create_job_object", lambda: None)
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+    server = f"import sys\nprint({ping.model_dump_json()!r}, flush=True)\nsys.stdin.read()\n"
+
+    # Allow one cold interpreter start on loaded CI.
+    with anyio.fail_after(10.0):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", server])) as (read, _):
+            assert await read.receive() == SessionMessage(ping)
+
+
+@both_spawn_paths
+async def test_a_server_that_cannot_be_resumed_is_killed_and_the_spawn_raises(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed resume raises `OSError` like any failed spawn and leaves no process behind (SDK-defined)."""
+    spawned: list[anyio.abc.Process | FallbackProcess] = []
+    resume = utilities._resume_process
+
+    def recording_resume(process: anyio.abc.Process | FallbackProcess) -> None:
+        spawned.append(process)
+        resume(process)
+
+    monkeypatch.setattr(utilities, "_resume_process", recording_resume)
+    # Ask for the wrong access right (PROCESS_TERMINATE) so that Windows itself refuses the resume.
+    monkeypatch.setattr(utilities, "_PROCESS_SUSPEND_RESUME", 0x0001)
+
+    with anyio.fail_after(5.0), pytest.raises(OSError):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", "input()"])):
+            raise NotImplementedError
+
+    [process] = spawned
+    assert process.returncode is not None
+
+
+@both_spawn_paths
+async def test_a_spawn_interrupted_before_the_resume_leaves_no_suspended_server(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A suspended server never notices its stdin closing, so an interrupted spawn kills it (SDK-defined)."""
+    spawned: list[anyio.abc.Process | FallbackProcess] = []
+
+    def interrupted_assign(process: anyio.abc.Process | FallbackProcess, job: object | None) -> None:
+        spawned.append(process)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(utilities, "_maybe_assign_process_to_job", interrupted_assign)
+
+    with anyio.fail_after(5.0), pytest.raises(KeyboardInterrupt):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", "input()"])):
+            raise NotImplementedError
+
+    [process] = spawned
+    assert process.returncode is not None
 
 
 # A selector loop forces `stdio_client` to use `FallbackProcess`.
