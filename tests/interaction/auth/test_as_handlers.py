@@ -390,13 +390,23 @@ async def test_a_basic_header_with_the_wrong_secret_is_rejected_with_invalid_cli
 
 @requirement("hosting:auth:as:revoke-public-client")
 @pytest.mark.parametrize(
-    ("auth_method", "status", "still_valid"),
-    [pytest.param("none", 200, False, id="public"), pytest.param("client_secret_post", 401, True, id="confidential")],
+    ("auth_method", "status", "body", "still_valid"),
+    [
+        pytest.param("none", 200, "", False, id="public"),
+        pytest.param(
+            "client_secret_post",
+            401,
+            snapshot('{"error":"unauthorized_client","error_description":"Client secret is required"}'),
+            True,
+            id="confidential",
+        ),
+    ],
 )
 async def test_only_a_public_client_can_revoke_its_token_without_a_secret(
     as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
     auth_method: TokenEndpointAuthMethod,
     status: int,
+    body: str,
     still_valid: bool,
 ) -> None:
     """Revocation checks credentials only for a confidential client (RFC 7009 §2.1).
@@ -414,4 +424,5 @@ async def test_only_a_public_client_can_revoke_its_token_without_a_secret(
     response = await http.post("/revoke", data={"client_id": client_info.client_id, "token": token})
 
     assert response.status_code == status
+    assert response.text == body
     assert (token in provider.access_tokens) is still_valid
