@@ -243,6 +243,9 @@ class StreamableHTTPTransport:
                         # The same GET would be redirected again, so retrying cannot help.
                         logger.warning(f"GET stream not opened: {redirect}")
                         return
+                    if event_source.response.status_code == 405:
+                        logger.debug("GET stream not opened: server does not offer one")
+                        return
                     event_source.response.raise_for_status()
                     logger.debug("GET SSE connection established")
 
