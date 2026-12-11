@@ -119,8 +119,8 @@ class TokenHandler:
 
         try:
             form_data = await request.form()
-            # TODO(Marcelo): Can someone check if this `dict()` wrapper is necessary?
-            token_request = token_request_adapter.validate_python(dict(form_data))
+            # The client may have sent its id only in the Basic header.
+            token_request = token_request_adapter.validate_python({**form_data, "client_id": client_info.client_id})
         except ValidationError as validation_error:
             return self.response(
                 TokenErrorResponse(
