@@ -14,13 +14,15 @@ import httpx2
 import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import INVALID_REQUEST, CallToolResult, ErrorData, ListToolsResult, TextContent, Tool
+from mcp_types import INTERNAL_ERROR, INVALID_REQUEST, CallToolResult, ErrorData, ListToolsResult, TextContent, Tool
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from mcp import MCPError
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server import Server, ServerRequestContext
+from mcp.server import MCPServer, Server, ServerRequestContext
 from tests.interaction._connect import BASE_URL, NO_DNS_REBINDING_PROTECTION, client_via_http, mounted_app
 from tests.interaction._requirements import requirement
 from tests.interaction.transports._bridge import StreamingASGITransport
@@ -242,6 +244,52 @@ async def test_a_404_mid_session_surfaces_as_a_session_terminated_error() -> Non
                     await client.list_tools()
 
     assert exc_info.value.error == snapshot(ErrorData(code=INVALID_REQUEST, message="Session terminated"))
+
+
+@requirement("client-transport:http:null-id-error")
+async def test_a_null_id_error_in_a_200_json_response_fails_only_the_call_it_answers() -> None:
+    """SDK-defined: the call whose POST got the error raises it, and another call in flight completes.
+
+    An SDK server never sends this response, so a gateway in front of the server does.
+    """
+    started = anyio.Event()
+    release = anyio.Event()
+    server = MCPServer("upstream")
+
+    @server.tool()
+    async def slow() -> str:
+        started.set()
+        await release.wait()
+        return "done"
+
+    app = server.streamable_http_app(transport_security=NO_DNS_REBINDING_PROTECTION)
+    error = ErrorData(code=INTERNAL_ERROR, message="upstream failed", data={"trace": "abc"})
+    rejection = JSONResponse({"jsonrpc": "2.0", "id": None, "error": error.model_dump()}, status_code=200)
+
+    async def gateway(scope: Scope, receive: Receive, send: Send) -> None:
+        respond = rejection if Headers(scope=scope).get("mcp-name") == "rejected" else app
+        await respond(scope, receive, send)
+
+    results: list[CallToolResult] = []
+
+    async def call_slow(client: Client) -> None:
+        results.append(await client.call_tool("slow"))
+
+    with anyio.fail_after(5):
+        async with (
+            server.session_manager.run(),
+            httpx2.AsyncClient(transport=StreamingASGITransport(gateway)) as http,
+            Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http)) as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(call_slow, client)
+            await started.wait()
+            with pytest.raises(MCPError) as exc_info:
+                await client.call_tool("rejected")
+            assert exc_info.value.error == error
+            release.set()
+
+    assert [result.content for result in results] == [[TextContent(text="done")]]
 
 
 def _blocking_server(started: anyio.Event, cancelled: anyio.Event) -> Server:
