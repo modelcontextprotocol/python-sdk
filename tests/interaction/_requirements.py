@@ -4030,6 +4030,12 @@ REQUIREMENTS: dict[str, Requirement] = {
             "elsewhere into the auth provider's state, so the absence cannot be observed end to end."
         ),
     ),
+    "client-auth:token-request:accept-json": Requirement(
+        source="issue:#1523",
+        behavior="Every token request carries Accept: application/json, the only response format the client parses.",
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:user-agent": Requirement(
         source="issue:#1664",
         behavior=(
