@@ -160,6 +160,22 @@ A well-behaved client uses them to decide things like *"do I need to ask the use
     `name=` and `description=` are also accepted by `@mcp.tool()` if you don't want to derive them
     from the function name and docstring. Most of the time you do.
 
+## Server instructions
+
+A docstring describes one tool. To tell the model how your tools work **together**, give the server `instructions`:
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+The client receives that string when it connects, as `client.instructions`. The **host** (the application the user is talking to) can then put it in front of the model, usually in the system prompt.
+
+Write what no single description can say: which tool comes first, when to pick one over another, a limit they all share. Keep it short, and don't repeat your docstrings.
+
+!!! warning
+    Instructions are advice. A host can leave them out, a model can ignore them, and nothing stops
+    a client from calling `reserve_book` first. If a rule has to hold, check it in the tool.
+
 ## Recap
 
 * `@mcp.tool()` on a function makes it a tool. Name from the function, description from the docstring.
@@ -168,5 +184,6 @@ A well-behaved client uses them to decide things like *"do I need to ask the use
 * A Pydantic model parameter is how you take a structured "body".
 * Bad arguments are rejected for you, with an error the model can read and recover from.
 * `async def` for I/O, plain `def` for everything else.
+* `instructions=` on the server tells the model how your tools work together.
 
 **[Structured Output](structured-output.md)** is what happens to the value you `return`.

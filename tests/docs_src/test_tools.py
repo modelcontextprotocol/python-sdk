@@ -4,7 +4,7 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import TextContent, ToolAnnotations
 
-from docs_src.tools import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005
+from docs_src.tools import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005, tutorial006
 from mcp import Client
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -102,3 +102,18 @@ async def test_title_and_annotations() -> None:
         (tool,) = (await client.list_tools()).tools
         assert tool.title == "Search the catalog"
         assert tool.annotations == ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_the_client_receives_the_instructions_when_it_connects(mode: str) -> None:
+    """tutorial006: `instructions=` arrives as `client.instructions`, from discovery or the legacy handshake."""
+    async with Client(tutorial006.mcp, mode=mode) as client:
+        assert client.instructions is not None
+        assert client.instructions == tutorial006.mcp.instructions
+
+
+async def test_a_call_that_ignores_the_instructions_still_runs() -> None:
+    """tutorial006: instructions are advice, so `reserve_book` runs without a `check_stock` before it."""
+    async with Client(tutorial006.mcp) as client:
+        result = await client.call_tool("reserve_book", {"title": "Emma"})
+        assert result.structured_content == snapshot({"result": "Reserved 'Emma'."})
