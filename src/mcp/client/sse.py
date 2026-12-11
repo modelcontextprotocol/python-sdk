@@ -108,7 +108,7 @@ async def sse_client(
                                     continue
                                 try:
                                     message = types.jsonrpc_message_adapter.validate_json(sse.data, by_name=False)
-                                    logger.debug(f"Received server message: {message}")
+                                    logger.debug("Received server message: %s", message)
                                 except Exception as exc:  # pragma: no cover
                                     logger.exception("Error parsing server message")  # pragma: no cover
                                     await read_stream_writer.send(exc)  # pragma: no cover
@@ -132,7 +132,7 @@ async def sse_client(
                     async with write_stream_reader, write_stream:
 
                         async def _send_message(session_message: SessionMessage) -> None:
-                            logger.debug(f"Sending client message: {session_message}")
+                            logger.debug("Sending client message: %s", session_message.message)
                             response = await request_within_origin(
                                 client,
                                 "POST",
