@@ -29,6 +29,7 @@ import anyio
 import httpx2
 
 from mcp.client.auth import OAuthFlowError, OAuthTokenError, TokenStorage
+from mcp.client.auth._token_request import token_request_headers
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
     create_oauth_metadata_request,
@@ -149,7 +150,7 @@ class IdentityAssertionOAuthProvider(RedirectAwareAuth):
         }
         if scope:
             data["scope"] = scope
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
         if self._client.token_endpoint_auth_method == "client_secret_basic":
             # RFC 6749 section 2.3.1: URL-encode each part, then base64 the colon-joined pair.
             encoded_id = quote(self._client.client_id, safe="")

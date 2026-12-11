@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import anyio.lowlevel
 import anyio.to_thread
 from mcp_types import Annotations, Icon, InputRequiredResult
 from pydantic import BaseModel, Field, validate_call
@@ -228,7 +229,14 @@ class ResourceTemplate(BaseModel):
             else:
                 result = await anyio.to_thread.run_sync(functools.partial(self.fn, **params))
 
+            # The template function may never have yielded, or may have outlived a cancellation in a worker thread.
+            await anyio.lowlevel.checkpoint()
+
             if isinstance(result, InputRequiredResult):
+                return result
+
+            # Async because `FunctionResource.read()` waits for a worker thread to call a sync function.
+            async def get_result() -> Any:
                 return result
 
             return FunctionResource(
@@ -240,7 +248,7 @@ class ResourceTemplate(BaseModel):
                 icons=self.icons,
                 annotations=self.annotations,
                 meta=self.meta,
-                fn=lambda: result,  # Capture result in closure
+                fn=get_result,
             )
         except (ResourceError, MCPError):
             raise

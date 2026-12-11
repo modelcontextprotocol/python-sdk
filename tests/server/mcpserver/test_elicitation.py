@@ -1,16 +1,20 @@
 """Test the elicitation feature over the in-memory client transport."""
 
-from typing import Any, Literal
+from enum import Enum, IntEnum, StrEnum
+from typing import Annotated, Any, Literal
 
 import mcp_types as types
 import pytest
+from inline_snapshot import snapshot
 from mcp_types import ElicitRequestParams, ElicitResult, TextContent
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
+from typing_extensions import TypeAliasType
 
 from mcp import Client
 from mcp.client import ClientRequestContext
 from mcp.client.session import ElicitationFnT
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.elicitation import render_elicitation_schema
+from mcp.server.mcpserver import Context, Elicit, MCPServer, Resolve
 
 
 # Shared schema for basic tests
@@ -403,3 +407,282 @@ async def test_elicitation_literal_field_renders_as_a_spec_enum_schema():
         return ElicitResult(action="accept", content={"size": "m", "extras": ["a"]})
 
     await call_tool_and_assert(mcp, callback, "pick", {}, "m:a")
+
+
+class Color(StrEnum):
+    """A paint color."""
+
+    RED = "red"
+    BLUE = "blue"
+
+
+Size = TypeAliasType("Size", Literal["s", "m"])
+
+
+async def schema_sent_for(form: type[BaseModel]) -> types.ElicitRequestedSchema:
+    """Return the schema a client receives when a tool passes `form` to `ctx.elicit`."""
+    mcp = MCPServer()
+
+    @mcp.tool()
+    async def ask(ctx: Context) -> None:
+        await ctx.elicit(message="Pick", schema=form)
+
+    received: list[ElicitRequestParams] = []
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        received.append(params)
+        return ElicitResult(action="decline")
+
+    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
+        result = await client.call_tool("ask", {})
+
+    assert not result.is_error
+    (params,) = received
+    assert isinstance(params, types.ElicitRequestFormParams)
+    return params.requested_schema
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_string_enum_fields_are_asked_as_inline_enums_and_answered_as_members(
+    mode: Literal["legacy", "auto"],
+) -> None:
+    """String `Enum` fields reach the client as the spec's single- and multi-select enums in both protocol eras.
+    Titling them from the field name, and leaving out the class docstring, is SDK-defined."""
+
+    class Finish(Enum):
+        MATTE = "matte"
+        GLOSS = "gloss"
+
+    class Paint(BaseModel):
+        finish: Finish
+        accents: list[Color]
+        wall_color: Color = Color.RED
+        trim_color: Color | None = None
+
+    def ask() -> Elicit[Paint]:
+        return Elicit("Which paint?", Paint)
+
+    mcp = MCPServer()
+    answers: list[Paint] = []
+
+    @mcp.tool()
+    async def decorate(paint: Annotated[Paint, Resolve(ask)]) -> None:
+        answers.append(paint)
+
+    received: list[ElicitRequestParams] = []
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        received.append(params)
+        return ElicitResult(action="accept", content={"finish": "gloss", "accents": ["red", "blue"]})
+
+    async with Client(mcp, mode=mode, elicitation_callback=callback) as client:
+        await client.call_tool("decorate", {})
+
+    assert answers == [Paint(finish=Finish.GLOSS, accents=[Color.RED, Color.BLUE])]
+    (params,) = received
+    assert isinstance(params, types.ElicitRequestFormParams)
+    assert params.requested_schema["properties"] == snapshot(
+        {
+            "finish": {"enum": ["matte", "gloss"], "type": "string", "title": "Finish"},
+            "accents": {"items": {"enum": ["red", "blue"], "type": "string"}, "title": "Accents", "type": "array"},
+            "wall_color": {"default": "red", "enum": ["red", "blue"], "type": "string", "title": "Wall Color"},
+            "trim_color": {"enum": ["red", "blue"], "type": "string", "title": "Trim Color"},
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_one_value_literal_is_offered_as_an_enum_and_keeps_its_const() -> None:
+    """The spec lists even a single option under `enum`. Keeping `const` for clients that read it is SDK-defined."""
+
+    class Form(BaseModel):
+        channel: Literal["email"]
+        channels: list[Literal["email"]]
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "properties": {
+                "channel": {"const": "email", "title": "Channel", "type": "string", "enum": ["email"]},
+                "channels": {
+                    "items": {"const": "email", "type": "string", "enum": ["email"]},
+                    "title": "Channels",
+                    "type": "array",
+                },
+            },
+            "required": ["channel", "channels"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_named_alias_of_a_literal_is_offered_as_an_inline_enum() -> None:
+    """SDK-defined: `type Size = Literal[...]`, which pydantic also moves to `$defs`, works like the bare `Literal`."""
+
+    class Form(BaseModel):
+        shirt: Size
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "properties": {"shirt": {"enum": ["s", "m"], "type": "string", "title": "Shirt"}},
+            "required": ["shirt"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_enum_value_with_two_names_is_offered_once() -> None:
+    """SDK-defined: an enum alias does not show the user the same option twice."""
+
+    class Speed(StrEnum):
+        SLOW = "slow"
+        FAST = "fast"
+        DEFAULT = "slow"
+
+    class Form(BaseModel):
+        speed: Speed
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "properties": {"speed": {"enum": ["slow", "fast"], "type": "string", "title": "Speed"}},
+            "required": ["speed"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_enum_field_keeps_its_own_title_and_description() -> None:
+    """SDK-defined: labels set on the field are sent, even ones that repeat the enum's name and docstring."""
+
+    class Form(BaseModel):
+        wall: Color = Field(title="Main wall", description="Behind the sofa")
+        trim: Color = Field(title=Color.__name__, description=Color.__doc__)
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "properties": {
+                "wall": {
+                    "description": "Behind the sofa",
+                    "title": "Main wall",
+                    "enum": ["red", "blue"],
+                    "type": "string",
+                },
+                "trim": {"description": "A paint color.", "title": "Color", "enum": ["red", "blue"], "type": "string"},
+            },
+            "required": ["wall", "trim"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_options_written_on_the_field_are_the_only_ones_offered() -> None:
+    """SDK-defined: a hand-written `enum` is not widened, and titled options gain no untitled `enum` beside them."""
+    titled: JsonValue = [{"const": "red", "title": "Brick"}]
+
+    class Form(BaseModel):
+        narrowed: Color = Field(json_schema_extra={"enum": ["red"]})
+        titled_enum: Color = Field(json_schema_extra={"oneOf": titled})
+        titled_literal: Literal["red"] = Field(json_schema_extra={"oneOf": titled})
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "properties": {
+                "narrowed": {"enum": ["red"], "type": "string", "title": "Narrowed"},
+                "titled_enum": {
+                    "oneOf": [{"const": "red", "title": "Brick"}],
+                    "type": "string",
+                    "title": "Titled Enum",
+                },
+                "titled_literal": {
+                    "const": "red",
+                    "oneOf": [{"const": "red", "title": "Brick"}],
+                    "title": "Titled Literal",
+                    "type": "string",
+                },
+            },
+            "required": ["narrowed", "titled_enum", "titled_literal"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_definition_is_kept_while_another_field_still_refers_to_it() -> None:
+    """SDK-defined: a titled multi-select is sent as written, so its `$ref` must still resolve."""
+    titled: JsonValue = [{"const": "red", "title": "Brick"}]
+
+    class Form(BaseModel):
+        size: Size
+        wall: Color
+        accents: list[Annotated[Color, Field(json_schema_extra={"anyOf": titled})]]
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "$defs": {
+                "Color": {"description": "A paint color.", "enum": ["red", "blue"], "title": "Color", "type": "string"}
+            },
+            "properties": {
+                "size": {"enum": ["s", "m"], "type": "string", "title": "Size"},
+                "wall": {"enum": ["red", "blue"], "type": "string", "title": "Wall"},
+                "accents": {
+                    "items": {"$ref": "#/$defs/Color", "anyOf": [{"const": "red", "title": "Brick"}]},
+                    "title": "Accents",
+                    "type": "array",
+                },
+            },
+            "required": ["size", "wall", "accents"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_definition_is_kept_while_a_union_member_still_refers_to_it() -> None:
+    """SDK-defined: a union declared to be a string is sent as written, so the `$ref` in its `anyOf` must resolve."""
+
+    class Form(BaseModel):
+        shirt: Size
+        hat: Size | str = Field(json_schema_extra={"type": "string"})
+
+    assert await schema_sent_for(Form) == snapshot(
+        {
+            "$defs": {"Size": {"enum": ["s", "m"], "type": "string"}},
+            "properties": {
+                "shirt": {"enum": ["s", "m"], "type": "string", "title": "Shirt"},
+                "hat": {"anyOf": [{"$ref": "#/$defs/Size"}, {"type": "string"}], "title": "Hat", "type": "string"},
+            },
+            "required": ["shirt", "hat"],
+            "title": "Form",
+            "type": "object",
+        }
+    )
+
+
+@pytest.mark.parametrize("extra", [{}, {"type": "integer"}], ids=["plain", "type-repeated-on-field"])
+def test_enum_of_integers_is_rejected(extra: dict[str, JsonValue]) -> None:
+    """The spec's enum schemas hold only strings."""
+
+    class Coats(IntEnum):
+        ONE = 1
+        TWO = 2
+
+    class Form(BaseModel):
+        coats: Coats = Field(json_schema_extra=extra)
+
+    with pytest.raises(TypeError) as exc_info:
+        render_elicitation_schema(Form)
+
+    assert str(exc_info.value) == snapshot(
+        "Elicitation schema field 'coats' rendered as {'$ref': '#/$defs/Coats'}, "
+        "which is not a valid PrimitiveSchemaDefinition"
+    )

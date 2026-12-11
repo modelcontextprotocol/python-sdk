@@ -32,8 +32,9 @@ from docs_src.troubleshooting import (
     tutorial008,
     tutorial009,
 )
-from mcp import Client, MCPError
+from mcp import Client, ClientSession, MCPError
 from mcp.client import ClientRequestContext
+from mcp.client._memory import InMemoryTransport
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 from mcp.server.mcpserver import RequestStateSecurity
@@ -326,6 +327,24 @@ async def test_a_session_id_the_server_never_issued_gets_a_404_session_not_found
     assert response.status_code == 404
     assert response.headers["content-type"] == "application/json"
     assert response.json() == {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Session not found"}}
+
+
+async def test_a_call_rejected_before_initialize_succeeds_after_it() -> None:
+    """The SDK-defined error and the page's fix, on a bare `ClientSession` because `Client` connects for you."""
+    async with (
+        InMemoryTransport(tutorial001.mcp) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as session,
+    ):
+        with anyio.fail_after(5):
+            with pytest.raises(MCPError) as exc_info:
+                await session.call_tool("forecast", {"city": "London"})
+
+            await session.initialize()
+            result = await session.call_tool("forecast", {"city": "London"})
+
+    assert exc_info.value.code == INVALID_PARAMS
+    assert str(exc_info.value) == snapshot("Received request before initialization was complete")
+    assert result.structured_content == snapshot({"result": "Rain."})
 
 
 async def test_ctx_elicit_at_2026_has_no_back_channel() -> None:

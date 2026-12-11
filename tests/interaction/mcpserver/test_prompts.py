@@ -200,3 +200,28 @@ async def test_registering_a_duplicate_prompt_name_warns_and_keeps_the_first(
             messages=[PromptMessage(role="user", content=TextContent(text="first"))],
         )
     )
+
+
+@requirement("mcpserver:prompt:meta")
+async def test_prompt_meta_is_listed_but_not_copied_onto_the_rendered_result(
+    connect: Connect, unstamped: Unstamp
+) -> None:
+    """SDK-defined: `meta=` describes the prompt itself, so it arrives unchanged in prompts/list only."""
+    meta = {"com.example/menu": {"group": "greetings", "position": 1}}
+    mcp = MCPServer("prompter")
+
+    @mcp.prompt(meta=meta)
+    def greet() -> str:
+        """A greeting."""
+        return "Say hello."
+
+    async with connect(mcp) as client:
+        listed = await client.list_prompts()
+        rendered = await client.get_prompt("greet")
+
+    assert [prompt.meta for prompt in listed.prompts] == [meta]
+    assert unstamped(rendered) == snapshot(
+        GetPromptResult(
+            description="A greeting.", messages=[PromptMessage(role="user", content=TextContent(text="Say hello."))]
+        )
+    )

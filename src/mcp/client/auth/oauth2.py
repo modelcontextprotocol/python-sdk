@@ -19,6 +19,7 @@ import httpx2
 from mcp_types.version import is_version_at_least
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from mcp.client.auth._token_request import token_request_headers
 from mcp.client.auth.exceptions import OAuthFlowError, OAuthRegistrationError, OAuthTokenError
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
@@ -495,7 +496,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             token_data["resource"] = self.context.get_resource_url()  # RFC 8707
 
         # Prepare authentication based on preferred method
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
         token_data, headers = self.context.prepare_token_auth(token_data, headers)
 
         return httpx2.Request("POST", token_url, data=token_data, headers=headers)
@@ -549,7 +550,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             refresh_data["resource"] = self.context.get_resource_url()  # RFC 8707
 
         # Prepare authentication based on preferred method
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
         refresh_data, headers = self.context.prepare_token_auth(refresh_data, headers)
 
         return httpx2.Request("POST", token_url, data=refresh_data, headers=headers)
