@@ -3667,3 +3667,80 @@ async def test_issuer_is_stamped_when_same_origin_fallback_register_is_on_the_di
         await auth_flow.asend(httpx2.Response(200, request=final_req))
     except StopAsyncIteration:
         pass
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("user_agent", [b"my-app/1.0", "Café/1".encode()], ids=["ascii", "non-ascii"])
+async def test_oauth_flow_requests_carry_the_user_agent_of_the_request_being_authorized(
+    user_agent: bytes, client_metadata: OAuthClientMetadata
+):
+    """SDK-defined: discovery, registration and token requests send the same `User-Agent` as the MCP
+    request that started the flow, since WAFs refuse requests without one."""
+    sent: list[httpx2.Request] = []
+
+    def serve(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        match request.url.path:
+            case "/mcp" if request.headers.get("authorization") == "Bearer issued-token":
+                return httpx2.Response(200)
+            case "/mcp":
+                return httpx2.Response(401)
+            case "/.well-known/oauth-protected-resource/mcp":
+                return httpx2.Response(
+                    200, json={"resource": "https://mcp.example/mcp", "authorization_servers": ["https://mcp.example"]}
+                )
+            case "/.well-known/oauth-authorization-server":
+                return httpx2.Response(
+                    200,
+                    json={
+                        "issuer": "https://mcp.example",
+                        "authorization_endpoint": "https://mcp.example/authorize",
+                        "token_endpoint": "https://mcp.example/token",
+                        "registration_endpoint": "https://mcp.example/register",
+                        "response_types_supported": ["code"],
+                        "code_challenge_methods_supported": ["S256"],
+                    },
+                )
+            case "/register":
+                return httpx2.Response(
+                    201, json={"client_id": "registered", "redirect_uris": ["http://localhost:3030/callback"]}
+                )
+            case _:
+                assert request.url.path == "/token"
+                return httpx2.Response(
+                    200, json={"access_token": "issued-token", "token_type": "Bearer", "expires_in": 3600}
+                )
+
+    authorize_url: list[str] = []
+
+    async def redirect_handler(url: str) -> None:
+        authorize_url.append(url)
+
+    async def callback_handler() -> AuthorizationCodeResult:
+        state = parse_qs(urlparse(authorize_url[0]).query)["state"][0]
+        return AuthorizationCodeResult(code="issued-code", state=state)
+
+    provider = OAuthClientProvider(
+        server_url="https://mcp.example/mcp",
+        client_metadata=client_metadata,
+        storage=MockTokenStorage(),
+        redirect_handler=redirect_handler,
+        callback_handler=callback_handler,
+    )
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(serve), headers={b"User-Agent": user_agent}, auth=provider
+    ) as http:
+        response = await http.post("https://mcp.example/mcp")
+
+    assert response.status_code == 200
+    assert [(request.method, request.url.path) for request in sent] == snapshot(
+        [
+            ("POST", "/mcp"),
+            ("GET", "/.well-known/oauth-protected-resource/mcp"),
+            ("GET", "/.well-known/oauth-authorization-server"),
+            ("POST", "/register"),
+            ("POST", "/token"),
+            ("POST", "/mcp"),
+        ]
+    )
+    assert {request.headers.get("user-agent") for request in sent} == {user_agent.decode()}
