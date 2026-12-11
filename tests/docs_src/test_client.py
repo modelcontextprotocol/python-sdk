@@ -6,10 +6,11 @@ by URL, so each test drives the same calls in-process against `tutorial001.mcp` 
 
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import Prompt, PromptArgument, PromptReference, TextContent, TextResourceContents, Tool
+from mcp_types import REQUEST_TIMEOUT, Prompt, PromptArgument, PromptReference, TextContent, TextResourceContents, Tool
 
-from docs_src.client import tutorial001, tutorial007
+from docs_src.client import tutorial001, tutorial007, tutorial008
 from mcp import Client, MCPDeprecationWarning, MCPError
+from mcp.server import MCPServer
 from mcp.shared.metadata_utils import get_display_name
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -180,6 +181,21 @@ async def test_the_pagination_loop_collects_every_tool_from_a_single_page_server
         tools = await tutorial007.list_all_tools(client)
         assert [tool.name for tool in tools] == ["search_books", "lookup_book"]
         assert (await client.list_tools(cursor=None)).next_cursor is None
+
+
+async def test_search_does_not_mistake_a_server_error_with_the_same_code_for_a_timeout() -> None:
+    """tutorial008: a server that refuses with -32001 raises a plain `MCPError`, which `search` doesn't catch."""
+    locked = MCPServer("Locked")
+    refusal = MCPError(code=REQUEST_TIMEOUT, message="API key required")
+
+    @locked.tool()
+    async def search_books(query: str) -> None:
+        raise refusal
+
+    async with Client(locked) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await tutorial008.search(client)
+    assert exc_info.value.error == refusal.error
 
 
 async def test_raise_exceptions_is_a_constructor_flag() -> None:

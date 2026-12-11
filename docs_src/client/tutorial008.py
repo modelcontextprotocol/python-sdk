@@ -1,16 +1,13 @@
 import anyio
 
-from mcp import Client, MCPError
-from mcp.types import REQUEST_TIMEOUT
+from mcp import Client, RequestTimeoutError
 
 
 async def search(client: Client) -> None:
     try:
         result = await client.call_tool("search_books", {"query": "dune"}, read_timeout_seconds=120)
         print(result.structured_content)
-    except MCPError as error:
-        if error.code != REQUEST_TIMEOUT:
-            raise
+    except RequestTimeoutError:
         print("The search took too long.")
 
 

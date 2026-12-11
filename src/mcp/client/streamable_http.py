@@ -33,6 +33,7 @@ from pydantic import ValidationError
 from mcp.client._transport import TransportStreams
 from mcp.shared._compat import resync_tracer
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream, create_context_streams
+from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._httpx_utils import (
     create_mcp_http_client,
     redirect_location,
@@ -40,6 +41,7 @@ from mcp.shared._httpx_utils import (
     sse_within_origin,
     stream_within_origin,
 )
+from mcp.shared.exceptions import ConnectionClosedError, MCPError, SessionNotFoundError
 from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from mcp.shared.jsonrpc_dispatcher import cancelled_request_id_from_params
 from mcp.shared.message import ClientMessageMetadata, SessionMessage
@@ -400,6 +402,13 @@ class StreamableHTTPTransport:
 
             if response.status_code >= 400:
                 if isinstance(message, JSONRPCRequest):
+                    session_lost = (
+                        response.status_code == 404
+                        # Not `self.session_id`: a caller resumes a session by setting the header on its HTTP client.
+                        and MCP_SESSION_ID in response.request.headers
+                        and headers.get(MCP_PROTOCOL_VERSION_HEADER) not in MODERN_PROTOCOL_VERSIONS
+                    )
+                    metadata = ErrorMetadata(error_type=SessionNotFoundError) if session_lost else None
                     # A spec-correct server may return the JSON-RPC error in the
                     # body at a non-2xx status (e.g. 400 for INVALID_PARAMS, 404
                     # for METHOD_NOT_FOUND). Surface that error rather than the
@@ -412,7 +421,7 @@ class StreamableHTTPTransport:
                                 # The server may have set `id: null` (request rejected before its
                                 # id was parsed); use this request's id so correlation works.
                                 reply = JSONRPCError(jsonrpc="2.0", id=message.id, error=parsed.error)
-                                await ctx.read_stream_writer.send(SessionMessage(reply))
+                                await ctx.read_stream_writer.send(SessionMessage(reply, metadata))
                                 return
                         except (httpx2.StreamError, ValidationError):
                             pass
@@ -427,8 +436,8 @@ class StreamableHTTPTransport:
                             error_data = ErrorData(code=INVALID_REQUEST, message="Session terminated")
                     else:
                         error_data = ErrorData(code=INTERNAL_ERROR, message="Server returned an error response")
-                    session_message = SessionMessage(JSONRPCError(jsonrpc="2.0", id=message.id, error=error_data))
-                    await ctx.read_stream_writer.send(session_message)
+                    reply = JSONRPCError(jsonrpc="2.0", id=message.id, error=error_data)
+                    await ctx.read_stream_writer.send(SessionMessage(reply, metadata))
                 return
 
             if self._is_initialization_request(message):
@@ -522,18 +531,28 @@ class StreamableHTTPTransport:
             # Not resumable: resolve the waiter, else a listen stream's consumer
             # would hang forever instead of learning the subscription is lost.
             await self._resolve_abandoned_request(
-                ctx.read_stream_writer, original_request_id, "SSE stream ended without a response"
+                ctx.read_stream_writer,
+                original_request_id,
+                "SSE stream ended without a response",
+                error_type=ConnectionClosedError,
             )
 
     async def _resolve_abandoned_request(
-        self, read_stream_writer: StreamWriter, request_id: RequestId, message: str, *, code: int = CONNECTION_CLOSED
+        self,
+        read_stream_writer: StreamWriter,
+        request_id: RequestId,
+        message: str,
+        *,
+        code: int = CONNECTION_CLOSED,
+        error_type: type[MCPError] | None = None,
     ) -> None:
         """Resolve a request whose response can never arrive with a synthesized error.
 
         Best-effort: a closed read stream means the session is tearing down.
         """
         error_data = ErrorData(code=code, message=message)
-        error_msg = SessionMessage(JSONRPCError(jsonrpc="2.0", id=request_id, error=error_data))
+        metadata = ErrorMetadata(error_type=error_type) if error_type is not None else None
+        error_msg = SessionMessage(JSONRPCError(jsonrpc="2.0", id=request_id, error=error_data), metadata)
         try:
             await read_stream_writer.send(error_msg)
         except (anyio.BrokenResourceError, anyio.ClosedResourceError):
@@ -556,7 +575,10 @@ class StreamableHTTPTransport:
             # stream) would otherwise hang its caller forever.
             logger.debug(f"Max reconnection attempts ({MAX_RECONNECTION_ATTEMPTS}) exceeded")
             await self._resolve_abandoned_request(
-                ctx.read_stream_writer, original_request_id, "SSE stream ended and reconnection attempts were exhausted"
+                ctx.read_stream_writer,
+                original_request_id,
+                "SSE stream ended and reconnection attempts were exhausted",
+                error_type=ConnectionClosedError,
             )
             return
 
@@ -607,7 +629,7 @@ class StreamableHTTPTransport:
                 )
             else:
                 await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
-        except Exception as e:  # pragma: no cover
+        except Exception as e:
             logger.debug(f"Reconnection failed: {e}")
             # Try to reconnect again if we still have an event ID
             await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
@@ -710,7 +732,7 @@ class StreamableHTTPTransport:
             if response.status_code == 405:
                 logger.debug("Server does not allow session termination")
             elif response.status_code not in (200, 204):
-                logger.warning(f"Session termination failed: {response.status_code}")  # pragma: no cover
+                logger.warning(f"Session termination failed: {response.status_code}")
         except Exception as exc:  # pragma: no cover
             logger.warning(f"Session termination failed: {exc}")
 

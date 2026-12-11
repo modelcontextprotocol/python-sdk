@@ -212,13 +212,13 @@ By default a call has **no time limit**. If a tool hangs, `call_tool` keeps wait
 
 Set one with `read_timeout_seconds`:
 
-```python title="client.py" hl_lines="9 11-12 18"
+```python title="client.py" hl_lines="8 10 15"
 --8<-- "docs_src/client/tutorial008.py"
 ```
 
 * On the `Client`, it is how long each request waits for its answer. Here, `30` seconds.
 * On `call_tool`, it replaces that limit for one call. The search gets `120`.
-* When time runs out, the call raises `MCPError` with the code `REQUEST_TIMEOUT` (`-32001`) and a message like `Request 'tools/call' timed out`. The client is still usable.
+* When time runs out, the call raises `RequestTimeoutError` with a message like `Request 'tools/call' timed out`. The client is still usable.
 
 Progress updates don't restart the clock, so allow for the whole job.
 
@@ -228,6 +228,28 @@ The client also cancels the request, but the tool may finish anyway, so be caref
     The HTTP client has a read timeout of its own, 300 seconds when you pass a URL. It measures
     **silence**, so a server's keep-alives restart it. If your server can stay silent for longer,
     also raise `timeout=` on **[your own `httpx2.AsyncClient`](transports.md#bring-your-own-httpx2asyncclient)**.
+
+## Lost requests
+
+`RequestTimeoutError` is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
+
+* `RequestTimeoutError`: `read_timeout_seconds` ran out. You can keep using the client.
+* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the answer arrived.
+* `SessionNotFoundError`: the server no longer has your session (only 2025-era HTTP connections have one), usually because it restarted or the session expired. Leave the `async with` block and connect with a new `Client`.
+
+All three are subclasses of `MCPError`, so catch them first.
+
+Go by the **class**, not by `error.code`. A server can use the same codes for its own errors, and those arrive as a plain `MCPError`.
+
+!!! warning
+    No answer doesn't mean the tool didn't run. Only retry a call that is safe to repeat.
+
+!!! note
+    Over Streamable HTTP, a server that dies mid-call usually **doesn't** raise `ConnectionClosedError`.
+
+    Unless the server had started streaming its response, a dropped or refused connection raises
+    `httpx2`'s own error. It comes out of the `async with` block in an `ExceptionGroup`, so catch it
+    around the block with `except* httpx2.TransportError`.
 
 ## In tests
 
@@ -245,5 +267,6 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt`, and `complete` round out the verbs.
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
 * A call has no time limit until you set `read_timeout_seconds`, on the `Client` or on one `call_tool`.
+* `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` tell a lost request from a server's own `MCPError`.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.

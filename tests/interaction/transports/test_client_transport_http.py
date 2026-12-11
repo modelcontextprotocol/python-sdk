@@ -14,12 +14,22 @@ import httpx2
 import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import INTERNAL_ERROR, INVALID_REQUEST, CallToolResult, ErrorData, ListToolsResult, TextContent, Tool
+from mcp_types import (
+    CONNECTION_CLOSED,
+    INTERNAL_ERROR,
+    INVALID_REQUEST,
+    METHOD_NOT_FOUND,
+    CallToolResult,
+    ErrorData,
+    ListToolsResult,
+    TextContent,
+    Tool,
+)
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from mcp import MCPError
+from mcp import ConnectionClosedError, MCPError, SessionNotFoundError
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer, Server, ServerRequestContext
@@ -240,10 +250,161 @@ async def test_a_404_mid_session_surfaces_as_a_session_terminated_error() -> Non
         transport = streamable_http_client(f"{BASE_URL}/mcp", http_client=http_client)
         with anyio.fail_after(5):  # pragma: no branch
             async with Client(transport, mode="legacy") as client:  # pragma: no branch
-                with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                with pytest.raises(SessionNotFoundError) as exc_info:  # pragma: no branch
                     await client.list_tools()
 
     assert exc_info.value.error == snapshot(ErrorData(code=INVALID_REQUEST, message="Session terminated"))
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_a_session_the_server_has_ended_raises_session_not_found_and_a_new_client_recovers() -> None:
+    """SDK-defined: the 404 raises `SessionNotFoundError`, carrying the error from the response body."""
+    requests: list[httpx2.Request] = []
+
+    async def record(request: httpx2.Request) -> None:
+        requests.append(request)
+
+    with anyio.fail_after(5):
+        async with mounted_app(_tooled_server(), on_request=record) as (http, _):
+            async with client_via_http(http) as client:
+                before = await client.list_tools()
+                await http.delete("/mcp", headers={"mcp-session-id": requests[-1].headers["mcp-session-id"]})
+                with pytest.raises(SessionNotFoundError) as exc_info:
+                    await client.list_tools()
+
+            async with client_via_http(http) as client:  # pragma: no branch
+                after = await client.list_tools()
+
+    assert exc_info.value.error == snapshot(ErrorData(code=INVALID_REQUEST, message="Session not found"))
+    assert after == before
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_a_404_for_a_request_without_a_session_id_is_a_plain_mcp_error() -> None:
+    """SDK-defined: a stateless server issues no session ID, so there is no session to have lost."""
+
+    async def misroute(request: httpx2.Request) -> None:
+        if b"tools/list" in request.content:
+            request.url = request.url.copy_with(path="/missing")
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), stateless_http=True, on_request=misroute) as (http, _),
+            client_via_http(http) as client,
+        ):
+            with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                await client.list_tools()
+
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.error == snapshot(ErrorData(code=METHOD_NOT_FOUND, message="Not Found"))
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_a_404_at_2026_is_a_plain_mcp_error_even_with_a_session_id_header() -> None:
+    """SDK-defined: 2026-07-28 has no sessions, so the server ignores the header and its 404 means an unknown method."""
+    statuses: list[int] = []
+
+    async def record(response: httpx2.Response) -> None:
+        statuses.append(response.status_code)
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), headers={"mcp-session-id": "forwarded"}, on_response=record) as (http, _),
+            Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http), mode="2026-07-28") as client,
+        ):
+            with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                await client.list_prompts()
+
+    assert statuses == [404]
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.code == METHOD_NOT_FOUND
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_another_http_error_within_a_session_is_a_plain_mcp_error() -> None:
+    """SDK-defined: only a 404 means the session is gone, though the server's 406 carries the same error code."""
+
+    async def spoil_accept_header(request: httpx2.Request) -> None:
+        if b"tools/list" in request.content:
+            request.headers["accept"] = "text/html"
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), on_request=spoil_accept_header) as (http, _),
+            client_via_http(http) as client,
+        ):
+            with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                await client.list_tools()
+
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.code == INVALID_REQUEST
+
+
+@requirement("protocol:error:connection-closed")
+async def test_a_response_stream_that_ends_before_the_response_raises_connection_closed() -> None:
+    """SDK-defined: ending the session mid-call closes the call's SSE stream with no response on it."""
+    started = anyio.Event()
+    requests: list[httpx2.Request] = []
+
+    async def record(request: httpx2.Request) -> None:
+        requests.append(request)
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "block"
+        started.set()
+        await anyio.Event().wait()
+        raise NotImplementedError
+
+    async def end_session(http: httpx2.AsyncClient) -> None:
+        await started.wait()
+        await http.delete("/mcp", headers={"mcp-session-id": requests[-1].headers["mcp-session-id"]})
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(Server("blocker", on_call_tool=call_tool), on_request=record) as (http, _),
+            client_via_http(http) as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(end_session, http)
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("block", {})
+            assert exc_info.value.error == snapshot(
+                ErrorData(code=CONNECTION_CLOSED, message="SSE stream ended without a response")
+            )
+
+
+@requirement("protocol:error:connection-closed")
+async def test_a_response_stream_that_cannot_be_resumed_raises_connection_closed() -> None:
+    """SDK-defined: the server had accepted the call, so 404s while resuming it are not `SessionNotFoundError`."""
+    resumable = anyio.Event()
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "block"
+        assert ctx.close_sse_stream is not None
+        # Once the client has seen an event, it has an ID to resume from.
+        await ctx.session.report_progress(1)
+        await resumable.wait()
+        await ctx.close_sse_stream()
+        await anyio.Event().wait()
+        raise NotImplementedError
+
+    server = Server("blocker", on_call_tool=call_tool)
+
+    async def on_progress(progress: float, total: float | None, message: str | None) -> None:
+        resumable.set()
+
+    async def lose_session(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            request.headers["mcp-session-id"] = "unknown"
+
+    app = mounted_app(server, event_store=SequencedEventStore(), retry_interval=0, on_request=lose_session)
+    with anyio.fail_after(5):
+        async with app as (http, _), client_via_http(http) as client:
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("block", {}, progress_callback=on_progress)
+            assert exc_info.value.error == snapshot(
+                ErrorData(code=CONNECTION_CLOSED, message="SSE stream ended and reconnection attempts were exhausted")
+            )
 
 
 @requirement("client-transport:http:null-id-error")

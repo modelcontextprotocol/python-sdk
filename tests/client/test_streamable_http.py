@@ -114,6 +114,7 @@ async def test_default_sse_limit_fails_one_large_tool_call_and_keeps_the_session
                 await client.call_tool("large", {})
             result = await client.call_tool("small", {})
 
+    assert type(exc_info.value) is MCPError
     assert exc_info.value.error.code == CONNECTION_CLOSED
     # httpx2 owns the error detail after this prefix.
     assert exc_info.value.error.message.startswith("SSE stream failed: ")
@@ -1032,25 +1033,6 @@ def _abandoned_request_context(
         metadata=None,
         read_stream_writer=send,
     )
-
-
-@pytest.mark.anyio
-async def test_exhausted_reconnection_attempts_resolve_the_request_with_an_error() -> None:
-    """An id-bearing stream that exhausts its reconnection budget also resolves the waiter with CONNECTION_CLOSED."""
-    transport = StreamableHTTPTransport("http://test/mcp")
-    send, receive = create_context_streams[SessionMessage | Exception](1)
-    async with httpx2.AsyncClient() as http:
-        with anyio.fail_after(5):
-            await transport._handle_reconnection(  # pyright: ignore[reportPrivateUsage]
-                _abandoned_request_context(http, send), "evt-7", None, MAX_RECONNECTION_ATTEMPTS
-            )
-            reply = await receive.receive()
-    assert isinstance(reply, SessionMessage)
-    assert isinstance(reply.message, JSONRPCError)
-    assert reply.message.id == "listen-1"
-    assert reply.message.error.code == CONNECTION_CLOSED
-    send.close()
-    receive.close()
 
 
 @pytest.mark.anyio

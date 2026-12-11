@@ -2182,7 +2182,7 @@ In v1, a non-2xx response to a message POST (other than 404) raised `httpx.HTTPS
 | Server response | v1 | v2 |
 | --- | --- | --- |
 | Non-2xx with a JSON-RPC error body | body discarded; `httpx.HTTPStatusError` escapes the context | body's error surfaced verbatim, e.g. `MCPError(-32602, 'Invalid params')` |
-| 404, session established | `McpError` with positive code `32600` | `MCPError(-32600, 'Session terminated')` |
+| 404, session established | `McpError` with positive code `32600` | `SessionNotFoundError(-32600, 'Session terminated')`, an `MCPError` subclass |
 | 404, no session yet | `McpError` with positive code `32600` | `MCPError(-32601, 'Not Found')` |
 | Any other 4xx/5xx | `httpx.HTTPStatusError` escapes as `ExceptionGroup` | `MCPError(-32603, 'Server returned an error response')` |
 
@@ -2212,20 +2212,16 @@ while True:
 **After (v2):**
 
 ```python
-from mcp import ClientSession, MCPError
+from mcp import ClientSession, SessionNotFoundError
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import INVALID_REQUEST  # -32600
 
 async with streamable_http_client(url) as (read, write):
     async with ClientSession(read, write) as session:
         await session.initialize()
         try:
             await session.list_tools()
-        except MCPError as exc:
-            if exc.code == INVALID_REQUEST and exc.message == "Session terminated":
-                await reconnect()  # session expired: rebuild the connection
-            else:
-                raise
+        except SessionNotFoundError:
+            await reconnect()  # session expired: rebuild the connection
 ```
 
 Move HTTP-status failure handling from around the transport context to around the individual calls, catching `MCPError` (see [`McpError` renamed to `MCPError`](#mcperror-renamed-to-mcperror)). Connect-level failures such as `httpx2.ConnectError` still escape the transport context as before; keep context-level handling for those only.
