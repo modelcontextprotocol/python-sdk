@@ -129,7 +129,8 @@ def main(port: int, auth_server: str, transport: Literal["sse", "streamable-http
 
         # Create settings
         host = "localhost"
-        server_url = f"http://{host}:{port}/mcp"
+        path = "/sse" if transport == "sse" else "/mcp"
+        server_url = f"http://{host}:{port}{path}"
         settings = ResourceServerSettings(
             host=host,
             port=port,

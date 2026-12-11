@@ -76,7 +76,7 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
     Example:
         ```python
         provider = ClientCredentialsOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             client_secret="my-client-secret",
@@ -176,7 +176,7 @@ def static_assertion_provider(token: str) -> Callable[[str], Awaitable[str]]:
     Example:
         ```python
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=static_assertion_provider(my_prebuilt_jwt),
@@ -211,7 +211,7 @@ class SignedJWTParameters(BaseModel):
             signing_key=private_key_pem,
         )
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=jwt_params.create_assertion_provider(),
@@ -277,7 +277,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             return await fetch_token_from_identity_provider(audience=audience)
 
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=get_workload_identity_token,
@@ -291,7 +291,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
 
         ```python
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=static_assertion_provider(my_prebuilt_jwt),
@@ -310,7 +310,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             signing_key=private_key_pem,
         )
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=jwt_params.create_assertion_provider(),
