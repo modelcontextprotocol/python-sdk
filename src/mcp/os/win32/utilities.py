@@ -58,8 +58,9 @@ _EXIT_POLL_INTERVAL = 0.01
 # How long to wait for a process that could not be resumed to die once killed.
 _DISCARD_TIMEOUT = 2.0
 
-# No console window per server, and no running until the server is in its Job Object.
-_CREATION_FLAGS = (win32con.CREATE_NO_WINDOW | win32con.CREATE_SUSPENDED) if sys.platform == "win32" else 0
+# Creation flags. Servers never get a console window of their own.
+_START_RUNNING = win32con.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+_START_SUSPENDED = (_START_RUNNING | win32con.CREATE_SUSPENDED) if sys.platform == "win32" else 0
 
 # The process access right that resuming requires.
 _PROCESS_SUSPEND_RESUME = 0x0800
@@ -156,7 +157,8 @@ async def create_windows_process(
     support (notably the SelectorEventLoop) raise NotImplementedError, in which
     case the spawn falls back to a Popen-backed FallbackProcess. Either way the
     process starts suspended and is assigned to a Job Object before it runs, so
-    its children can be terminated with it.
+    its children can be terminated with it. If Windows refuses to resume it, it is
+    replaced by one that starts running, whose earliest children may miss the job.
 
     Returns:
         Process | FallbackProcess: The spawned process with async stdin/stdout streams.
@@ -164,28 +166,39 @@ async def create_windows_process(
     Raises:
         OSError: The process could not be started.
     """
-    try:
-        process = await anyio.open_process(
-            [command, *args],
-            env=env,
-            creationflags=_CREATION_FLAGS,
-            stderr=errlog,
-            cwd=cwd,
-        )
-    except NotImplementedError:
-        # Windows event loops without async subprocess support (SelectorEventLoop)
-        process = await _create_windows_fallback_process(command, args, env, errlog, cwd)
 
-    # Assign before resuming: children inherit job membership at CreateProcess,
-    # never retroactively.
+    async def spawn(creationflags: int) -> Process | FallbackProcess:
+        try:
+            return await anyio.open_process(
+                [command, *args],
+                env=env,
+                creationflags=creationflags,
+                stderr=errlog,
+                cwd=cwd,
+            )
+        except NotImplementedError:
+            # Windows event loops without async subprocess support (SelectorEventLoop)
+            return await _create_windows_fallback_process(command, args, env, errlog, cwd, creationflags=creationflags)
+
+    process = await spawn(_START_SUSPENDED)
+    resumed = False
     try:
-        job = _create_job_object()
-        _maybe_assign_process_to_job(process, job)
+        # Assign before resuming: children inherit job membership at CreateProcess,
+        # never retroactively.
+        _maybe_assign_process_to_job(process, _create_job_object())
         _resume_process(process)
-    except BaseException:
-        # A suspended process never exits on its own.
-        await _discard_process(process)
-        raise
+        resumed = True
+    except OSError:
+        logger.warning("Failed to resume process %d; starting it again unsuspended", process.pid, exc_info=True)
+    finally:
+        if not resumed:
+            # A suspended process never exits on its own.
+            await _discard_process(process)
+
+    if not resumed:
+        # The discarded process never ran, so the command still runs only once.
+        process = await spawn(_START_RUNNING)
+        _maybe_assign_process_to_job(process, _create_job_object())
     return process
 
 
@@ -195,6 +208,8 @@ async def _create_windows_fallback_process(
     env: dict[str, str] | None = None,
     errlog: TextIO | None = sys.stderr,
     cwd: Path | str | None = None,
+    *,
+    creationflags: int,
 ) -> FallbackProcess:
     """Spawns via subprocess.Popen and wraps it in FallbackProcess."""
     popen_obj = subprocess.Popen(
@@ -205,7 +220,7 @@ async def _create_windows_fallback_process(
         env=env,
         cwd=cwd,
         bufsize=0,  # Unbuffered output
-        creationflags=_CREATION_FLAGS,
+        creationflags=creationflags,
     )
     return FallbackProcess(popen_obj)
 
