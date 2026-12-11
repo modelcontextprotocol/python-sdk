@@ -13,10 +13,10 @@ Which means connecting to a host is one act: you tell it **the command that star
 Two tools and a resource, one file. Three things about that file matter to every host below:
 
 * `mcp.run()` with no arguments starts a **stdio** server: it blocks, reads protocol messages on stdin, and writes them on stdout. That is the transport every host on this page speaks. The host starts your file as a child process and owns those two pipes, which is why connecting is only ever "here is the command". You never pick a port, and nothing listens on one.
-* `run()` is under `if __name__ == "__main__":`. Everything below **imports** this file rather than executing it, so an unguarded `run()` would start a server the moment anything loaded the module.
+* `run()` is under `if __name__ == "__main__":`. `mcp run` and `mcp install` **import** this file rather than executing it, so an unguarded `run()` would start a server the moment anything loaded the module.
 * The server object is a module-level global named `mcp`. That's the name `mcp run` looks for (`server` and `app` also work). Call it something else and you name it explicitly: `mcp run server.py:bookshop`.
 
-That is the last line of Python on this page. From here down it is all host configuration.
+That is all the Python a host needs. The rest is configuration.
 
 ## The launch command
 
@@ -38,10 +38,10 @@ It is also the command `mcp install` writes into Claude Desktop's config for you
 !!! note "This page is the local story"
     Everything here runs your server on the machine the host is on: the host launches your
     file, over stdio. That is exactly right for a personal or single-machine tool. To give a
-    server to people who do *not* have your file, you hand out a **URL**, not a command: the
-    same `mcp` object served over Streamable HTTP. **[Running your server](../run/index.md)**
-    is that decision in one table, and **[Deploy & scale](../run/deploy.md)** is the road from
-    there to a real hostname.
+    server to people who do *not* have your file, **[publish it to PyPI](#publish-to-pypi)**,
+    or serve the same `mcp` object over Streamable HTTP and hand out a **URL**.
+    **[Running your server](../run/index.md)** compares the transports, and
+    **[Deploy & scale](../run/deploy.md)** covers putting it behind a real hostname.
 
     And a host is nothing more than an application with an MCP client inside it, so your own
     Python can play the host's part: **[Client transports](../client/transports.md)** launches
@@ -166,12 +166,54 @@ Claude Desktop keeps a log per server: `mcp-server-<NAME>.log` is your server's 
 
 For anything past those three, **[Troubleshooting](../troubleshooting.md)** is the page.
 
+## Publish to PyPI
+
+To let other people run your server on their own machines, publish it as a Python package.
+
+Create the project, replacing `bookshop-mcp` with a name that isn't taken on PyPI:
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+Your users don't get your lockfile, so keep the `<3`. It stops a new major version of the SDK from breaking your server.
+
+Replace the contents of `__init__.py` with your server, and call `mcp.run()` from a function named `main`:
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+`main` must be a plain `def`, even when your tools are `async`.
+
+You don't need an `if __name__ == "__main__":` block, because uv has already added a command that calls `main`:
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    If you also plan to list your server in the [MCP Registry](https://modelcontextprotocol.io/registry/package-types#pypi-packages),
+    add an `mcp-name:` line to your README before you build. The registry uses it to check that the package is yours.
+
+[Build and publish the package](https://docs.astral.sh/uv/guides/package/). Anyone with uv installed can then use this as their launch command:
+
+```bash
+uvx <your-package>
+```
+
+`uvx` installs the package from PyPI and runs the command with the same name, so if you rename one, rename the other.
+
 ## Recap
 
 * A **host** (Claude Desktop, an IDE) runs an MCP client that launches your server as a child process over stdio. Connecting means giving it one launch command.
 * That command is `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py`: no venv to activate, works from any directory.
 * **Claude Desktop** is the one host `mcp install` configures for you. It writes that same command (plus the absolute path to `uv`, `--frozen`, and an exact pin to the version you have installed) into `claude_desktop_config.json`, so you never have to.
 * **Claude Code** is `claude mcp add bookshop -- <launch command>`. **Cursor** is `.cursor/mcp.json` under `mcpServers`. **VS Code** is `.vscode/mcp.json` under `servers`, each entry with a `type`.
+* To share a stdio server, publish it to PyPI. Its launch command becomes `uvx <your-package>`.
 * Absolute paths everywhere, restart the host after editing its config, and never let anything but the SDK write to stdout.
 
 Every host on this page connected to the same file, with the same command. What that file can *expose* is the rest of these docs: **[Tools](../servers/tools.md)**, **[Resources](../servers/resources.md)**, and every transport besides stdio in **[Running your server](../run/index.md)**.
