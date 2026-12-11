@@ -53,13 +53,13 @@ MCP_SERVER_PORT=8001 MCP_TRANSPORT_TYPE=streamable-http uv run mcp-simple-auth-c
 **Client → Resource Server:**
 
 ```bash
-curl http://localhost:8001/.well-known/oauth-protected-resource
+curl http://localhost:8001/.well-known/oauth-protected-resource/mcp
 ```
 
 ```json
 {
-  "resource": "http://localhost:8001",
-  "authorization_servers": ["http://localhost:9000"]
+  "resource": "http://localhost:8001/mcp",
+  "authorization_servers": ["http://localhost:9000/"]
 }
 ```
 
@@ -71,7 +71,7 @@ curl http://localhost:9000/.well-known/oauth-authorization-server
 
 ```json
 {
-  "issuer": "http://localhost:9000",
+  "issuer": "http://localhost:9000/",
   "authorization_endpoint": "http://localhost:9000/authorize",
   "token_endpoint": "http://localhost:9000/token"
 }
@@ -119,7 +119,7 @@ This ensures existing MCP servers (which could optionally act as Authorization S
 
 ```bash
 # Test Resource Server discovery endpoint (new architecture)
-curl -v http://localhost:8001/.well-known/oauth-protected-resource
+curl -v http://localhost:8001/.well-known/oauth-protected-resource/mcp
 
 # Test Authorization Server metadata
 curl -v http://localhost:9000/.well-known/oauth-authorization-server
