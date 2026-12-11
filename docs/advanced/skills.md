@@ -116,6 +116,10 @@ capabilities. Omitting it advertises neither the setting nor the method — a cl
 `read_directory` raises before it sends anything if the connected server hasn't advertised the
 setting.
 
+A request whose path has a `.` or `..` segment or a doubled slash gets `INVALID_PARAMS` before your
+handler runs. That check only sees the string, so a handler that reads from disk should still build
+its path with `mcp.shared.path_security.safe_join`.
+
 ## Protocol version and caching
 
 In protocol version `2026-07-28` and later, `skills/list`, `skills/get`, and
