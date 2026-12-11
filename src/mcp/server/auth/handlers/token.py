@@ -22,27 +22,28 @@ from mcp.shared.auth import OAuthToken
 class AuthorizationCodeRequest(BaseModel):
     # See https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.3
     grant_type: Literal["authorization_code"]
-    code: str = Field(..., description="The authorization code")
-    redirect_uri: AnyUrl | None = Field(None, description="Must be the same as redirect URI provided in /authorize")
+    code: str
+    # must be the same as the redirect URI provided in /authorize
+    redirect_uri: AnyUrl | None = None
     client_id: str
     # we use the client_secret param, per https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
     client_secret: str | None = None
     # See https://datatracker.ietf.org/doc/html/rfc7636#section-4.5
-    code_verifier: str = Field(..., description="PKCE code verifier")
+    code_verifier: str
     # RFC 8707 resource indicator
-    resource: str | None = Field(None, description="Resource indicator for the token")
+    resource: str | None = None
 
 
 class RefreshTokenRequest(BaseModel):
     # See https://datatracker.ietf.org/doc/html/rfc6749#section-6
     grant_type: Literal["refresh_token"]
-    refresh_token: str = Field(..., description="The refresh token")
-    scope: str | None = Field(None, description="Optional scope parameter")
+    refresh_token: str
+    scope: str | None = None
     client_id: str
     # we use the client_secret param, per https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
     client_secret: str | None = None
     # RFC 8707 resource indicator
-    resource: str | None = Field(None, description="Resource indicator for the token")
+    resource: str | None = None
 
 
 class JwtBearerRequest(BaseModel):
@@ -50,13 +51,13 @@ class JwtBearerRequest(BaseModel):
     # enterprise IdP-issued ID-JAG to the MCP authorization server as the `assertion`.
     grant_type: Literal["urn:ietf:params:oauth:grant-type:jwt-bearer"]
     # See https://datatracker.ietf.org/doc/html/rfc7523#section-2.1
-    assertion: str = Field(..., description="The ID-JAG (a signed JWT) being presented as the grant")
-    scope: str | None = Field(None, description="Optional scope parameter")
+    assertion: str
+    scope: str | None = None
     client_id: str
     # we use the client_secret param, per https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
     client_secret: str | None = None
     # RFC 8707 resource indicator
-    resource: str | None = Field(None, description="Resource indicator for the token")
+    resource: str | None = None
 
 
 TokenRequest = Annotated[

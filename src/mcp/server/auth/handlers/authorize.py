@@ -2,7 +2,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import AnyUrl, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import AnyUrl, BaseModel, TypeAdapter, ValidationError
 from starlette.datastructures import FormData, QueryParams
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
@@ -24,22 +24,19 @@ _ANY_URL_ADAPTER = TypeAdapter(AnyUrl)
 
 class AuthorizationRequest(BaseModel):
     # See https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.1
-    client_id: str = Field(..., description="The client ID")
-    redirect_uri: AnyUrl | None = Field(None, description="URL to redirect to after authorization")
+    client_id: str
+    redirect_uri: AnyUrl | None = None
 
     # see OAuthClientMetadata; we only support `code`
-    response_type: Literal["code"] = Field(..., description="Must be 'code' for authorization code flow")
-    code_challenge: str = Field(..., description="PKCE code challenge")
-    code_challenge_method: Literal["S256"] = Field("S256", description="PKCE code challenge method, must be S256")
-    state: str | None = Field(None, description="Optional state parameter")
-    scope: str | None = Field(
-        None,
-        description="Optional scope; if specified, should be a space-separated list of scope strings",
-    )
-    resource: str | None = Field(
-        None,
-        description="RFC 8707 resource indicator - the MCP server this token will be used with",
-    )
+    response_type: Literal["code"]
+    # PKCE (RFC 7636)
+    code_challenge: str
+    code_challenge_method: Literal["S256"] = "S256"
+    state: str | None = None
+    # space-separated list of scopes
+    scope: str | None = None
+    # RFC 8707 resource indicator: the MCP server this token will be used with
+    resource: str | None = None
 
 
 class AuthorizationErrorResponse(BaseModel):
