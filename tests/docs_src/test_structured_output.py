@@ -60,6 +60,8 @@ async def test_bytes_are_sent_as_text_and_fail_when_not_utf8() -> None:
         text = await client.call_tool("get_city", {})
         binary = await client.call_tool("get_radar", {})
 
+    assert not text.is_error
+    assert text.content == snapshot([TextContent(text='"Reykjavík"')])
     assert text.structured_content == {"result": city}
     assert binary.is_error
     assert binary.content == snapshot([TextContent(text="Error executing tool get_radar")])
