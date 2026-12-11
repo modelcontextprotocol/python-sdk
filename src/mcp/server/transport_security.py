@@ -27,16 +27,26 @@ class TransportSecuritySettings(BaseModel):
     """Enable DNS rebinding protection (recommended for production)."""
 
     allowed_hosts: list[str] = Field(default_factory=list)
-    """List of allowed Host header values.
+    """List of allowed Host header values, compared case-insensitively.
 
     Only applies when `enable_dns_rebinding_protection` is `True`.
     """
 
     allowed_origins: list[str] = Field(default_factory=list)
-    """List of allowed Origin header values.
+    """List of allowed Origin header values, compared case-insensitively.
 
     Only applies when `enable_dns_rebinding_protection` is `True`.
     """
+
+
+def _is_allowed(value: str, allowlist: list[str]) -> bool:
+    """Whether a Host or Origin value is in the allowlist, where an entry ending in `:*` matches any port."""
+    # Scheme and host are case-insensitive (RFC 9110 section 4.2.3), and neither header carries a path.
+    value = value.lower()
+    entries = {entry.lower() for entry in allowlist}
+    if value in entries:
+        return True
+    return any(value.startswith(entry.removesuffix("*")) for entry in entries if entry.endswith(":*"))
 
 
 # TODO(Marcelo): This should be a proper ASGI middleware. I'm sad to see this.
@@ -53,18 +63,8 @@ class TransportSecurityMiddleware:
             logger.warning("Missing Host header in request")
             return False
 
-        # Check exact match first
-        if host in self.settings.allowed_hosts:
+        if _is_allowed(host, self.settings.allowed_hosts):
             return True
-
-        # Check wildcard port patterns
-        for allowed in self.settings.allowed_hosts:
-            if allowed.endswith(":*"):
-                # Extract base host from pattern
-                base_host = allowed[:-2]
-                # Check if the actual host starts with base host and has a port
-                if host.startswith(base_host + ":"):
-                    return True
 
         logger.warning(f"Invalid Host header: {host}")
         return False
@@ -75,18 +75,8 @@ class TransportSecurityMiddleware:
         if not origin:
             return True
 
-        # Check exact match first
-        if origin in self.settings.allowed_origins:
+        if _is_allowed(origin, self.settings.allowed_origins):
             return True
-
-        # Check wildcard port patterns
-        for allowed in self.settings.allowed_origins:
-            if allowed.endswith(":*"):
-                # Extract base origin from pattern
-                base_origin = allowed[:-2]
-                # Check if the actual origin starts with base origin and has a port
-                if origin.startswith(base_origin + ":"):
-                    return True
 
         logger.warning(f"Invalid Origin header: {origin}")
         return False
