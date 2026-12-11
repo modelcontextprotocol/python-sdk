@@ -81,6 +81,39 @@ same option on `StreamableHttpParameters`.
     nothing away, except [redirect handling](#redirects). It is also where OAuth plugs in:
     `httpx2.AsyncClient(auth=OAuthClientProvider(...))`. That whole flow is **[OAuth clients](oauth-clients.md)**.
 
+### A different token for each user
+
+When your application calls a server on behalf of many users, give each user their own `Client`. They can still share one **connection pool**, an `httpx2.AsyncHTTPTransport`:
+
+```python title="client.py" hl_lines="9-10 17"
+--8<-- "docs_src/client_transports/tutorial006.py"
+```
+
+Alice's requests carry her token and Bob's carry his. Each new `Client` costs a few extra requests, so keep it open while that user has calls to make.
+
+* Here `async with` goes on the **pool**, not on each `httpx2.AsyncClient`. Exiting one of those closes everyone's connections, including calls in progress.
+* `verify=`, `proxy=` and `limits=` go on the pool. With `transport=`, `httpx2` ignores `HTTP_PROXY` and `HTTPS_PROXY`, so pass `proxy=` yourself if you need one.
+* A pre-2026 server can hold a connection open for every connected `Client`, so the example lifts the default limit of 100.
+
+!!! warning
+    Don't swap tokens on one shared `Client`. It has one **[cache](caching.md)**, and the cache
+    doesn't look at headers: a resource read for Alice can be served to Bob.
+
+### Per-request headers
+
+For a header that follows the work you're doing, like a correlation ID, keep the value in a `ContextVar` and add it from a **request hook**:
+
+```python title="client.py" hl_lines="9 12-14 18 24"
+--8<-- "docs_src/client_transports/tutorial007.py"
+```
+
+The hook sees the context variables of **the task that made the call**. Both orders share one `Client`, and each sends its own `X-Correlation-ID`. If your web framework already keeps a request ID in a `ContextVar`, read that one.
+
+!!! tip
+    If only the MCP server needs the value, you don't need a header. Pass
+    `meta={"com.example/order": "order-1"}` to the call, and the handler finds it in
+    `ctx.request_context.meta`. That works on every transport.
+
 ### Redirects
 
 The transport connects to the URL you gave it, and only that origin.
@@ -151,6 +184,7 @@ A **transport** is any async context manager that yields a `(read, write)` pair 
 * `Client("http://.../mcp")` (a URL) connects over Streamable HTTP, the production transport.
 * Headers, auth, proxies and timeouts belong on an `httpx2.AsyncClient` you pass to `streamable_http_client(url, http_client=...)`. There is no `headers=` keyword.
 * Use `streamable_http_client(url, max_sse_event_size=...)` to change the byte limit for each SSE event.
+* Each user gets their own `Client`, and they can share a connection pool. A header like a correlation ID comes from a request hook.
 * Redirects are followed only within the URL's own origin (a trailing-slash `307`/`308`), plus `http`→`https` on the same host. Anything else fails with `Redirect to … not followed`; configure the final URL.
 * stdio is `Client(StdioServerParameters(...))`. Wrap it in `stdio_client(...)` yourself only to redirect the child's stderr.
 * The subprocess gets an allow-listed environment, not yours; `env=` adds to it.
