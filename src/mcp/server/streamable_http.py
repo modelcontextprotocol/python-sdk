@@ -23,7 +23,6 @@ from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStre
 from mcp_types import (
     DEFAULT_NEGOTIATED_VERSION,
     INTERNAL_ERROR,
-    INVALID_PARAMS,
     INVALID_REQUEST,
     PARSE_ERROR,
     ErrorData,
@@ -579,18 +578,18 @@ class StreamableHTTPServerTransport:
 
             try:
                 raw_message = pydantic_core.from_json(body)
-            except ValueError as e:
-                response = self._create_error_response(f"Parse error: {str(e)}", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
+            except ValueError:
+                logger.debug("POST body is not JSON", exc_info=True)
+                response = self._create_error_response("Parse error", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
                 await response(scope, receive, send)
                 return
 
             try:
                 message = jsonrpc_message_adapter.validate_python(raw_message, by_name=False)
-            except ValidationError as e:
+            except ValidationError:
+                logger.debug("POST body is not a JSON-RPC message", exc_info=True)
                 response = self._create_error_response(
-                    f"Validation error: {str(e)}",
-                    HTTPStatus.BAD_REQUEST,
-                    INVALID_PARAMS,
+                    "Body must be a single JSON-RPC message", HTTPStatus.BAD_REQUEST, INVALID_REQUEST
                 )
                 await response(scope, receive, send)
                 return

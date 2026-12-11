@@ -15,6 +15,7 @@ from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
     CLIENT_INFO_META_KEY,
     INVALID_PARAMS,
+    INVALID_REQUEST,
     PARSE_ERROR,
     PROTOCOL_VERSION_META_KEY,
     UNSUPPORTED_PROTOCOL_VERSION,
@@ -132,29 +133,50 @@ async def test_non_json_content_type_is_rejected() -> None:
 
 
 @requirement("hosting:http:parse-error-400")
-@requirement("hosting:http:batch")
-async def test_malformed_and_batched_bodies_return_400() -> None:
-    """A non-JSON body returns 400 Parse error; a JSON array of requests returns 400 Invalid params."""
+async def test_body_that_is_not_json_returns_400_parse_error() -> None:
+    """A body that does not parse returns 400 Parse error.
+
+    JSON-RPC mandates the code and the null id; the fixed message is SDK-defined.
+    """
     async with mounted_app(_server()) as (http, _):
         session_id = await initialize_via_http(http)
-        not_json = await http.post(
-            "/mcp",
-            content=b"this is not json",
-            headers=base_headers(session_id=session_id) | {"content-type": "application/json"},
-        )
-        batched = await http.post(
-            "/mcp",
-            json=[
-                {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-            ],
-            headers=base_headers(session_id=session_id),
-        )
+        response = await http.post("/mcp", content=b"this is not json", headers=base_headers(session_id=session_id))
 
-    assert not_json.status_code == 400
-    assert JSONRPCError.model_validate_json(not_json.text).error.code == PARSE_ERROR
-    assert batched.status_code == 400
-    assert JSONRPCError.model_validate_json(batched.text).error.code == INVALID_PARAMS
+    assert response.status_code == 400
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": PARSE_ERROR, "message": snapshot("Parse error")},
+    }
+
+
+@requirement("hosting:http:parse-error-400")
+@requirement("hosting:http:batch")
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param('{"hello": "world"}', id="unrelated-object"),
+        pytest.param('{"id": 2, "method": "ping"}', id="no-jsonrpc-member"),
+        pytest.param('{"jsonrpc": "2.0", "id": 2, "method": "ping", "params": "bar"}', id="params-not-an-object"),
+        pytest.param('[{"jsonrpc": "2.0", "id": 2, "method": "ping"}]', id="batch"),
+    ],
+)
+async def test_json_that_is_not_a_single_message_returns_400_invalid_request(body: str) -> None:
+    """Valid JSON that is not one JSON-RPC message returns 400 Invalid Request.
+
+    JSON-RPC mandates the code and MCP has forbidden batches since 2025-06-18; the null id and the
+    fixed message are SDK-defined.
+    """
+    async with mounted_app(_server()) as (http, _):
+        session_id = await initialize_via_http(http)
+        response = await http.post("/mcp", content=body, headers=base_headers(session_id=session_id))
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": INVALID_REQUEST, "message": snapshot("Body must be a single JSON-RPC message")},
+    }
 
 
 @requirement("hosting:http:protocol-version-400")
