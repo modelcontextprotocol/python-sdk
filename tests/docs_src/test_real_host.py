@@ -1,10 +1,13 @@
-"""`docs/get-started/real-host.md`: the one server every host section on the page launches, driven in memory."""
+"""`docs/get-started/real-host.md`: the servers the page launches and packages, driven in memory."""
 
+from unittest.mock import patch
+
+import anyio.to_thread
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import TextContent, TextResourceContents
 
-from docs_src.real_host import tutorial001
+from docs_src.real_host import tutorial001, tutorial002
 from mcp import Client
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -47,3 +50,17 @@ async def test_the_resource_a_host_can_attach_to_context() -> None:
                 text="Dune\nNeuromancer\nThe Left Hand of Darkness",
             )
         ]
+
+
+async def test_the_packaged_server_serves_its_tool() -> None:
+    """tutorial002: importing the package starts nothing, and its server answers a call."""
+    async with Client(tutorial002.mcp) as client:
+        result = await client.call_tool("search_books", {"query": "dune"})
+    assert result.structured_content == snapshot({"result": "Found 3 books matching 'dune'."})
+
+
+async def test_main_starts_its_own_event_loop_and_serves_stdio() -> None:
+    """tutorial002: a console script calls `main()` with no loop running. The stub keeps it off pytest's stdin."""
+    with patch.object(tutorial002.mcp, "run_stdio_async") as serve:
+        await anyio.to_thread.run_sync(tutorial002.main)
+    serve.assert_awaited_once_with()
