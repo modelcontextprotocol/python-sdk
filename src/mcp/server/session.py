@@ -135,7 +135,11 @@ class ServerSession:
         await channel.notify(data["method"], data.get("params"))
 
     def check_client_capability(self, capability: types.ClientCapabilities) -> bool:
-        """Check if the client supports a specific capability."""
+        """Check if the client declared a capability, including sub-capabilities such as `elicitation.url`.
+
+        A client that declared `elicitation` without a mode supports form mode only.
+        Asking about `elicitation` without a mode matches a client with either mode.
+        """
         return self._connection.check_capability(capability)
 
     @deprecated("The logging capability is deprecated as of 2026-07-28 (SEP-2577).", category=MCPDeprecationWarning)
