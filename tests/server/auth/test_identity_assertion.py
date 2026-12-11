@@ -146,8 +146,8 @@ def test_build_metadata_advertises_id_jag_profile_when_enabled():
     )
     assert JWT_BEARER_GRANT_TYPE in (enabled.grant_types_supported or [])
     assert enabled.authorization_grant_profiles_supported == [ID_JAG_GRANT_PROFILE]
-    # The grant is confidential-only, so the `none` auth method is NOT advertised.
-    assert "none" not in (enabled.token_endpoint_auth_methods_supported or [])
+    # The list covers every grant, so `none` stays even though this one refuses public clients.
+    assert "none" in (enabled.token_endpoint_auth_methods_supported or [])
 
     disabled = build_metadata(
         AnyHttpUrl("https://auth.example.com"),
