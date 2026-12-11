@@ -119,6 +119,8 @@ class RequestResponder(Generic[ReceiveRequestT, SendResultT]):
     async def respond(self, response: SendResultT | ErrorData) -> None:
         """Send a response for this request.
 
+        Does nothing if the request was cancelled, since `cancel()` answers it.
+
         Must be called within a context manager block.
         Raises:
             RuntimeError: If not used within a context manager
@@ -126,21 +128,26 @@ class RequestResponder(Generic[ReceiveRequestT, SendResultT]):
         """
         if not self._entered:  # pragma: no cover
             raise RuntimeError("RequestResponder must be used as a context manager")
+        if self.cancelled:
+            return
         assert not self._completed, "Request already responded to"
 
-        if not self.cancelled:  # pragma: no branch
-            self._completed = True
-
-            await self._session._send_response(  # type: ignore[reportPrivateUsage]
-                request_id=self.request_id, response=response
-            )
+        self._completed = True
+        await self._session._send_response(  # type: ignore[reportPrivateUsage]
+            request_id=self.request_id, response=response
+        )
 
     async def cancel(self) -> None:
-        """Cancel this request and mark it as completed."""
+        """Cancel this request and mark it as completed.
+
+        Does nothing if the request already has a response, even one still waiting to be written.
+        """
         if not self._entered:  # pragma: no cover
             raise RuntimeError("RequestResponder must be used as a context manager")
         if not self._cancel_scope:  # pragma: no cover
             raise RuntimeError("No active cancel scope")
+        if self._completed:
+            return
 
         self._cancel_scope.cancel()
         self._completed = True  # Mark as completed so it's removed from in_flight
@@ -155,7 +162,7 @@ class RequestResponder(Generic[ReceiveRequestT, SendResultT]):
         return not self._completed and not self.cancelled
 
     @property
-    def cancelled(self) -> bool:  # pragma: no cover
+    def cancelled(self) -> bool:
         return self._cancel_scope.cancel_called
 
 
