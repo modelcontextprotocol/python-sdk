@@ -2935,6 +2935,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; PRM is served over HTTP.",
     ),
+    "hosting:auth:prm:scopes-supported": Requirement(
+        source="sdk",
+        behavior=(
+            "A server can advertise scopes in its protected-resource metadata independently of the scopes it "
+            "requires: clients request the advertised ones, and tokens are checked against the required ones."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; PRM is served over HTTP.",
+    ),
     "hosting:auth:query-token-ignored": Requirement(
         source="sdk",
         behavior=(
@@ -2959,6 +2968,15 @@ REQUIREMENTS: dict[str, Requirement] = {
                 "step-up (utils.py extract_scope_from_www_auth) — a resource-server/client asymmetry."
             ),
         ),
+    ),
+    "hosting:auth:as:advertised-scopes": Requirement(
+        source="sdk",
+        behavior=(
+            "Advertising a scope does not widen what the bundled authorization server allows: registration is "
+            "still limited to `valid_scopes`, and authorization to the scopes in the client's stored registration."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
     ),
     "hosting:auth:as:authorize-requires-pkce": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#authorization-code-protection",

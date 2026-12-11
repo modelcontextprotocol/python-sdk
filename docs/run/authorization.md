@@ -104,6 +104,25 @@ Call `whoami` with `Authorization: Bearer alice-token` and the model reads:
 alice (scopes: notes:read)
 ```
 
+## Optional scopes
+
+When a client signs in, it asks for the scopes in your discovery document. By default, those are your `required_scopes`.
+
+To advertise a scope without requiring it on every request, set **`scopes_supported`**:
+
+```python title="server.py" hl_lines="30-31 40-42"
+--8<-- "docs_src/authorization/tutorial003.py"
+```
+
+Clients now ask for both scopes, and a token with only `notes:read` still gets in. The SDK checks only `required_scopes`, so `add_note` checks for `notes:write` itself.
+
+Your list replaces the default, so include the scopes a client needs to get in. And keep it short: clients ask for **all** of it.
+
+!!! tip
+    The two lists don't have to overlap. With Microsoft Entra, a client asks for `api://<app-id>/read`
+    and gets a token that says `read`. Put the long name in `scopes_supported` and the short one in
+    `required_scopes`.
+
 ## The half the SDK doesn't do
 
 The SDK gives you the resource-server half: verify, advertise, refuse. It does not give you a login page, a consent screen, or a token.
@@ -118,6 +137,10 @@ To watch all three parties move, run `examples/servers/simple-auth/` from the SD
     On that embedded server, a client that registers with `token_endpoint_auth_method="none"` is a
     **public client** and gets no secret. A client that leaves the method out gets
     `client_secret_post`, and a secret it has to send.
+
+    If you already use it and advertise a new scope, add it to the `scope` of each client your provider
+    has stored, or their sign-ins fail with `invalid_scope`. If you set
+    `ClientRegistrationOptions.valid_scopes`, add it there too, or registration fails.
 
 An authorization server can also accept an enterprise identity provider's signed assertion in place of a user clicking through a consent screen, and the SDK supports both sides of that exchange. The grant, and the client that presents it, is **[Identity assertion](../client/identity-assertion.md)**.
 

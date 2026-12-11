@@ -202,6 +202,21 @@ async def test_a_token_issued_for_this_resource_is_served(protected: httpx2.Asyn
     assert "protocolVersion" in JSONRPCResponse.model_validate_json(data).result
 
 
+@requirement("hosting:auth:prm:scopes-supported")
+@pytest.mark.parametrize(("granted", "status"), [("read", 200), ("api://notes/read", 403)])
+async def test_a_token_is_checked_against_the_required_scopes_not_the_advertised_ones(
+    granted: str, status: int
+) -> None:
+    """SDK-defined: a scope listed only in `scopes_supported` is neither needed nor enough to pass the gate."""
+    settings = auth_settings(required_scopes=["read"], scopes_supported=["api://notes/read"])
+    verifier = StaticTokenVerifier({"tok": AccessToken(token="tok", client_id="c", scopes=[granted])})
+
+    async with mounted_app(Server("rs"), auth=settings, token_verifier=verifier) as (http, _):
+        response = await post_mcp(http, bearer="tok")
+
+    assert response.status_code == status
+
+
 @requirement("hosting:auth:query-token-ignored")
 async def test_an_access_token_in_the_query_string_is_not_accepted(protected: httpx2.AsyncClient) -> None:
     """A valid token presented in the URI query string is treated as no authentication.
