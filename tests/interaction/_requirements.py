@@ -3979,6 +3979,15 @@ REQUIREMENTS: dict[str, Requirement] = {
             "elsewhere into the auth provider's state, so the absence cannot be observed end to end."
         ),
     ),
+    "client-auth:user-agent": Requirement(
+        source="issue:#1664",
+        behavior=(
+            "Discovery, registration and token requests carry the User-Agent of the MCP request being "
+            "authorized; no other header is copied from it."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:identity-assertion": Requirement(
         source="sdk",
         behavior=(

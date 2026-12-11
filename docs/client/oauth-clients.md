@@ -85,6 +85,8 @@ After that it is quiet. Tokens come out of storage, an expired access token is r
 
 One transport rule applies to all of these requests: like the MCP request they run inside, they follow a redirect only when it stays on the same origin and keeps the method (a trailing-slash 307/308, say), and treat any other redirect as that URL not answering.
 
+They also carry that MCP request's `User-Agent`. No other header is copied from it, because the authorization server may be a third party.
+
 You wrote none of it. Two keyword arguments remain (`client_metadata_url` and `validate_resource_url`), and this file needs neither. `client_metadata_url` is the one worth knowing about; it gets its own section below.
 
 ### Try it

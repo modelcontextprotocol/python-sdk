@@ -197,6 +197,10 @@ class RedirectAwareAuth(ABC, httpx2.Auth):
     authenticated, follows a redirect that `next_request_within_origin` accepts,
     up to `_AUTH_REDIRECT_LIMIT` times. Any other redirect response is handed
     to the flow as it is.
+
+    httpx2 sends those requests without the client's default headers, so this
+    class also gives each the `User-Agent` of the request being authenticated,
+    unless the flow set one.
     """
 
     @abstractmethod
@@ -204,10 +208,14 @@ class RedirectAwareAuth(ABC, httpx2.Auth):
         """The subclass's flow, written as `httpx2.Auth.async_auth_flow` otherwise would be."""
 
     async def async_auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        user_agent = [(k, v) for k, v in request.headers.raw if k.lower() == b"user-agent"]
         flow = self._auth_flow(request)
         try:
             outgoing = await flow.__anext__()
             while True:
+                if user_agent and "User-Agent" not in outgoing.headers:
+                    # Rebuilt from bytes: `Headers` caches its encoding, and the value may not be ASCII.
+                    outgoing.headers = httpx2.Headers(outgoing.headers.raw + user_agent)
                 response = yield outgoing
                 if outgoing is not request:
                     for _ in range(_AUTH_REDIRECT_LIMIT):

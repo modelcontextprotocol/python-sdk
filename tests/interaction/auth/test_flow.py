@@ -31,6 +31,7 @@ from tests.interaction.auth._harness import (
     auth_settings,
     connect_with_oauth,
     oauth_client_metadata,
+    record_requests,
     shimmed_app,
 )
 from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
@@ -116,6 +117,37 @@ async def test_an_unauthenticated_request_is_challenged_then_the_full_oauth_flow
     authed_mcp = [r for r in requests if r.url.path == "/mcp" and r.headers.get("authorization") == bearer]
     assert len(authed_mcp) > 0
     assert storage.tokens.access_token in provider.access_tokens
+
+
+@requirement("client-auth:user-agent")
+@pytest.mark.parametrize("user_agent", ["my-app/1.0", "Café/1.0"], ids=["ascii", "non-ascii"])
+async def test_oauth_requests_carry_the_clients_user_agent_but_not_its_other_headers(user_agent: str) -> None:
+    """Discovery, registration, code exchange and refresh all send the MCP request's `User-Agent`.
+
+    SDK-defined: firewalls refuse requests without one, while any other header could leak a credential.
+    """
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider(issue_expired_first=True)
+    server = Server("guarded", on_list_tools=list_tools)
+    headers = httpx2.Headers({"User-Agent": user_agent, "X-Api-Key": "for-the-mcp-server"}, encoding="utf-8")
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, headers=headers, on_request=on_request) as (client, _):
+            await client.list_tools()
+
+    # /authorize is the browser's request, not the SDK's.
+    sent = [r for r in recorded if r.path != "/authorize"]
+    assert [r.path for r in sent if r.path != "/mcp"] == snapshot(
+        [
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+            "/register",
+            "/token",
+            "/token",
+        ]
+    )
+    assert {r.headers.get("user-agent") for r in sent} == {user_agent}
+    assert {r.path for r in sent if "x-api-key" in r.headers} == {"/mcp"}
 
 
 @requirement("hosting:auth:authinfo-propagates")
