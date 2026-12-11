@@ -213,7 +213,7 @@ class RedirectAwareAuth(ABC, httpx2.Auth):
         try:
             outgoing = await flow.__anext__()
             while True:
-                if user_agent and outgoing is not request and "User-Agent" not in outgoing.headers:
+                if user_agent and "User-Agent" not in outgoing.headers:
                     # Rebuilt from bytes: `Headers` caches its encoding, and the value may not be ASCII.
                     outgoing.headers = httpx2.Headers(outgoing.headers.raw + user_agent)
                 response = yield outgoing

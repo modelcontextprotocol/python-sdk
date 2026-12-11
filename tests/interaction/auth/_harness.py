@@ -415,6 +415,7 @@ async def connect_with_oauth(
     client_metadata_url: str | None = None,
     headless: HeadlessOAuth | None = None,
     auth: httpx2.Auth | None = None,
+    headers: httpx2.Headers | None = None,
     verify_tokens: bool = True,
     app_shim: Callable[[ASGIApp], ASGIApp] | None = None,
     on_request: Callable[[httpx2.Request], None] | None = None,
@@ -426,7 +427,8 @@ async def connect_with_oauth(
 
     Yields the connected `Client` and the `HeadlessOAuth` whose `authorize_url` records what the
     SDK put on the authorize request. `on_request` records every HTTP request the underlying
-    `httpx2.AsyncClient` issues, including those yielded from inside the auth flow.
+    `httpx2.AsyncClient` issues, including those yielded from inside the auth flow. `headers` are
+    that client's default headers.
 
     `headless`: supply a pre-configured `HeadlessOAuth` to override the callback behaviour
     (state mismatch, error redirects). `verify_tokens=False` mounts the MCP endpoint without
@@ -480,7 +482,11 @@ async def connect_with_oauth(
         await stack.enter_async_context(server.session_manager.run())
         http_client = await stack.enter_async_context(
             httpx2.AsyncClient(
-                transport=StreamingASGITransport(app), base_url=BASE_URL, auth=oauth, event_hooks=event_hooks
+                transport=StreamingASGITransport(app),
+                base_url=BASE_URL,
+                auth=oauth,
+                headers=headers,
+                event_hooks=event_hooks,
             )
         )
         headless.bind(http_client)
