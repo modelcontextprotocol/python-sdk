@@ -6,6 +6,7 @@ Everything else is `Client`-driven against the same mounted session manager. Tra
 behaviour is covered by the `connect`-fixture matrix.
 """
 
+import logging
 import re
 
 import anyio
@@ -13,9 +14,11 @@ import httpx2
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import JSONRPCResponse, ListToolsResult, PaginatedRequestParams, Tool
+from starlette.types import Message, Receive, Scope, Send
 
 from mcp.server import Server, ServerRequestContext
 from tests.interaction._connect import (
+    BASE_URL,
     base_headers,
     client_via_http,
     initialize_body,
@@ -117,6 +120,43 @@ async def test_delete_terminates_the_session_and_subsequent_requests_return_404(
         assert (post.status_code, post.json()) == snapshot(
             (404, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Session not found"}})
         )
+
+
+@requirement("hosting:session:ended-after-202")
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"}, id="notification"),
+        pytest.param({"jsonrpc": "2.0", "id": 1, "result": {}}, id="response"),
+    ],
+)
+async def test_post_overtaken_by_a_delete_is_answered_once_and_logs_no_error(
+    body: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A DELETE landing between a message's 202 and its delivery is not a server error (SDK-defined)."""
+    statuses: list[tuple[str, int]] = []
+
+    async with mounted_app(_server()) as (http, manager):
+        headers = base_headers(session_id=await initialize_via_http(http))
+
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            async def send_then_delete(message: Message) -> None:
+                await send(message)
+                if message["type"] == "http.response.start":
+                    statuses.append(("POST", message["status"]))
+                else:
+                    delete = await http.delete("/mcp", headers=headers)
+                    statuses.append(("DELETE", delete.status_code))
+
+            await manager.handle_request(scope, receive, send_then_delete)
+
+        # Unlike the suite's bridge, `ASGITransport` surfaces what the app raises after it has responded.
+        transport = httpx2.ASGITransport(app)
+        with anyio.fail_after(5):
+            await transport.handle_async_request(httpx2.Request("POST", f"{BASE_URL}/mcp", json=body, headers=headers))
+
+    assert statuses == [("POST", 202), ("DELETE", 200)]
+    assert [r.getMessage() for r in caplog.records if r.name.startswith("mcp") and r.levelno >= logging.WARNING] == []
 
 
 @requirement("hosting:session:isolation")
