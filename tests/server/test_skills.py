@@ -378,6 +378,47 @@ async def test_directory_read_rejects_a_trailing_slash_uri() -> None:
     assert exc_info.value.code == INVALID_PARAMS
 
 
+async def test_directory_read_reports_a_handler_that_fails_to_build_its_result_as_internal_error() -> None:
+    """SDK-defined, as for `skills/list`: a `read_directory` handler whose result fails validation while
+    it is built is a server fault, an Internal error, not the caller's Invalid params."""
+
+    async def bad_directory(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
+        return ReadDirectoryResult(resources=[], ttl_ms=-1)
+
+    server = MCPServer(
+        "catalog", extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=bad_directory)]
+    )
+    async with Client(server) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.session.send_request(
+                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), _RawResult
+            )
+    assert exc_info.value.code == INTERNAL_ERROR
+
+
+async def test_directory_read_rejects_a_result_mutated_after_it_is_built() -> None:
+    """SDK-defined, as for `skills/list`: the outbound payload is re-validated, so a handler that mutates
+    its result into an invalid state is an Internal error rather than a non-conformant result on the wire."""
+
+    async def mutating_directory(
+        ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams
+    ) -> ReadDirectoryResult:
+        result = ReadDirectoryResult(resources=[])
+        result.ttl_ms = -1
+        return result
+
+    server = MCPServer(
+        "catalog",
+        extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=mutating_directory)],
+    )
+    async with Client(server) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.session.send_request(
+                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), _RawResult
+            )
+    assert exc_info.value.code == INTERNAL_ERROR
+
+
 async def test_directory_read_rejects_a_handler_result_with_a_grandchild() -> None:
     """SDK-defined: a `read_directory` handler bug (a non-direct child) is a server fault,
     surfaced as an Internal error, not the caller's Invalid params."""
