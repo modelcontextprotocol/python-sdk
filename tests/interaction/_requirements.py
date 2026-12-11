@@ -3725,6 +3725,30 @@ REQUIREMENTS: dict[str, Requirement] = {
         removed_in="2026-07-28",
         note="removed in 2026-07-28 (SEP-2567); session DELETE removed with Mcp-Session-Id, no replacement.",
     ),
+    "client-transport:http:terminate-on-exit": Requirement(
+        source=f"{SPEC_BASE_URL}/basic/transports#session-management",
+        behavior="The client ends its session with DELETE on exit, even after a cancellation or a failed request.",
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2567); session DELETE removed with Mcp-Session-Id, no replacement.",
+    ),
+    "client-transport:http:terminate-no-login": Requirement(
+        source="sdk",
+        behavior="A rejected closing DELETE is reauthorized, except that an already cancelled client opens no login.",
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2567); session DELETE removed with Mcp-Session-Id, no replacement.",
+    ),
+    "client-transport:http:terminate-timeout": Requirement(
+        source="sdk",
+        behavior=(
+            "An already cancelled client abandons its closing DELETE after five seconds. "
+            "On a normal exit the DELETE has no limit of its own and can be cancelled."
+        ),
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2567); session DELETE removed with Mcp-Session-Id, no replacement.",
+    ),
     "client-transport:http:body-derived-headers": Requirement(
         source=f"{SPEC_2026_BASE_URL}/basic/transports#stateless-request-headers",
         behavior=(

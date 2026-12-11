@@ -19,6 +19,9 @@ _SSE_HEADERS = {"Accept": "text/event-stream", "Cache-Control": "no-store"}
 # How many redirects one auth-flow request may follow within its origin (see RedirectAwareAuth).
 _AUTH_REDIRECT_LIMIT = 5
 
+# httpx2 request extension: if the server rejects this request, do not ask a person to log in.
+NO_INTERACTIVE_LOGIN = "mcp.no_interactive_login"
+
 
 class McpHttpClientFactory(Protocol):  # pragma: no branch
     def __call__(  # pragma: no branch
