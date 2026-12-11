@@ -229,11 +229,11 @@ class ResourceTemplate(BaseModel):
             else:
                 result = await anyio.to_thread.run_sync(functools.partial(self.fn, **params))
 
+            # The template function may never have yielded, or may have outlived a cancellation in a worker thread.
+            await anyio.lowlevel.checkpoint()
+
             if isinstance(result, InputRequiredResult):
                 return result
-
-            # The template function can outlive a cancellation, e.g. in a worker thread.
-            await anyio.lowlevel.checkpoint_if_cancelled()
 
             # Async because `FunctionResource.read()` waits for a worker thread to call a sync function.
             async def get_result() -> Any:
