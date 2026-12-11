@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import httpx2
 import jwt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, TokenStorage
 from mcp.client.auth.oauth2 import OAuthContext
@@ -220,12 +220,18 @@ class SignedJWTParameters(BaseModel):
         ```
     """
 
-    issuer: str = Field(description="Issuer for JWT assertions (typically client_id).")
-    subject: str = Field(description="Subject identifier for JWT assertions (typically client_id).")
-    signing_key: str = Field(description="Private key for JWT signing (PEM format).")
-    signing_algorithm: str = Field(default="RS256", description="Algorithm for signing JWT assertions.")
-    lifetime_seconds: int = Field(default=300, description="Lifetime of generated JWT in seconds.")
-    additional_claims: dict[str, Any] | None = Field(default=None, description="Additional claims.")
+    issuer: str
+    """Issuer for JWT assertions (typically client_id)."""
+    subject: str
+    """Subject identifier for JWT assertions (typically client_id)."""
+    signing_key: str
+    """Private key for JWT signing (PEM format)."""
+    signing_algorithm: str = "RS256"
+    """Algorithm for signing JWT assertions."""
+    lifetime_seconds: int = 300
+    """Lifetime of generated JWT in seconds."""
+    additional_claims: dict[str, Any] | None = None
+    """Additional claims."""
 
     def create_assertion_provider(self) -> Callable[[str], Awaitable[str]]:
         """Create an assertion provider callback for use with PrivateKeyJWTOAuthProvider.
