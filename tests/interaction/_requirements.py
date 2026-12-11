@@ -3002,6 +3002,24 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; Cache-Control is an HTTP header.",
     ),
+    "hosting:auth:as:basic-header-only": Requirement(
+        source="issue:#1315",
+        behavior=(
+            "The bundled token and revocation endpoints authenticate a client_secret_basic client from "
+            "the Authorization header alone (RFC 6749 §2.3.1), and refuse it when the secret is wrong."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:revoke-public-client": Requirement(
+        source="issue:#3508",
+        behavior=(
+            "The bundled revocation endpoint accepts a client_id without a secret from a public client, "
+            "but not from a confidential one (RFC 7009 §2.1)."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
     "hosting:auth:as:register-echo": Requirement(
         source="sdk",
         behavior=(

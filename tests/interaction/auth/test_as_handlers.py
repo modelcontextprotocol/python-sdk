@@ -13,16 +13,23 @@ import secrets
 from collections.abc import AsyncIterator
 from urllib.parse import parse_qs, urlsplit
 
+import anyio
 import httpx2
 import pytest
 from inline_snapshot import snapshot
 
 from mcp.server import Server
 from mcp.server.auth.provider import ProviderTokenVerifier
-from mcp.shared.auth import OAuthClientInformationFull
+from mcp.shared.auth import OAuthClientInformationFull, TokenEndpointAuthMethod
 from tests.interaction._connect import mounted_app
 from tests.interaction._requirements import requirement
-from tests.interaction.auth._harness import REDIRECT_URI, auth_settings, oauth_client_metadata
+from tests.interaction.auth._harness import (
+    REDIRECT_URI,
+    InMemoryTokenStorage,
+    auth_settings,
+    connect_with_oauth,
+    oauth_client_metadata,
+)
 from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
 
 pytestmark = pytest.mark.anyio
@@ -32,7 +39,7 @@ pytestmark = pytest.mark.anyio
 async def as_app() -> AsyncIterator[tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider]]:
     """Co-host the SDK's authorization-server routes and yield a raw httpx2 client against them."""
     provider = InMemoryAuthorizationServerProvider()
-    settings = auth_settings()
+    settings = auth_settings(revocation_enabled=True)
     async with mounted_app(
         Server("guarded"),
         auth=settings,
@@ -49,16 +56,22 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-async def _register_client(http: httpx2.AsyncClient) -> OAuthClientInformationFull:
+async def _register_client(
+    http: httpx2.AsyncClient, auth_method: TokenEndpointAuthMethod | None = None
+) -> OAuthClientInformationFull:
     """Dynamically register a client and return its full credentials."""
-    response = await http.post("/register", content=oauth_client_metadata().model_dump_json())
+    metadata = oauth_client_metadata()
+    metadata.token_endpoint_auth_method = auth_method
+    response = await http.post("/register", content=metadata.model_dump_json())
     assert response.status_code == 201
     return OAuthClientInformationFull.model_validate_json(response.content)
 
 
-async def _mint_code(http: httpx2.AsyncClient) -> tuple[OAuthClientInformationFull, str, str]:
+async def _mint_code(
+    http: httpx2.AsyncClient, auth_method: TokenEndpointAuthMethod | None = None
+) -> tuple[OAuthClientInformationFull, str, str]:
     """Register a client, complete a valid authorize step, and return (client_info, code, verifier)."""
-    client_info = await _register_client(http)
+    client_info = await _register_client(http, auth_method)
     assert client_info.client_id is not None
     verifier, challenge = _pkce_pair()
     response = await http.get(
@@ -330,3 +343,86 @@ async def test_a_non_loopback_http_redirect_uri_is_accepted_at_registration(
     info = OAuthClientInformationFull.model_validate_json(response.content)
     assert [str(u) for u in (info.redirect_uris or [])] == ["http://evil.example/callback"]
     assert info.client_id in provider.clients
+
+
+@requirement("hosting:auth:as:basic-header-only")
+async def test_a_basic_header_alone_authenticates_code_exchange_refresh_and_revocation(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+) -> None:
+    """A `client_secret_basic` client needs no credentials in the body (RFC 6749 §2.3.1).
+
+    Raw HTTP, because the SDK's own client repeats `client_id` in the body.
+    """
+    http, provider = as_app
+    client_info, code, verifier = await _mint_code(http, "client_secret_basic")
+    assert client_info.client_secret is not None
+    http.auth = httpx2.BasicAuth(client_info.client_id, client_info.client_secret)
+
+    form = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier, "redirect_uri": REDIRECT_URI}
+    issued = await http.post("/token", data=form)
+    assert issued.status_code == 200
+
+    form = {"grant_type": "refresh_token", "refresh_token": issued.json()["refresh_token"]}
+    refreshed = await http.post("/token", data=form)
+    assert refreshed.status_code == 200
+    token = refreshed.json()["access_token"]
+    assert token in provider.access_tokens
+
+    revoked = await http.post("/revoke", data={"token": token})
+    assert revoked.status_code == 200
+    assert token not in provider.access_tokens
+
+
+@requirement("hosting:auth:as:basic-header-only")
+async def test_a_basic_header_with_the_wrong_secret_is_rejected_with_invalid_client(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+) -> None:
+    """Naming a client in the Basic header does not authenticate it (RFC 6749 §3.2.1)."""
+    http, _ = as_app
+    client_info, code, verifier = await _mint_code(http, "client_secret_basic")
+    form = {"grant_type": "authorization_code", "code": code, "code_verifier": verifier, "redirect_uri": REDIRECT_URI}
+
+    response = await http.post("/token", data=form, auth=httpx2.BasicAuth(client_info.client_id, "wrong"))
+
+    assert response.status_code == 401
+    assert response.json() == snapshot({"error": "invalid_client", "error_description": "Invalid client_secret"})
+
+
+@requirement("hosting:auth:as:revoke-public-client")
+@pytest.mark.parametrize(
+    ("auth_method", "status", "body", "still_valid"),
+    [
+        pytest.param("none", 200, "", False, id="public"),
+        pytest.param(
+            "client_secret_post",
+            401,
+            snapshot('{"error":"unauthorized_client","error_description":"Client secret is required"}'),
+            True,
+            id="confidential",
+        ),
+    ],
+)
+async def test_only_a_public_client_can_revoke_its_token_without_a_secret(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+    auth_method: TokenEndpointAuthMethod,
+    status: int,
+    body: str,
+    still_valid: bool,
+) -> None:
+    """Revocation checks credentials only for a confidential client (RFC 7009 §2.1).
+
+    A real `Client` logs in; the revocation is raw HTTP because the SDK's client has no call for it.
+    """
+    http, provider = as_app
+    client_info = await _register_client(http, auth_method)
+    storage = InMemoryTokenStorage(client_info=client_info)
+    with anyio.fail_after(5):
+        async with connect_with_oauth(Server("guarded"), provider=provider, storage=storage):
+            assert storage.tokens is not None
+            token = storage.tokens.access_token
+
+    response = await http.post("/revoke", data={"client_id": client_info.client_id, "token": token})
+
+    assert response.status_code == status
+    assert response.text == body
+    assert (token in provider.access_tokens) is still_valid

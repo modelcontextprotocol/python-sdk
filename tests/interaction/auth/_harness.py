@@ -183,6 +183,7 @@ def auth_settings(
     valid_scopes: Sequence[str] | None = None,
     identity_assertion_enabled: bool = False,
     validate_token_resource: bool = False,
+    revocation_enabled: bool = False,
 ) -> AuthSettings:
     """Build `AuthSettings` for the co-hosted authorization + resource server.
 
@@ -208,7 +209,7 @@ def auth_settings(
         client_registration_options=ClientRegistrationOptions(
             enabled=True, valid_scopes=valid, default_scopes=required
         ),
-        revocation_options=RevocationOptions(enabled=False),
+        revocation_options=RevocationOptions(enabled=revocation_enabled),
         identity_assertion_enabled=identity_assertion_enabled,
     )
 
