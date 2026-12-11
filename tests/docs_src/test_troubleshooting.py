@@ -11,10 +11,12 @@ from mcp_types import (
     INVALID_PARAMS,
     INVALID_REQUEST,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
+    ElicitationCapability,
     ElicitRequestParams,
     ElicitResult,
     ErrorData,
     TextContent,
+    UrlElicitationCapability,
 )
 from pydantic import Field
 
@@ -294,12 +296,34 @@ async def test_the_resolver_form_without_a_callback_names_the_missing_capability
     )
 
 
+async def test_the_resolver_form_tells_a_url_only_client_that_form_mode_is_missing() -> None:
+    """The `-32021` entry: a callback does not cover forms when `elicitation_capabilities` says URLs only."""
+    url_only = ElicitationCapability(url=UrlElicitationCapability())
+    async with Client(tutorial007.mcp, elicitation_callback=_confirm, elicitation_capabilities=url_only) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("book_table", {"date": "Friday"})
+    assert exc_info.value.code == MISSING_REQUIRED_CLIENT_CAPABILITY
+    assert exc_info.value.data == snapshot({"requiredCapabilities": {"elicitation": {"form": {}}}})
+
+
 async def test_a_legacy_ctx_elicit_without_a_callback_says_elicitation_not_supported() -> None:
     """The `Elicitation not supported` entry: no `elicitation_callback` means nobody to ask."""
     async with Client(tutorial006.mcp, mode="legacy") as client:
         with pytest.raises(MCPError) as exc_info:
             await client.call_tool("book_table", {"date": "Friday"})
     assert exc_info.value.error == ErrorData(code=INVALID_REQUEST, message="Elicitation not supported")
+
+
+async def test_a_legacy_ctx_elicit_to_a_url_only_client_names_the_unsupported_mode() -> None:
+    """The `Elicitation mode ... not supported` entry: the client has a callback, but did not declare this mode."""
+    url_only = ElicitationCapability(url=UrlElicitationCapability())
+    async with Client(
+        tutorial006.mcp, mode="legacy", elicitation_callback=_confirm, elicitation_capabilities=url_only
+    ) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("book_table", {"date": "Friday"})
+    assert exc_info.value.code == INVALID_PARAMS
+    assert exc_info.value.message == snapshot("Elicitation mode 'form' not supported")
 
 
 async def test_ctx_elicit_over_stateless_http_has_no_back_channel() -> None:

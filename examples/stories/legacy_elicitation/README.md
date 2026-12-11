@@ -53,9 +53,6 @@ uv run python -m stories.legacy_elicitation.client --http --legacy --server serv
 - **Context paths.** `ctx.elicit` / `ctx.elicit_url` and the 2-hop
   `ctx.request_context.session.send_elicit_complete` are interim; a later
   release will shorten these.
-- **No per-mode opt-in.** Supplying any `elicitation_callback` advertises both
-  form and url support; there is currently no way to advertise form-only from
-  `Client`.
 - **Throw-style URL elicitation** (`raise UrlElicitationRequiredError([...])` →
   wire `-32042`) is the stateless-transport alternative to `ctx.elicit_url`;
   see `tests/interaction/lowlevel/test_elicitation.py` and the `error_handling`

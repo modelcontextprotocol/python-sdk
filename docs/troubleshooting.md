@@ -308,7 +308,7 @@ Serve it in place of the Weather server and call `book_table` from a client that
 }
 ```
 
-Pass `elicitation_callback=` to `Client(...)`. Registering the callback *is* the capability declaration; there is no second switch:
+Pass `elicitation_callback=` to `Client(...)`. Registering the callback *is* the capability declaration, and it covers forms unless your `elicitation_capabilities=` says URLs only:
 
 ```python
 async def main() -> None:
@@ -332,6 +332,12 @@ async def main() -> None:
 The same gap as `Client did not declare the form elicitation capability ...`, spelled by the paths that don't check up front: the server needed an elicitation answered, and the connected client registered no `elicitation_callback`.
 
 You see this one from `ctx.elicit()` on a legacy connection, and on any connection at all from a returned multi-round-trip question (**[Multi-round-trip requests](handlers/multi-round-trip.md)**) that reaches a client with no callback to answer it. The fix is identical: pass `elicitation_callback=` to `Client(...)`. There is no version of "the user wasn't asked" that your tool receives as a `decline`; a client that cannot be asked is a failed call, so design your tools for it.
+
+## `MCPError: Elicitation mode 'url' not supported`
+
+The server asked in a mode that the client's `elicitation_capabilities=` leaves out. For a form, the message is `MCPError: Elicitation mode 'form' not supported`.
+
+If your callback can handle both modes, remove that argument. **[Client callbacks](client/callbacks.md#declare-only-one-elicitation-mode)** shows what it declares.
 
 ## `MCPError: Cannot send 'elicitation/create': this transport context has no back-channel for server-initiated requests.`
 

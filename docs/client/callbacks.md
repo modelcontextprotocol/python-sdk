@@ -78,7 +78,7 @@ When a client connects it declares its `capabilities`, the mirror image of the s
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | none of them | `{}` |
 
-Sampling sub-capabilities are the one refinement: pass `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` alongside `sampling_callback` when your sampler handles the `tools` / `tool_choice` parameters. Servers must see `sampling.tools` declared before they can send them.
+Sampling has sub-capabilities: pass `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` alongside `sampling_callback` when your sampler handles the `tools` / `tool_choice` parameters. Servers must see `sampling.tools` declared before they can send them.
 
 `logging_callback` and `message_handler` are not in the table. They handle notifications, and notifications need no capability.
 
@@ -110,6 +110,22 @@ Pass all three callbacks and you get `['elicitation', 'sampling', 'roots']`. Pas
     That is a protocol error (`-32600`, *invalid request*), not a tool error: there is nothing for
     the model to read and retry. It's why `client_features` is worth having: a well-behaved server
     checks before it asks.
+
+### Declare only one elicitation mode
+
+Maybe your client can show a form but has no way to open a URL. Say so with `elicitation_capabilities`:
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+Now the client declares `"elicitation": {"form": {}}`. For URLs only, use `url=UrlElicitationCapability()` in place of `form=`.
+
+If a server asks in the other mode anyway, your callback doesn't run. The SDK refuses the request for you, with `-32602` (*invalid params*):
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## The deprecated pair
 

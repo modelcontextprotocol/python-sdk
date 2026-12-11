@@ -179,12 +179,12 @@ REQUIREMENTS: dict[str, Requirement] = {
         divergence=Divergence(
             note=(
                 "The client does not check its own declared capabilities before sending notifications or "
-                "serving callbacks; nothing prevents a caller from violating the spec's MUST."
+                "serving callbacks (elicitation modes aside); nothing prevents a caller from violating the spec's MUST."
             ),
         ),
         deferred=(
             "Not implemented in the SDK: the client does not check its own declared capabilities before "
-            "sending notifications or serving callbacks."
+            "sending notifications or serving callbacks (elicitation modes aside)."
         ),
     ),
     "lifecycle:capability:server-not-advertised": Requirement(
@@ -1803,14 +1803,18 @@ REQUIREMENTS: dict[str, Requirement] = {
     # ═══════════════════════════════════════════════════════════════════════════
     # Elicitation (server → client)
     # ═══════════════════════════════════════════════════════════════════════════
+    "elicitation:capability:configured-modes": Requirement(
+        source="sdk",
+        behavior=(
+            "A client with an elicitation callback declares and answers the modes in elicitation_capabilities, "
+            "form and url by default. Without a callback the option has no effect."
+        ),
+        arm_exclusions=(ArmExclusion(reason="requires-session", transport="streamable-http-stateless"),),
+    ),
     "elicitation:capability:empty-is-form": Requirement(
         source=f"{SPEC_BASE_URL}/client/elicitation#capabilities",
         behavior="A client advertising an empty elicitation capability accepts form-mode elicitation requests.",
-        deferred=(
-            "Not implemented in the SDK: a Client with an elicitation callback always declares explicit "
-            "form and url sub-capabilities, so an empty elicitation capability cannot be produced through "
-            "the public API."
-        ),
+        arm_exclusions=(ArmExclusion(reason="server-initiated-request", transport="streamable-http-stateless"),),
     ),
     "elicitation:capability:mode-mismatch": Requirement(
         source=f"{SPEC_BASE_URL}/client/elicitation#error-handling",
@@ -1818,10 +1822,8 @@ REQUIREMENTS: dict[str, Requirement] = {
             "The client answers elicitation requests for a mode it did not advertise with JSON-RPC error "
             "-32602 (Invalid params)."
         ),
-        deferred=(
-            "Not implemented in the SDK: a client cannot be configured form-only or url-only, so the "
-            "per-mode mismatch error cannot arise (see elicitation:url:not-supported)."
-        ),
+        note="At 2026-07-28 there is no request to answer, so the SDK raises the same error to the caller.",
+        arm_exclusions=(ArmExclusion(reason="server-initiated-request", transport="streamable-http-stateless"),),
     ),
     "elicitation:capability:server-respects-mode": Requirement(
         source=f"{SPEC_BASE_URL}/client/elicitation#capabilities",
@@ -2032,10 +2034,7 @@ REQUIREMENTS: dict[str, Requirement] = {
             "A URL-mode elicitation to a client that declared only form-mode support is rejected with an "
             "Invalid params error."
         ),
-        deferred=(
-            "Not implemented in the SDK: a Client with an elicitation callback always declares both the "
-            "form and url sub-capabilities, so a form-only client cannot be constructed."
-        ),
+        arm_exclusions=(ArmExclusion(reason="server-initiated-request", transport="streamable-http-stateless"),),
     ),
     "elicitation:url:required-error": Requirement(
         source=f"{SPEC_BASE_URL}/client/elicitation#url-elicitation-required-error",
