@@ -219,7 +219,7 @@ class StreamableHTTPTransport:
                     return True
                 await read_stream_writer.send(exc)
                 return False
-        else:  # pragma: no cover
+        else:
             logger.warning(f"Unknown SSE event: {sse.event}")
             return False
 
@@ -602,6 +602,7 @@ class StreamableHTTPTransport:
                 # Track for potential further reconnection
                 reconnect_last_event_id: str = last_event_id
                 reconnect_retry_ms = retry_interval_ms
+                received_data = False
 
                 async for sse in event_source:
                     if sse.id:  # pragma: no branch
@@ -619,9 +620,13 @@ class StreamableHTTPTransport:
                         await event_source.response.aclose()
                         return
 
-                # Stream ended again without response - reconnect again (reset attempt counter)
+                    if sse.event == "message" and sse.data:
+                        received_data = True
+
+                # Only a reconnect that delivered message data earns a fresh budget (#2393).
+                next_attempt = 0 if received_data else attempt + 1
                 logger.info("SSE stream disconnected, reconnecting...")
-                await self._handle_reconnection(ctx, reconnect_last_event_id, reconnect_retry_ms, 0)
+                await self._handle_reconnection(ctx, reconnect_last_event_id, reconnect_retry_ms, next_attempt)
         except httpx2.SSEError as exc:
             if is_sse_response:
                 await self._resolve_abandoned_request(
