@@ -1,11 +1,11 @@
 import json
 import logging
 from dataclasses import dataclass
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, TypedDict, assert_type
 
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from mcp_types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from mcp.server.context import LifespanContextT, RequestT
@@ -934,3 +934,25 @@ def test_tool_schemas_keep_only_titles_set_explicitly():
             "type": "object",
         }
     )
+
+
+@pytest.mark.anyio
+async def test_only_a_converted_tool_result_is_typed_as_a_protocol_result() -> None:
+    """SDK-defined: `convert_result=True` returns a protocol result and is typed as one, while the
+    function's own value stays `Any`. Pyright enforces the `assert_type` calls."""
+
+    def answer() -> int:
+        return 42
+
+    manager = ToolManager()
+    tool = manager.add_tool(answer)
+
+    from_tool = await tool.run({}, Context(), convert_result=True)
+    from_manager = await manager.call_tool("answer", {}, Context(), convert_result=True)
+
+    assert_type(from_tool, CallToolResult | InputRequiredResult)
+    assert_type(from_manager, CallToolResult | InputRequiredResult)
+    assert from_tool == snapshot(CallToolResult(content=[TextContent(text="42")], structured_content={"result": 42}))
+    assert from_manager == from_tool
+    assert assert_type(await tool.run({}, Context()), Any) == 42
+    assert assert_type(await manager.call_tool("answer", {}, Context()), Any) == 42

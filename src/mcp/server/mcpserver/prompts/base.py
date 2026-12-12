@@ -115,6 +115,8 @@ class Prompt(BaseModel):
         - A sequence of any of the above
         - An InputRequiredResult (passed through unchanged; the 2026-07-28
           multi-round-trip flow — read `ctx.input_responses` on the retry)
+
+        An `async def` function is awaited. An awaitable returned by a plain `def` is not.
         """
         func_name = name or fn.__name__
 

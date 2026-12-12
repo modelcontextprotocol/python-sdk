@@ -682,6 +682,20 @@ class MCPServer(Generic[LifespanResultT]):
         Context type annotation. The context provides access to MCP capabilities like
         logging, progress reporting, and resource access.
 
+        What the function returns becomes the result's `content`:
+
+        - A `str` becomes a text block.
+        - An `Image` or `Audio` becomes an image or audio block.
+        - A content block is used as it is.
+        - A `list` or `tuple` is flattened, and each item is converted by these rules.
+        - `None` adds no content.
+        - Anything else (a number, `bool`, `dict`, `BaseModel`, dataclass, ...) becomes a
+          text block of JSON, using `str()` for types that have no JSON form.
+
+        A structured tool also sends the value as `structured_content`. Return a
+        `CallToolResult` to build the whole result yourself, or an `InputRequiredResult`
+        to ask the client for more input.
+
         Args:
             name: Optional name for the tool (defaults to function name)
             title: Optional human-readable title for the tool
