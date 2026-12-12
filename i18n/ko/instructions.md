@@ -31,8 +31,8 @@ register for the whole page.
   wrong even when each sentence is correct on its own.
 - A question in body prose is not an exception: it becomes a 합쇼체
   statement, usually a -다면 condition. "Targeting a pre-GA host that still
-  reads the deprecated flat key? Merge it yourself." → 지원 중단 예정인 평면
-  키를 여전히 읽는 GA 이전 호스트를 대상으로 한다면 직접 병합하세요. — not
+  reads the deprecated flat key? Merge it yourself." → 대상 호스트가 GA 이전
+  버전이라 지원 중단 예정인 평면 키를 아직 읽는다면 직접 병합하세요. — not
   …대상으로 하나요?
 - The shared rules keep the strength of a requirement; in Korean each level
   has a fixed ending: must → -해야 합니다, must not → -해서는 안 됩니다,
@@ -100,7 +100,9 @@ Translate the information, not the joke.
 - The source's "honest" asides ("Two honest differences", "One honest
   caveat", "to be honest") introduce a limitation, not a confession: write
   차이가 두 가지 있습니다, 한 가지 주의할 점이 있습니다, 다만. Never 솔직한, 숨김없이 or
-  솔직히 말하면.
+  솔직히 말하면. Used as an adjective, "honest" means correct or accurate:
+  "the honest configuration" → 올바른 설정; "keep X honest" → X를 정확하게
+  유지하다.
 - Exclamation marks: keep one only where the English is genuinely
   emphatic; a routine sentence ends with 온점 even if the source ends in "!".
 - Emoji: the source's only emoji are two ✨ closing payoff lines, and they
@@ -172,12 +174,12 @@ glossary does not pin:
 ## 6. Provisional note
 
 A native Korean speaker compared 45 of the 52 generated pages with the
-English (#3732); the 7 `advanced/` pages were reviewed separately (#3995),
-which added the -다면 and clause-splitting rules in §1 and §2 and the
+English (#3732); the 7 generated `advanced/` pages were reviewed separately
+(#3995), which added the -다면 and clause-splitting rules in §1 and §2 and the
 figurative-phrase and "honest" rules in §3. The #3732 review added the
-requirement-strength, heading and -ㅂ시다 rules in §1 and the 사양부터 rule in
-§4. Glossary entries either review changed or added are marked "Native
-review (#3732)" or "Native review (#3995)". Every other decision is still
+requirement-strength, heading and -ㅂ시다 rules in §1 and the 사양부터 rule in §4.
+Glossary entries either review changed or added are marked "Native review
+(#3732)" or "Native review (#3995)". Every other decision is still
 provisional pending native review. To propose a change, edit this file (or
 `glossary.json`) in a pull request — never edit the generated pages under
 `pages/`.
