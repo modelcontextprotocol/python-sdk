@@ -153,11 +153,12 @@ async def test_a_cancelled_client_abandons_a_slow_delete_after_five_seconds(capl
     server = MCPServer("sessions")
 
     start = anyio.current_time()
-    async with mounted_app(server, json_response=True, on_request=delay_delete) as (http, _):
-        with anyio.CancelScope() as scope:
-            async with client_via_http(http) as client:  # pragma: no branch
-                await client.list_tools()
-                scope.cancel()
+    with anyio.fail_after(120):  # virtual seconds, so the guard has to outlast the delay
+        async with mounted_app(server, json_response=True, on_request=delay_delete) as (http, _):
+            with anyio.CancelScope() as scope:  # pragma: no branch
+                async with client_via_http(http) as client:  # pragma: no branch
+                    await client.list_tools()
+                    scope.cancel()
 
     assert anyio.current_time() == start + 5
     assert scope.cancelled_caught
@@ -173,8 +174,9 @@ async def test_a_normal_exit_waits_for_a_slow_delete() -> None:
     server = MCPServer("sessions")
 
     app = mounted_app(server, json_response=True, on_request=delay_delete, on_response=deletes.record)
-    async with app as (http, _), client_via_http(http) as client:
-        await client.list_tools()
+    with anyio.fail_after(120):  # virtual seconds, so the guard has to outlast the delay
+        async with app as (http, _), client_via_http(http) as client:
+            await client.list_tools()
 
     assert deletes.statuses == [200]
 
