@@ -198,6 +198,24 @@ The annotation promises `WeatherData`. The upstream response stopped sending `hu
 
 Returning a plain `dict` from a `-> WeatherData` tool is fine, by the way. That's exactly what `json.loads` produced. Validation is on the value, not on the Python type.
 
+### NaN and infinity
+
+JSON has no way to write `nan` or `inf`, so in `structured_content` they are sent as `null`.
+
+The server doesn't catch this, because both are valid Python floats. But the schema for a plain `float` doesn't allow `null`, so a client that checks the result rejects it. This SDK's `Client` raises a `RuntimeError`.
+
+If a number can be undefined, declare it `float | None`:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+Ask for Reykjavik and the call succeeds:
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## Opting out
 
 Sometimes the return annotation is for your type checker, not for the protocol. Pass `structured_output=False` and the tool is text-only:
