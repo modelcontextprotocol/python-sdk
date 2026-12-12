@@ -228,7 +228,7 @@
     {
       "source": "envelope (the `_meta` envelope, the whole envelope)",
       "target": "블록",
-      "note": "Where the English names `_meta`: \"the `_meta` envelope\" / \"the per-request `_meta` envelope\" → `_meta` 블록 / 요청별 `_meta` 블록, matching \"the `_meta` block\" elsewhere in the source. Without `_meta` in the English, do not add the code span: \"the whole envelope is yours\" → 결과 메시지 전체를 직접 다룹니다; \"per-request-envelope versions\" → 요청별 메타데이터 방식의 버전. Not 봉투 or 래퍼 here. The cryptography terms are different and keep their standard renderings: \"envelope encryption\" → 봉투 암호화; a \"sealed envelope\" carrying a token → 봉인된 토큰. Native review (#3995)."
+      "note": "Where the English names `_meta`: \"the `_meta` envelope\" / \"the per-request `_meta` envelope\" → `_meta` 블록 / 요청별 `_meta` 블록, matching \"the `_meta` block\" elsewhere in the source. Without `_meta` in the English, do not add the code span: \"the whole envelope is yours\" → 결과 메시지 전체를 직접 다룹니다; \"per-request-envelope versions\" → 요청별 메타데이터 방식의 버전. Not 봉투 or 래퍼 here. The cryptography senses are different terms: \"envelope encryption\" stays 봉투 암호화, and a \"sealed envelope\" (the multi-round-trip request-state token) follows whatever rendering \"seal\" uses. Native review (#3995)."
     },
     {
       "source": "Completions (the MCP primitive)",
