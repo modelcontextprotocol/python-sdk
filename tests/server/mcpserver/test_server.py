@@ -1584,6 +1584,45 @@ class TestServerPrompts:
             assert exc_info.value.message == snapshot("Missing required arguments: {'name'}")
 
 
+async def test_direct_get_prompt_raises_value_error_for_an_unknown_name():
+    """SDK-defined: only the `prompts/get` handler turns an unknown name into a protocol error."""
+    mcp = MCPServer()
+
+    with pytest.raises(ValueError) as exc_info:
+        await mcp.get_prompt("unknown")
+
+    assert str(exc_info.value) == snapshot("Unknown prompt: unknown")
+
+
+async def test_direct_get_prompt_raises_value_error_for_a_missing_argument():
+    """SDK-defined: only the `prompts/get` handler turns a missing argument into a protocol error."""
+    mcp = MCPServer()
+
+    @mcp.prompt()
+    def greet(name: str) -> str:
+        raise NotImplementedError
+
+    with pytest.raises(ValueError) as exc_info:
+        await mcp.get_prompt("greet")
+
+    assert str(exc_info.value) == snapshot("Missing required arguments: {'name'}")
+
+
+async def test_prompt_that_gets_an_unknown_prompt_fails_with_an_internal_error():
+    """SDK-defined: the client's own params were valid, so the server's bad lookup is not `INVALID_PARAMS`."""
+    mcp = MCPServer()
+
+    @mcp.prompt()
+    async def outer() -> str:
+        return str(await mcp.get_prompt("unknown"))
+
+    async with Client(mcp) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.get_prompt("outer")
+        assert exc_info.value.code == INTERNAL_ERROR
+        assert exc_info.value.message == snapshot("Internal server error")
+
+
 async def test_resource_decorator_rfc6570_reserved_expansion():
     # Regression: old regex-based param extraction couldn't see `path`
     # in `{+path}` and failed with a confusing mismatch error.
