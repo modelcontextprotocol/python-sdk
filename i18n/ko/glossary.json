@@ -202,6 +202,36 @@
       "avoid": ["서버 시작 요청"]
     },
     {
+      "source": "advertise",
+      "target": "알리다",
+      "note": "Telling the other side what is supported or available: \"the value advertised at `capabilities.extensions[...]`\" → `capabilities.extensions[...]`에 알리는 값; \"advertises no change notifications\" → 변경 알림을 지원한다고 알리지 않습니다; a schema \"advertised but never applied\" → 클라이언트에 알리기만 하고 적용하지 않습니다. Not 광고하다, which reads as marketing. Native review (#3995).",
+      "avoid": ["광고"]
+    },
+    {
+      "source": "claim (a method, a result shape)",
+      "target": "맡다",
+      "note": "Taking over handling of a method or a `tools/call` result shape: \"it can claim extra result shapes\" → 추가 결과 형식을 맡을 수 있습니다; \"One method you cannot claim\" → 맡을 수 없는 메서드가 하나 있습니다. The extension API names `claims()`, `ResultClaim`, `ClaimContext` and `allow_claimed` stay Latin in code font; a noun \"claim\" that means one of these objects is `ResultClaim`. Not 클레임하다 or 차지하다. Claims in a token (JWT or OAuth) are a different term and stay 클레임. Native review (#3995).",
+      "avoid": ["클레임하", "클레임된"]
+    },
+    {
+      "source": "stamp (identity stamp, to stamp)",
+      "target": "신원 정보",
+      "note": "The `serverInfo` entry the SDK adds under `_meta` on 2026-era results: \"the server's identity stamp\" / \"the `serverInfo` `_meta` stamp\" → 서버의 신원 정보 / `_meta`의 `serverInfo` 신원 정보, one rendering on every page. The verb \"stamp X on every frame\" → 모든 프레임에 X를 붙이다; \"stamping\" as a task → 식별자 붙이기. The example extension name `Stamps` and `com.example/stamps` stay Latin. Not 도장 or 스탬프. Native review (#3995).",
+      "avoid": ["도장", "신원 스탬프"]
+    },
+    {
+      "source": "serve (a method, a request, over HTTP)",
+      "target": "처리하다",
+      "note": "Render by what is served: a method or request → 처리하다 (\"serves any method\" → 어떤 메서드든 처리합니다); a server or app over a transport → 실행하다 (\"Serve it over HTTP\" → HTTP로 실행하세요); a result from a cache → 반환하다 (\"served from the cache\" → 캐시에서 반환됩니다). Not 서비스하다. Native review (#3995).",
+      "avoid": ["서비스하다", "서비스합니다", "서비스하세요"]
+    },
+    {
+      "source": "envelope (`_meta` envelope, the whole envelope)",
+      "target": "`_meta` 래퍼",
+      "note": "The `_meta` envelope of a request or result → `_meta` 래퍼; \"the whole envelope is yours\" (the result as sent, `_meta` included) → 결과 메시지 전체를 직접 다룹니다. Not 봉투, which Korean readers take literally. Native review (#3995).",
+      "avoid": ["봉투"]
+    },
+    {
       "source": "Completions (the MCP primitive)",
       "target": "자동 완성",
       "note": "The argument-completion primitive and the title of its page; the same rendering in link text pointing to that page. `completion/complete` stays code. Native review (#3732)."

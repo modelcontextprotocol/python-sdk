@@ -29,6 +29,11 @@ register for the whole page.
   "Your server" is 서버 or, when the contrast matters, 작성한 서버.
 - One page, one register. Mixing -습니다 with -어요, or -세요 with -십시오, is
   wrong even when each sentence is correct on its own.
+- A question in body prose is not an exception: it becomes a 합쇼체
+  statement, usually a -다면 condition. "Targeting a pre-GA host that still
+  reads the deprecated flat key? Merge it yourself." → 지원 중단 예정인 평면
+  키를 여전히 읽는 GA 이전 호스트를 대상으로 한다면 직접 병합하세요. — not
+  …대상으로 하나요?
 - The shared rules keep the strength of a requirement; in Korean each level
   has a fixed ending: must → -해야 합니다, must not → -해서는 안 됩니다,
   should → -하는 것이 좋습니다, should not → -하지 않는 것이 좋습니다,
@@ -58,7 +63,11 @@ guided by a colleague, not lectured by a manual.
   - mark plurals sparingly: Korean rarely needs -들 ("the tools" → 도구);
   - no honorific inflation: 살펴보시면 ✗ → 살펴보면 ✓ (-세요 endings are the
     only place -시- appears);
-  - do not overuse -에 대해 / -에 대하여 where a plain object particle works.
+  - do not overuse -에 대해 / -에 대하여 where a plain object particle works;
+  - do not pile several clauses in front of one noun; split the sentence
+    instead: "Each of these is one idea you now have the vocabulary for;
+    each has its own page." → 아래 항목은 모두 지금까지 익힌 용어로 이해할 수
+    있는 개념입니다. 개념마다 별도의 페이지가 있습니다.
 
 Example — English: "A **host** is the LLM application: Claude, an IDE, an
 agent runtime. It's the thing the user is talking to."
@@ -81,6 +90,17 @@ Translate the information, not the joke.
   확인하세요.; "That's the whole API." / "That's the whole protocol." → 이것이
   API의 전부입니다. / 프로토콜은 이것이 전부입니다.; "That's it. It's just Python."
   → 이게 전부입니다. 평범한 Python일 뿐입니다.
+- Figurative phrases become the plain fact they stand for: "a tool with a
+  face" → 화면이 있는 도구 (not 얼굴을 가진 도구); "fire-and-forget
+  notifications" → 응답을 기다리지 않는 알림; "the whole surface is
+  provisional" → 이 API 전체가 잠정적입니다; "a client is the proof" →
+  클라이언트로 확인할 수 있습니다; "two quiet rules" → 눈에 잘 띄지 않는 규칙
+  두 가지; "goes quiet with a warning" → 경고만 남기고 무시됩니다; "in
+  increasing order of how much you should hesitate" → 부담이 적은 것부터.
+- The source's "honest" asides ("Two honest differences", "One honest
+  caveat", "to be honest") introduce a limitation, not a confession: write
+  차이가 두 가지 있습니다, 한 가지 주의할 점이 있습니다, 다만. Never 솔직한, 숨김없이 or
+  솔직히 말하면.
 - Exclamation marks: keep one only where the English is genuinely
   emphatic; a routine sentence ends with 온점 even if the source ends in "!".
 - Emoji: the source's only emoji are two ✨ closing payoff lines, and they
@@ -152,9 +172,12 @@ glossary does not pin:
 ## 6. Provisional note
 
 A native Korean speaker compared 45 of the 52 generated pages with the
-English (#3732; `advanced/` was not covered). That review added the
+English (#3732); the 7 `advanced/` pages were reviewed separately (#3995),
+which added the -다면 and clause-splitting rules in §1 and §2 and the
+figurative-phrase and "honest" rules in §3. The #3732 review added the
 requirement-strength, heading and -ㅂ시다 rules in §1 and the 사양부터 rule in
-§4, and the glossary entries it changed or added are marked "Native review
-(#3732)". Every other decision is still provisional pending native review.
-To propose a change, edit this file (or `glossary.json`) in a pull request
-— never edit the generated pages under `pages/`.
+§4. Glossary entries either review changed or added are marked "Native
+review (#3732)" or "Native review (#3995)". Every other decision is still
+provisional pending native review. To propose a change, edit this file (or
+`glossary.json`) in a pull request — never edit the generated pages under
+`pages/`.
