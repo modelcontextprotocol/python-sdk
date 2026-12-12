@@ -79,6 +79,7 @@ from mcp.server.mcpserver.exceptions import (
     UnexpectedToolError,
 )
 from mcp.server.mcpserver.prompts import Prompt, PromptManager
+from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
 from mcp.server.mcpserver.resources import (
     DEFAULT_RESOURCE_SECURITY,
     FunctionResource,
@@ -511,7 +512,10 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: GetPromptRequestParams
     ) -> GetPromptResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
-        return await self.get_prompt(params.name, params.arguments, context)
+        try:
+            return await self.get_prompt(params.name, params.arguments, context)
+        except InvalidPromptParamsError as err:
+            raise MCPError(code=INVALID_PARAMS, message=str(err)) from err
 
     async def list_tools(self) -> list[MCPTool]:
         """List all available tools."""
@@ -1368,16 +1372,15 @@ class MCPServer(Generic[LifespanResultT]):
         carrying the echoed opaque state.
 
         Raises:
-            MCPError: If the prompt name is unknown or a required argument is missing,
-                with code `INVALID_PARAMS`, or if the prompt function raises it.
-            ValueError: If rendering fails.
+            ValueError: If the prompt name is unknown, required arguments are missing, or rendering fails.
+            MCPError: If the prompt function raises it.
         """
         if context is None:
             context = Context(mcp_server=self, subscriptions=self._subscriptions)
         try:
             prompt = self._prompt_manager.get_prompt(name)
             if not prompt:
-                raise MCPError(code=INVALID_PARAMS, message=f"Unknown prompt: {name}")
+                raise InvalidPromptParamsError(f"Unknown prompt: {name}")
 
             rendered = await prompt.render(arguments, context)
             if isinstance(rendered, InputRequiredResult):
@@ -1387,7 +1390,7 @@ class MCPServer(Generic[LifespanResultT]):
                 description=prompt.description,
                 messages=pydantic_core.to_jsonable_python(rendered),
             )
-        except MCPError:
+        except (InvalidPromptParamsError, MCPError):
             raise
         except Exception as e:
             # Not logged here: the dispatcher boundary logs it once.
