@@ -18,10 +18,11 @@ from mcp_types import CallToolResult, ContentBlock, EmbeddedResource, InputRequi
 from pydantic import BaseModel, Field, ValidationError
 from typing_extensions import ReadOnly
 
-from mcp import MCPDeprecationWarning
-from mcp.server.mcpserver import Audio, Image
+from mcp import Client, MCPDeprecationWarning
+from mcp.server.mcpserver import Audio, Image, MCPServer
 from mcp.server.mcpserver.exceptions import InvalidSignature
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata, func_metadata
+from tests._stamp import unstamped
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -1077,13 +1078,42 @@ def test_a_bare_list_inside_a_union_keeps_its_schema():
     )
 
 
+@pytest.mark.anyio
+async def test_a_bare_dict_tool_returns_int_keys_and_arbitrary_values_as_text() -> None:
+    """SDK-defined: a bare dict publishes no schema, so a result that `dict[str, Any]` would reject succeeds."""
+    server = MCPServer("test")
+
+    @server.tool()
+    def failures() -> dict:
+        return {404: LookupError("no such page")}
+
+    async with Client(server) as client:
+        [tool] = (await client.list_tools()).tools
+        result = await client.call_tool("failures")
+
+    assert unstamped(result) == snapshot(
+        CallToolResult(
+            content=[
+                TextContent(
+                    text="""\
+{
+  "404": "no such page"
+}\
+"""
+                )
+            ],
+        )
+    )
+    assert tool.output_schema is None
+
+
 def _returns_bare_dict() -> dict:
     return {"id": 1}
 
 
-def test_a_bare_dict_is_structured_like_dict_str_any():
+def test_structured_output_true_treats_a_bare_dict_like_dict_str_any():
     """SDK-defined: a bare dict is a JSON object already, so it gets an object schema and is not wrapped."""
-    meta = func_metadata(_returns_bare_dict)
+    meta = func_metadata(_returns_bare_dict, structured_output=True)
 
     assert meta.output_schema == snapshot({"additionalProperties": True, "type": "object"})
     assert meta.convert_result(_returns_bare_dict()) == snapshot(
@@ -1111,9 +1141,15 @@ def _returns_bare_frozenset() -> frozenset:
 
 
 @pytest.mark.parametrize("tool", [_returns_bare_set, _returns_bare_frozenset])
-def test_a_bare_set_is_wrapped(tool: Callable[..., Any]):
-    """SDK-defined: a bare set/frozenset is wrapped like its parameterized form; it cannot hold content blocks."""
-    meta = func_metadata(tool)
+def test_a_bare_set_yields_no_output_schema(tool: Callable[..., Any]) -> None:
+    """SDK-defined: a bare set/frozenset may hold values with no JSON form, so auto-detection derives no schema."""
+    assert func_metadata(tool).output_schema is None
+
+
+@pytest.mark.parametrize("tool", [_returns_bare_set, _returns_bare_frozenset])
+def test_structured_output_true_wraps_a_bare_set(tool: Callable[..., Any]):
+    """SDK-defined: the explicit flag wraps a bare set/frozenset like its parameterized form."""
+    meta = func_metadata(tool, structured_output=True)
 
     assert meta.output_schema == snapshot(
         {
