@@ -178,8 +178,8 @@ English (#3732); the 7 generated `advanced/` pages were reviewed separately
 (#3995), which added the -다면 and clause-splitting rules in §1 and §2 and the
 figurative-phrase and "honest" rules in §3. The #3732 review added the
 requirement-strength, heading and -ㅂ시다 rules in §1 and the 사양부터 rule in §4.
-Glossary entries either review changed or added are marked "Native review
-(#3732)" or "Native review (#3995)". Every other decision is still
+Glossary entries changed or added in either review are marked "Native
+review (#3732)" or "Native review (#3995)". Every other decision is still
 provisional pending native review. To propose a change, edit this file (or
 `glossary.json`) in a pull request — never edit the generated pages under
 `pages/`.
