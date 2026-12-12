@@ -135,6 +135,14 @@ This holds for any `httpx2.AsyncClient` you pass in: its `follow_redirects` sett
     That is fixed on the server (**[Deploy & scale](../run/deploy.md#behind-a-tls-terminating-proxy)**),
     or by using the exact `https://…/` URL the message suggests.
 
+### Ending the session
+
+On protocol versions before `2026-07-28`, a server can keep a session for your client. Leaving the `async with` block ends it with a `DELETE` request.
+
+That happens even when a cancel scope such as `anyio.fail_after()` interrupts the block. In that case, the client waits at most 5 seconds for the server to answer.
+
+To skip the request and leave the session open, pass `terminate_on_close=False` to `streamable_http_client`.
+
 ## stdio
 
 A **stdio** server is a subprocess. The client launches it, writes JSON-RPC to its stdin and reads JSON-RPC from its stdout. It is how a desktop host runs a server on your machine: a host *is* this code plus a UI, and **[Connect to a real host](../get-started/real-host.md)** is the same relationship seen from the host's side, as a config file.

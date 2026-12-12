@@ -4,11 +4,13 @@ from __future__ import annotations as _annotations
 
 import contextlib
 import logging
+import math
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import anyio
+import anyio.lowlevel
 import httpx2
 from anyio.abc import TaskGroup
 from httpx2 import EventSource, ServerSentEvent
@@ -35,6 +37,7 @@ from mcp.shared._compat import resync_tracer
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream, create_context_streams
 from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._httpx_utils import (
+    NO_INTERACTIVE_LOGIN,
     create_mcp_http_client,
     redirect_location,
     request_within_origin,
@@ -61,6 +64,8 @@ LAST_EVENT_ID = "last-event-id"
 DEFAULT_RECONNECTION_DELAY_MS = 1000  # 1 second fallback when server doesn't provide retry
 MAX_RECONNECTION_ATTEMPTS = 2  # Max retry attempts before giving up
 DEFAULT_MAX_SSE_EVENT_SIZE = 1024 * 1024
+
+_TERMINATION_GRACE_SECONDS = 5
 
 
 class StreamableHTTPError(Exception):
@@ -721,20 +726,33 @@ class StreamableHTTPTransport:
             logger.exception("Error in post_writer")
 
     async def terminate_session(self, client: httpx2.AsyncClient) -> None:
-        """Terminate the session by sending a DELETE request."""
+        """Terminate the session by sending a DELETE request.
+
+        Inside an already cancelled scope the request is still sent, but it is abandoned after
+        5 seconds and does not start an interactive OAuth login.
+        """
         if not self.session_id:
             return  # pragma: no cover
 
+        cancelled = anyio.current_effective_deadline() == -math.inf
         try:
             headers = self._prepare_headers()
-            response = await request_within_origin(client, "DELETE", self.url, headers=headers)
+            with anyio.fail_after(_TERMINATION_GRACE_SECONDS if cancelled else None, shield=cancelled):
+                response = await request_within_origin(
+                    client, "DELETE", self.url, headers=headers, extensions={NO_INTERACTIVE_LOGIN: cancelled}
+                )
 
             if response.status_code == 405:
                 logger.debug("Server does not allow session termination")
             elif response.status_code not in (200, 204):
                 logger.warning(f"Session termination failed: {response.status_code}")
-        except Exception as exc:  # pragma: no cover
+        except TimeoutError:
+            logger.warning("Session termination timed out")
+        except Exception as exc:
             logger.warning(f"Session termination failed: {exc}")
+
+        # Raise what the shield held back: on asyncio, the rest of the transport's exit may not.
+        await anyio.lowlevel.checkpoint_if_cancelled()
 
 
 @asynccontextmanager
@@ -760,6 +778,7 @@ async def streamable_http_client(
             client's `follow_redirects` setting is not consulted; the SDK's OAuth providers apply the
             same rule to the requests they make.
         terminate_on_close: If True, send a DELETE request to terminate the session when the context exits.
+            Inside an already cancelled scope the request is still sent, and is abandoned after 5 seconds.
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
             JSON responses are not affected.
 

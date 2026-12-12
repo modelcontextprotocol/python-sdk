@@ -43,7 +43,7 @@ from mcp.client.auth.utils import (
     validate_authorization_response_iss,
     validate_metadata_issuer,
 )
-from mcp.shared._httpx_utils import RedirectAwareAuth, redirect_note
+from mcp.shared._httpx_utils import NO_INTERACTIVE_LOGIN, RedirectAwareAuth, redirect_note
 from mcp.shared._request_clock import waiting_on_a_person
 from mcp.shared.auth import (
     AuthorizationCodeResult,
@@ -648,6 +648,10 @@ class OAuthClientProvider(RedirectAwareAuth):
                 self._add_auth_header(request)
 
             response = yield request
+
+            # Machine-to-machine providers have no redirect handler, so they can still get a new token.
+            if request.extensions.get(NO_INTERACTIVE_LOGIN) and self.context.redirect_handler is not None:
+                return
 
             step_up = (
                 response.status_code == 403 and extract_field_from_www_auth(response, "error") == "insufficient_scope"
