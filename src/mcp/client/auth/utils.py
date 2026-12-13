@@ -332,7 +332,7 @@ def is_valid_client_metadata_url(url: str | None) -> bool:
         return False
     try:
         parsed = urlparse(url)
-        return parsed.scheme == "https" and parsed.path not in ("", "/")
+        return parsed.scheme == "https" and bool(parsed.hostname) and parsed.path not in ("", "/")
     except Exception:
         return False
 

@@ -2358,8 +2358,13 @@ class TestCIMD:
             ("https://example.com/client-metadata.json", True),
             ("https://example.com/path/to/client", True),
             ("https://example.com:8443/client", True),
+            ("https://[::1]/client", True),
             # Invalid URLs - HTTP (not HTTPS)
             ("http://example.com/client", False),
+            # Invalid URLs - missing host
+            ("https:///client", False),
+            ("https:client", False),
+            ("https://:443/client", False),
             # Invalid URLs - root path
             ("https://example.com", False),
             ("https://example.com/", False),
