@@ -106,6 +106,8 @@ class FallbackProcess:
 
         self.stdin = FileWriteStream(cast(BinaryIO, stdin)) if stdin else None
         self.stdout = FileReadStream(cast(BinaryIO, stdout)) if stdout else None
+        stderr = popen_obj.stderr
+        self.stderr = FileReadStream(cast(BinaryIO, stderr)) if stderr else None
 
     async def wait(self) -> int:
         """Waits for exit by polling the Popen.
@@ -144,6 +146,17 @@ class FallbackProcess:
 ServerProcess: TypeAlias = Process | FallbackProcess
 
 
+def _errlog_has_fileno(errlog: TextIO | None) -> bool:
+    """Whether the errlog can be handed to the child process as its stderr sink."""
+    if errlog is None:
+        return False
+    try:
+        errlog.fileno()
+        return True
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 async def create_windows_process(
     command: str,
     args: list[str],
@@ -167,13 +180,15 @@ async def create_windows_process(
         OSError: The process could not be started.
     """
 
+    pipeline_stderr = not _errlog_has_fileno(errlog)
+
     async def spawn(creationflags: int) -> Process | FallbackProcess:
         try:
             return await anyio.open_process(
                 [command, *args],
                 env=env,
                 creationflags=creationflags,
-                stderr=errlog,
+                stderr=subprocess.PIPE if pipeline_stderr else errlog,
                 cwd=cwd,
             )
         except NotImplementedError:
@@ -216,7 +231,7 @@ async def _create_windows_fallback_process(
         [command, *args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=errlog,
+        stderr=subprocess.PIPE if not _errlog_has_fileno(errlog) else errlog,
         env=env,
         cwd=cwd,
         bufsize=0,  # Unbuffered output
