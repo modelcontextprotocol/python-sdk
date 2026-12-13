@@ -8,7 +8,6 @@ with every wait bounded, so a cancelled caller can neither leak a live server
 process nor hang on one.
 """
 
-import io
 import logging
 import os
 import subprocess
@@ -43,17 +42,23 @@ logger = logging.getLogger(__name__)
 DEFAULT_INHERITED_ENV_VARS = (
     [
         "APPDATA",
+        "COMSPEC",
         "HOMEDRIVE",
         "HOMEPATH",
         "LOCALAPPDATA",
         "PATH",
         "PATHEXT",
         "PROCESSOR_ARCHITECTURE",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
         "SYSTEMDRIVE",
         "SYSTEMROOT",
         "TEMP",
         "USERNAME",
         "USERPROFILE",
+        "WINDIR",
     ]
     if sys.platform == "win32"
     else ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"]
@@ -101,7 +106,7 @@ class StdioServerParameters(BaseModel):
     """Command line arguments to pass to the executable."""
 
     env: dict[str, str] | None = None
-    """Extra environment variables, merged over get_default_environment()."""
+    """Extra environment variables, merged over get_default_environment(). Names ignore case on Windows."""
 
     cwd: str | Path | None = None
     """The working directory to use when spawning the process."""
@@ -132,7 +137,7 @@ async def stdio_client(
     process = await _create_platform_compatible_process(
         command=command,
         args=server.args,
-        env=get_default_environment() | (server.env or {}),
+        env=_get_server_environment(server.env or {}),
         errlog=errlog,
         cwd=server.cwd,
     )
@@ -153,10 +158,13 @@ async def stdio_client(
             async with read_stream_writer:
                 try:
                     # One line at a time; no read-ahead while a delivery is blocked.
-                    buffer = ""
+                    pending: list[str] = []
                     async for chunk in stdout:
-                        lines = (buffer + chunk).split("\n")
-                        buffer = lines.pop()
+                        pending.append(chunk)
+                        if "\n" not in chunk:
+                            continue  # joining on every chunk would take quadratic time on a long line
+                        *lines, rest = "".join(pending).split("\n")
+                        pending = [rest]
                         for line in lines:
                             try:
                                 await read_stream_writer.send(_parse_line(line))
@@ -346,12 +354,20 @@ async def _get_executable_command(command: str) -> str:
         return command
 
 
+def _get_server_environment(overrides: dict[str, str]) -> dict[str, str]:
+    """Merges overrides over the defaults; on Windows a name's last entry wins, whatever its case."""
+    normalize = str.upper if sys.platform == "win32" else str
+    entries = [*get_default_environment().items(), *overrides.items()]
+    last_entries = {normalize(name): (name, value) for name, value in entries}
+    return dict(last_entries.values())
+
+
 def _errlog_has_fileno(errlog: TextIO) -> bool:
     """Whether the errlog can be handed to the child process as its stderr sink."""
     try:
         errlog.fileno()
         return True
-    except (AttributeError, OSError, ValueError, io.UnsupportedOperation):
+    except (AttributeError, OSError, ValueError):
         return False
 
 
@@ -368,7 +384,7 @@ async def _create_platform_compatible_process(
     """
     pipeline_stderr = not _errlog_has_fileno(errlog)
     if sys.platform == "win32":  # pragma: no cover
-        return await create_windows_process(command, args, env, errlog, cwd, pipeline_stderr)
+        return await create_windows_process(command, args, env, errlog, cwd)
     else:  # pragma: lax no cover
         return await anyio.open_process(
             [command, *args],
