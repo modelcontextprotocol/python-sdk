@@ -427,6 +427,7 @@ class ClientSession:
         extensions: dict[str, dict[str, Any]] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
         notification_bindings: Sequence[NotificationBinding[Any]] | None = None,
+        validate_tool_results: bool = True,
         dispatcher: Dispatcher[Any] | None = None,
     ) -> None:
         self._session_read_timeout_seconds = read_timeout_seconds
@@ -447,6 +448,7 @@ class ClientSession:
         self._logging_callback = logging_callback or _default_logging_callback
         self._log_level: types.LoggingLevel | None = log_level
         self._message_handler = message_handler or _default_message_handler
+        self._validate_tool_results = validate_tool_results
         self._tool_output_schemas: dict[str, dict[str, Any] | None] = {}
         # Compiled output-schema validators, derived from `_tool_output_schemas` and owned by
         # `_absorb_tool_listing`, which evicts a tool's entry whenever its schema changes.
@@ -1093,6 +1095,9 @@ class ClientSession:
         The annotations are read from the tool's last `list_tools` entry, so list
         the tool before calling it to enable header emission.
 
+        A successful result is checked with `validate_tool_result`, unless the session
+        was created with `validate_tool_results=False`.
+
         Args:
             name: The name of the tool to call.
             arguments: Arguments to pass to the tool.
@@ -1129,7 +1134,7 @@ class ClientSession:
             progress_callback=progress_callback,
         )
 
-        if isinstance(result, types.CallToolResult) and not result.is_error:
+        if self._validate_tool_results and isinstance(result, types.CallToolResult) and not result.is_error:
             await self.validate_tool_result(name, result)
 
         # The input_required arm stays first; a claimed shape is terminal for the multi-round-trip driver.
