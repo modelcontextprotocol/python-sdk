@@ -40,6 +40,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from mcp.server._malformed import check_request_id, recover_request_id
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream, create_context_streams
 from mcp.shared._stream_protocols import ReadStream, WriteStream
@@ -383,6 +384,8 @@ class StreamableHTTPServerTransport:
         status_code: HTTPStatus,
         error_code: int = INVALID_REQUEST,
         headers: dict[str, str] | None = None,
+        *,
+        request_id: RequestId | None = None,
     ) -> Response:
         """Create an error response with a simple string message."""
         response_headers = {"Content-Type": CONTENT_TYPE_JSON}
@@ -395,7 +398,7 @@ class StreamableHTTPServerTransport:
         # Return a properly formatted JSON error response
         error_response = JSONRPCError(
             jsonrpc="2.0",
-            id=None,
+            id=request_id,
             error=ErrorData(code=error_code, message=error_message),
         )
 
@@ -586,16 +589,22 @@ class StreamableHTTPServerTransport:
                 raw_message = pydantic_core.from_json(body)
             except ValueError:
                 logger.debug("POST body is not JSON", exc_info=True)
-                response = self._create_error_response("Parse error", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
+                response = self._create_error_response(
+                    "Parse error", HTTPStatus.BAD_REQUEST, PARSE_ERROR, request_id=recover_request_id(body)
+                )
                 await response(scope, receive, send)
                 return
 
             try:
                 message = jsonrpc_message_adapter.validate_python(raw_message, by_name=False)
+                check_request_id(message, body)
             except ValidationError:
                 logger.debug("POST body is not a JSON-RPC message", exc_info=True)
                 response = self._create_error_response(
-                    "Body must be a single JSON-RPC message", HTTPStatus.BAD_REQUEST, INVALID_REQUEST
+                    "Body must be a single JSON-RPC message",
+                    HTTPStatus.BAD_REQUEST,
+                    INVALID_REQUEST,
+                    request_id=recover_request_id(body),
                 )
                 await response(scope, receive, send)
                 return
