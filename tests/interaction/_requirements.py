@@ -4129,6 +4129,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:token-endpoint-auth-method:basic-retry": Requirement(
+        source="issue:#3138",
+        behavior=(
+            "A token request that carries both HTTP Basic and a client_id form field, and is answered with "
+            "400 invalid_request, is sent once more without that field."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:token-provenance": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#token-handling",
         behavior=(

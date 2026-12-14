@@ -19,7 +19,7 @@ import httpx2
 from mcp_types.version import is_version_at_least
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from mcp.client.auth._token_request import token_request_headers
+from mcp.client.auth._token_request import raise_if_retry_failed, retry_without_client_id, token_request_headers
 from mcp.client.auth.exceptions import OAuthFlowError, OAuthRegistrationError, OAuthTokenError
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
@@ -639,6 +639,8 @@ class OAuthClientProvider(RedirectAwareAuth):
                 # Try to refresh token
                 refresh_request = await self._refresh_token()
                 refresh_response = yield refresh_request
+                if retry := await retry_without_client_id(refresh_request, refresh_response):
+                    refresh_response = yield retry
 
                 if not await self._handle_refresh_response(refresh_response):
                     # Refresh failed, need full re-authentication
@@ -811,7 +813,12 @@ class OAuthClientProvider(RedirectAwareAuth):
                             await self.context.storage.set_client_info(client_information)
 
                     # Step 5: Perform authorization and complete token exchange
-                    token_response = yield await self._perform_authorization()
+                    token_request = await self._perform_authorization()
+                    token_response = yield token_request
+                    if retry := await retry_without_client_id(token_request, token_response):
+                        retry_response = yield retry
+                        await raise_if_retry_failed(token_response, retry_response)
+                        token_response = retry_response
                     await self._handle_token_response(token_response)
                 except Exception:
                     logger.exception("OAuth flow error")
