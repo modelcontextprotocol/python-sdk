@@ -46,7 +46,6 @@ oauth = OAuthClientProvider(
     client_metadata=OAuthClientMetadata(
         client_name="Bookshop Agent",
         redirect_uris=[AnyUrl("http://localhost:3030/callback")],
-        scope="user",
     ),
     storage=InMemoryTokenStorage(),
     redirect_handler=open_browser,

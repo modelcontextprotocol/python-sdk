@@ -19,6 +19,7 @@ from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
+from mcp import MCPDeprecationWarning
 from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, ProtectedResourceMetadata
@@ -102,7 +103,7 @@ async def test_prm_discovery_falls_back_from_path_well_known_to_root_on_404() ->
     server = Server("guarded", on_list_tools=list_tools)
 
     prm = ProtectedResourceMetadata(
-        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(BASE_URL)]
+        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(BASE_URL)], scopes_supported=["mcp"]
     )
     app_shim = shim(
         not_found=frozenset({PRM_PATH_SUFFIXED}),
@@ -137,7 +138,8 @@ async def test_when_every_prm_probe_fails_the_client_discovers_as_metadata_at_th
     server = Server("guarded", on_list_tools=list_tools)
     app_shim = shim(not_found=frozenset({PRM_PATH_SUFFIXED, PRM_ROOT}))
 
-    with anyio.fail_after(5):
+    # With no PRM to name scopes, the client also takes the deprecated fallback to the authorization server's list.
+    with anyio.fail_after(5), pytest.warns(MCPDeprecationWarning):
         async with connect_with_oauth(server, provider=provider, app_shim=app_shim, on_request=on_request) as (
             client,
             _,
@@ -330,7 +332,9 @@ async def test_as_metadata_discovery_falls_back_through_the_spec_endpoint_order(
     server = Server("guarded", on_list_tools=list_tools)
 
     prm = ProtectedResourceMetadata(
-        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(authorization_server)]
+        resource=AnyHttpUrl(f"{BASE_URL}/mcp"),
+        authorization_servers=[AnyHttpUrl(authorization_server)],
+        scopes_supported=["mcp"],
     )
     app_shim = shim(
         not_found=not_found,

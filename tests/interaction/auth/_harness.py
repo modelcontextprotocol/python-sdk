@@ -441,8 +441,8 @@ async def connect_with_oauth(
 
     `auth`: supply a pre-built `httpx2.Auth` (such as `ClientCredentialsOAuthProvider`) to use
     instead of constructing the default `OAuthClientProvider`; in that case `storage`,
-    `client_metadata`, `client_metadata_url`, and `headless` are unused (the yielded
-    `HeadlessOAuth` is never invoked and its `authorize_url` stays None).
+    `client_metadata` and `client_metadata_url` are unused, and `headless` is invoked only if
+    `auth` was built with its handlers.
     """
     settings = settings if settings is not None else auth_settings()
     storage = storage if storage is not None else InMemoryTokenStorage()
