@@ -76,7 +76,7 @@ from mcp.server.subscriptions import (
     ToolsListChanged,
 )
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.shared.exceptions import MCPError
+from mcp.shared.exceptions import MCPDeprecationWarning, MCPError
 from mcp.shared.uri_template import InvalidUriTemplate
 
 pytestmark = pytest.mark.anyio
@@ -104,7 +104,8 @@ class TestServer:
 
     def test_dependencies(self):
         """Dependencies list is read by `mcp install` / `mcp dev` CLI commands."""
-        mcp = MCPServer("test", dependencies=["pandas", "numpy"])
+        with pytest.warns(MCPDeprecationWarning):
+            mcp = MCPServer("test", dependencies=["pandas", "numpy"])
         assert mcp.dependencies == ["pandas", "numpy"]
         assert mcp.settings.dependencies == ["pandas", "numpy"]
 

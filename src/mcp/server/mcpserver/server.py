@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import inspect
+import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Generic, Literal, TypeVar, cast, overload
@@ -101,7 +102,7 @@ from mcp.server.streamable_http_manager import (
 )
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, SubscriptionBus
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
-from mcp.shared.exceptions import MCPError
+from mcp.shared.exceptions import MCPDeprecationWarning, MCPError
 from mcp.shared.uri_template import UriTemplate
 
 logger = get_logger(__name__)
@@ -129,7 +130,7 @@ class Settings(BaseModel, Generic[LifespanResultT]):
     warn_on_duplicate_prompts: bool
 
     dependencies: list[str]
-    """List of dependencies to install in the server environment. Used by the `mcp install` and `mcp dev` CLI."""
+    """Packages that `mcp dev` and `mcp install` add to the server's environment. Deprecated, and removed in 3.0."""
 
     lifespan: Callable[[MCPServer[LifespanResultT]], AbstractAsyncContextManager[LifespanResultT]] | None
     """An async context manager that will be called when the server is started."""
@@ -211,6 +212,13 @@ class MCPServer(Generic[LifespanResultT]):
             auth=auth,
         )
         self.dependencies = self.settings.dependencies
+        if dependencies is not None:
+            warnings.warn(
+                "`MCPServer(dependencies=...)` is deprecated and will be removed in 3.0. Distribute your server "
+                "as a package, or pass its dependencies to `mcp dev` or `mcp install` using `--with`.",
+                MCPDeprecationWarning,
+                stacklevel=2,
+            )
 
         self._tool_manager = ToolManager(tools=tools, warn_on_duplicate_tools=self.settings.warn_on_duplicate_tools)
         self._resource_manager = ResourceManager(
