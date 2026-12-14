@@ -319,6 +319,7 @@ def func_metadata(
             - TypedDict - used directly
             - Dataclasses and other annotated classes - converted to Pydantic models
             - Generic types (list, dict, Union, etc.) - wrapped in a model with a 'result' field
+            - A bare dict, list, tuple, set or frozenset - unstructured unless structured_output=True
             - Content blocks (TextContent, EmbeddedResource, ...), Image and Audio, bare or inside a
                 list, tuple or union - unstructured when auto-detecting; structured_output=True bypasses
                 this rule (a content block then publishes its own schema; Image/Audio have none and raise)
@@ -447,11 +448,15 @@ def func_metadata(
     else:
         original_annotation = effective_annotation
 
-    if structured_output is None and (return_type_expr in (list, tuple) or _returns_content(return_type_expr)):
+    if structured_output is None and return_type_expr in (dict, list, tuple, set, frozenset):
+        # A bare collection says nothing about what it holds: non-`str` keys or arbitrary objects, which
+        # render as text but fail as structured output, or content blocks, which would be sent twice.
+        return FuncMetadata(arg_model=arguments_model)
+
+    if structured_output is None and _returns_content(return_type_expr):
         # Content blocks and the Image/Audio helpers are what the model reads, not data for the
         # application: a derived schema would advertise the block's own model as output_schema (and,
         # unless the tool builds its own CallToolResult, echo every block into structured_content).
-        # A bare list/tuple says nothing about its items, so it may hold blocks too.
         # structured_output=True still forces one.
         return FuncMetadata(arg_model=arguments_model)
 

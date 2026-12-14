@@ -26,7 +26,7 @@ from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
-from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata
 from tests.interaction._connect import BASE_URL
@@ -41,9 +41,11 @@ from tests.interaction.auth._harness import (
     connect_with_oauth,
     first_challenge_shim,
     metadata_body,
+    oauth_client_metadata,
     record_requests,
     shim,
     shimmed_app,
+    step_up_shim,
 )
 from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
 
@@ -169,7 +171,8 @@ async def test_the_code_verifier_on_the_token_request_hashes_to_the_code_challen
 
 
 @requirement("client-auth:state:verify")
-async def test_a_mismatched_state_on_the_callback_aborts_the_flow() -> None:
+@pytest.mark.parametrize("state", ["wrong-state", "café"], ids=["ascii", "non-ascii"])
+async def test_a_mismatched_state_on_the_callback_aborts_the_flow(state: str) -> None:
     """A callback whose state does not match the value sent on /authorize raises and stops the flow.
 
     The auth flow runs inside the streamable-HTTP client's task group, so the `OAuthFlowError`
@@ -179,7 +182,7 @@ async def test_a_mismatched_state_on_the_callback_aborts_the_flow() -> None:
     """
     provider = InMemoryAuthorizationServerProvider()
     server = Server("guarded", on_list_tools=list_tools)
-    headless = HeadlessOAuth(state_override="wrong-state")
+    headless = HeadlessOAuth(state_override=state)
 
     with anyio.fail_after(5):
         with pytest.RaisesGroup(
@@ -188,6 +191,70 @@ async def test_a_mismatched_state_on_the_callback_aborts_the_flow() -> None:
             # Entering the connect raises during the OAuth handshake (inside `Client.__aenter__`),
             # so an `async with` body would be unreachable; entering explicitly avoids dead code.
             await connect_with_oauth(server, provider=provider, headless=headless).__aenter__()
+
+
+@requirement("client-auth:state:custom")
+async def test_each_authorization_uses_a_new_state_from_generate_state() -> None:
+    """SDK-defined: the first sign-in and a step-up each get their own value, which survives URL encoding."""
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    states = ["tenant=acme&nonce=a+b/c==", "café.second-nonce"]
+    unused = iter(states)
+
+    async def generate_state() -> str:
+        return next(unused)
+
+    headless = HeadlessOAuth()
+    auth = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=InMemoryTokenStorage(),
+        redirect_handler=headless.redirect_handler,
+        callback_handler=headless.callback_handler,
+        generate_state=generate_state,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server,
+            provider=provider,
+            auth=auth,
+            headless=headless,
+            app_shim=step_up_shim('Bearer error="insufficient_scope", scope="mcp"'),
+        ) as (client, _):
+            await client.list_tools()
+
+    assert [authorize_params(url)["state"] for url in headless.authorize_urls] == states
+    assert len(provider.access_tokens) == 2
+
+
+@requirement("client-auth:state:custom")
+async def test_a_callback_that_does_not_match_the_generated_state_aborts_the_flow() -> None:
+    """SDK-defined: supplying the state leaves checking it with the SDK, so the code is never exchanged."""
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+
+    async def generate_state() -> str:
+        return "acme.nonce"
+
+    headless = HeadlessOAuth(state_override="acme.forged")
+    auth = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=InMemoryTokenStorage(),
+        redirect_handler=headless.redirect_handler,
+        callback_handler=headless.callback_handler,
+        generate_state=generate_state,
+    )
+
+    def is_state_mismatch(error: OAuthFlowError) -> bool:
+        return str(error) == snapshot("State parameter mismatch: acme.forged != acme.nonce")
+
+    with anyio.fail_after(5):
+        with pytest.RaisesGroup(pytest.RaisesExc(OAuthFlowError, check=is_state_mismatch), flatten_subgroups=True):
+            await connect_with_oauth(server, provider=provider, auth=auth, headless=headless).__aenter__()
+
+    assert provider.access_tokens == {}
 
 
 @requirement("client-auth:authorization-response:iss-verify")

@@ -1,5 +1,7 @@
 """The Skills extension (`io.modelcontextprotocol/skills`, SEP-2640).
 
+Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
+
 SEP-2640 defines a convention for serving Agent Skills over MCP using the
 Resources primitive: a skill is a directory of files, conventionally exposed
 under the `skill://` scheme, and enumerated and fetched through two required
