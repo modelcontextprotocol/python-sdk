@@ -70,7 +70,7 @@ class ResourceManager:
         meta: dict[str, Any] | None = None,
         security: ResourceSecurity = DEFAULT_RESOURCE_SECURITY,
     ) -> ResourceTemplate:
-        """Add a template from a function."""
+        """Add a template from a function, replacing any existing one with the same URI template."""
         template = ResourceTemplate.from_function(
             fn,
             uri_template=uri_template,
@@ -83,6 +83,8 @@ class ResourceManager:
             meta=meta,
             security=security,
         )
+        if self.warn_on_duplicate_resources and template.uri_template in self._templates:
+            logger.warning(f"Resource template already exists, replacing it: {template.uri_template}")
         self._templates[template.uri_template] = template
         return template
 
