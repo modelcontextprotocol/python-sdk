@@ -110,7 +110,7 @@ def get_client_metadata_scopes(
     # MCP spec scope selection priority:
     #   1. WWW-Authenticate header scope
     #   2. PRM scopes_supported
-    #   3. AS scopes_supported (SDK fallback)
+    #   3. AS scopes_supported (SDK fallback, deprecated: to be removed in 3.0)
     #   4. Omit scope parameter
     if www_authenticate_scope is not None:
         selected_scope = www_authenticate_scope
@@ -437,6 +437,8 @@ async def handle_token_response_scopes(
     try:
         content = await response.aread()
         token_response = OAuthToken.model_validate_json(content)
+        # The binding is the client's own record, never sourced from the wire.
+        token_response.bound_issuer = token_response.bound_client_id = None
         return token_response
     except ValidationError as e:  # pragma: no cover
         raise OAuthTokenError(f"Invalid token response: {e}") from e

@@ -95,6 +95,8 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
         token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"] = "client_secret_basic",
         scope: str | None = None,
         issuer: str | None = None,
+        *,
+        select_scopes: Callable[[list[str]], Awaitable[list[str]]] | None = None,
     ) -> None:
         """Initialize client_credentials OAuth provider.
 
@@ -105,13 +107,16 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
             client_secret: The OAuth client secret.
             token_endpoint_auth_method: Authentication method for token endpoint.
                 Either "client_secret_basic" (default) or "client_secret_post".
-            scope: Optional space-separated list of scopes to request.
+            scope: Optional space-separated list of scopes. It is overwritten when the server
+                answers 401; use `select_scopes` to choose what is requested.
             issuer: The issuer identifier of the authorization server that issued
                 `client_id` and `client_secret`. When set, token requests are only built from
                 discovered authorization server metadata whose `issuer` is exactly this string;
                 otherwise the flow stops with `OAuthFlowError`. Omitting it is deprecated
                 (`MCPDeprecationWarning`) and it will be required in 3.0; until then, whichever
                 authorization server discovery yields is used.
+            select_scopes: Optional callback that chooses the scopes to request, as on
+                `OAuthClientProvider`.
         """
         # Build minimal client_metadata for the base class
         client_metadata = OAuthClientMetadata(
@@ -120,7 +125,7 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
             token_endpoint_auth_method=token_endpoint_auth_method,
             scope=scope,
         )
-        super().__init__(server_url, client_metadata, storage, None, None)
+        super().__init__(server_url, client_metadata, storage, None, None, select_scopes=select_scopes)
         self._issuer = _checked_issuer(issuer)
         # Store client_info to be set during _initialize - no dynamic registration needed
         self._fixed_client_info = OAuthClientInformationFull(
@@ -140,6 +145,9 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
 
     def _select_authorization_server(self, advertised: list[str]) -> str:
         return _preferred_authorization_server(advertised, self._issuer)
+
+    def _check_authorization_server(self) -> None:
+        _require_metadata_for_configured_issuer(self.context, self._issuer)
 
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform client_credentials authorization."""
@@ -334,6 +342,8 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
         assertion_provider: Callable[[str], Awaitable[str]],
         scope: str | None = None,
         issuer: str | None = None,
+        *,
+        select_scopes: Callable[[list[str]], Awaitable[list[str]]] | None = None,
     ) -> None:
         """Initialize private_key_jwt OAuth provider.
 
@@ -346,13 +356,16 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
                 `SignedJWTParameters.create_assertion_provider()` for SDK-signed JWTs,
                 `static_assertion_provider()` for pre-built JWTs, or provide your own
                 callback for workload identity federation.
-            scope: Optional space-separated list of scopes to request.
+            scope: Optional space-separated list of scopes. It is overwritten when the server
+                answers 401; use `select_scopes` to choose what is requested.
             issuer: The issuer identifier of the authorization server `client_id` is
                 registered with. When set, an assertion is only minted, and token requests
                 are only built, once authorization server metadata whose `issuer` is exactly this
                 string has been discovered; otherwise the flow stops with `OAuthFlowError`.
                 Omitting it is deprecated (`MCPDeprecationWarning`) and it will be required in
                 3.0; until then, whichever authorization server discovery yields is used.
+            select_scopes: Optional callback that chooses the scopes to request, as on
+                `OAuthClientProvider`.
         """
         # Build minimal client_metadata for the base class
         client_metadata = OAuthClientMetadata(
@@ -361,7 +374,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             token_endpoint_auth_method="private_key_jwt",
             scope=scope,
         )
-        super().__init__(server_url, client_metadata, storage, None, None)
+        super().__init__(server_url, client_metadata, storage, None, None, select_scopes=select_scopes)
         self._assertion_provider = assertion_provider
         self._issuer = _checked_issuer(issuer)
         # Store client_info to be set during _initialize - no dynamic registration needed
@@ -381,6 +394,9 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
 
     def _select_authorization_server(self, advertised: list[str]) -> str:
         return _preferred_authorization_server(advertised, self._issuer)
+
+    def _check_authorization_server(self) -> None:
+        _require_metadata_for_configured_issuer(self.context, self._issuer)
 
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform client_credentials authorization with private_key_jwt."""

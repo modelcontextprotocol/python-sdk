@@ -65,7 +65,6 @@ async def main():
             redirect_uris=[AnyUrl("http://localhost:3000/callback")],
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],
-            scope="user",
         ),
         storage=InMemoryTokenStorage(),
         redirect_handler=handle_redirect,

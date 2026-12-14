@@ -24,7 +24,7 @@ from mcp_types import (
 )
 
 from mcp import ConnectionClosedError, MCPError, RequestTimeoutError, SessionNotFoundError
-from mcp.server import Server, ServerRequestContext
+from mcp.server import CacheHint, Server, ServerRequestContext
 from tests._stamp import Unstamp
 from tests.interaction._connect import Connect
 from tests.interaction._requirements import requirement
@@ -548,3 +548,42 @@ async def test_call_tool_populates_the_output_schema_cache_via_an_implicit_tools
         CallToolResult(content=[TextContent(text="21 C")], structured_content={"temperature": 21})
     )
     assert unstamped(second) == first
+
+
+@requirement("caching:hints")
+async def test_a_handler_can_override_the_configured_cache_hint(connect: Connect) -> None:
+    """A field set on the result wins, and `cache_hints` fills in the rest. SDK-defined."""
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
+        return ListToolsResult(tools=[], ttl_ms=500)
+
+    server = Server(
+        "hinted", on_list_tools=list_tools, cache_hints={"tools/list": CacheHint(ttl_ms=60_000, scope="public")}
+    )
+
+    async with connect(server) as client:
+        result = await client.list_tools()
+
+    assert (result.ttl_ms, result.cache_scope) == (500, "public")
+
+
+@requirement("client:jsonschema:non-object-output")
+@pytest.mark.parametrize(("json_type", "value"), [("array", [18, 21]), ("string", "sunny"), ("number", 0)])
+async def test_a_tool_can_return_structured_content_that_is_not_an_object(
+    connect: Connect, json_type: str, value: list[int] | str | int
+) -> None:
+    """The value reaches the caller without being wrapped in an object. Spec-mandated."""
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
+        return ListToolsResult(
+            tools=[Tool(name="forecast", input_schema={"type": "object"}, output_schema={"type": json_type})]
+        )
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "forecast"
+        return CallToolResult(content=[], structured_content=value)
+
+    async with connect(Server("weather", on_list_tools=list_tools, on_call_tool=call_tool)) as client:
+        result = await client.call_tool("forecast")
+
+    assert result.structured_content == value
