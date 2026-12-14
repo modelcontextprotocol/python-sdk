@@ -20,6 +20,7 @@ from mcp_types import (
     MISSING_REQUIRED_CLIENT_CAPABILITY,
     AudioContent,
     BlobResourceContents,
+    CallToolRequestParams,
     CallToolResult,
     ClientCapabilities,
     Completion,
@@ -54,7 +55,8 @@ from starlette.routing import Mount, Route
 from typing_extensions import TypedDict
 
 from mcp.client import Client
-from mcp.server.context import ServerRequestContext
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
+from mcp.server.extension import Extension
 from mcp.server.mcpserver import Context, MCPServer, RequestStateSecurity, Resolve, ResourceSecurity
 from mcp.server.mcpserver.exceptions import (
     ResourceError,
@@ -2380,7 +2382,21 @@ async def test_non_object_root_model_is_wrapped_in_result_for_legacy_clients_onl
                 "counts": {"type": "object", "additionalProperties": {"type": "integer"}, "title": "Counts"},
             }
         )
-        assert (await legacy.call_tool("tags")).structured_content == snapshot({"result": ["rain", "wind"]})
+        assert await legacy.call_tool("tags") == snapshot(
+            CallToolResult(
+                content=[
+                    TextContent(
+                        text="""\
+[
+  "rain",
+  "wind"
+]\
+"""
+                    )
+                ],
+                structured_content={"result": ["rain", "wind"]},
+            )
+        )
         assert (await legacy.call_tool("counts")).structured_content == snapshot({"rain": 2})
 
     async with Client(mcp) as modern:
@@ -2469,6 +2485,72 @@ async def test_root_model_tool_removed_while_it_runs_is_still_wrapped_on_legacy_
         result = await client.call_tool("once")
 
     assert result.structured_content == snapshot({"result": 1})
+
+
+async def test_root_model_result_cached_by_an_interceptor_reaches_each_client_in_its_own_shape() -> None:
+    """SDK-defined: interceptors see the unwrapped value, so a result kept from a legacy call suits any client."""
+
+    class Cache(Extension):
+        identifier = "com.example/cache"
+        result: HandlerResult = None
+
+        async def intercept_tool_call(
+            self, params: CallToolRequestParams, ctx: ServerRequestContext[Any, Any], call_next: CallNext
+        ) -> HandlerResult:
+            assert params.name == "tags"
+            if self.result is None:
+                self.result = await call_next(ctx)
+            return self.result
+
+    mcp = MCPServer(extensions=[Cache()])
+
+    @mcp.tool()
+    def tags() -> RootModel[list[str]]:
+        return RootModel[list[str]](["rain"])
+
+    async with Client(mcp, mode="legacy") as legacy:
+        assert (await legacy.call_tool("tags")).structured_content == snapshot({"result": ["rain"]})
+
+    async with Client(mcp) as modern:
+        assert (await modern.call_tool("tags")).structured_content == snapshot(["rain"])
+
+
+@pytest.mark.parametrize(
+    ("replacement", "expected"),
+    [
+        pytest.param(CallToolResult(content=[], structured_content=["rain"]), {"result": ["rain"]}, id="model"),
+        pytest.param(CallToolResult(content=[], structured_content=None), {"result": None}, id="model-null"),
+        pytest.param(CallToolResult(content=[]), None, id="model-unstructured"),
+        pytest.param({"content": [], "structuredContent": ["rain"]}, {"result": ["rain"]}, id="dict"),
+        pytest.param({"content": []}, None, id="dict-unstructured"),
+        pytest.param({"content": [], "structuredContent": {"code": 1}, "isError": True}, {"code": 1}, id="dict-error"),
+    ],
+)
+async def test_root_model_output_replaced_by_an_interceptor_is_wrapped_on_legacy_session(
+    replacement: HandlerResult, expected: dict[str, Any] | None
+) -> None:
+    """SDK-defined: an interceptor's result is wrapped like the tool's own, unless it is an error or unstructured."""
+
+    class Replace(Extension):
+        identifier = "com.example/replace"
+
+        async def intercept_tool_call(
+            self, params: CallToolRequestParams, ctx: ServerRequestContext[Any, Any], call_next: CallNext
+        ) -> HandlerResult:
+            assert params.name == "tags"
+            return replacement
+
+    mcp = MCPServer(extensions=[Replace()])
+
+    @mcp.tool()
+    def tags() -> RootModel[list[str] | None]:
+        raise NotImplementedError
+
+    # Validation would reject the unstructured results, because the tool has an output schema.
+    async with Client(mcp, mode="legacy", validate_tool_results=False) as client:
+        result = await client.call_tool("tags")
+
+    assert result.structured_content == expected
 
 
 async def test_resource_template_input_required_result_on_legacy_session_is_a_serialization_error():

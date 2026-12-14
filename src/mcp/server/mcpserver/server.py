@@ -6,6 +6,7 @@ import base64
 import inspect
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from functools import partial
 from typing import Any, Generic, Literal, TypeGuard, TypeVar, cast, overload
 
 import anyio
@@ -255,7 +256,6 @@ class MCPServer(Generic[LifespanResultT]):
             cache_hints=cache_hints,
             get_tool_input_schema=self._tool_input_schema,
             on_list_tools=self._handle_list_tools,
-            on_call_tool=self._handle_call_tool,
             on_list_resources=self._handle_list_resources,
             on_read_resource=self._handle_read_resource,
             on_list_resource_templates=self._handle_list_resource_templates,
@@ -305,7 +305,7 @@ class MCPServer(Generic[LifespanResultT]):
         self._extensions: list[Extension] = []
         for extension in extensions or ():
             self._apply_extension(extension)
-        self._install_extension_interceptor()
+        self._install_tool_call_handler()
 
     @property
     def name(self) -> str:
@@ -364,7 +364,7 @@ class MCPServer(Generic[LifespanResultT]):
         Registers its tools/resources/methods and advertises its settings under
         `ServerCapabilities.extensions[extension.identifier]`. Extensions are fixed
         at construction, so this is private; the `tools/call` interceptor is
-        composed once afterwards by `_install_extension_interceptor`.
+        composed once afterwards by `_install_tool_call_handler`.
         """
         identifier = getattr(extension, "identifier", None)
         validate_extension_identifier(identifier, owner=type(extension).__name__)
@@ -387,21 +387,36 @@ class MCPServer(Generic[LifespanResultT]):
 
         self._lowlevel_server.extensions[extension.identifier] = extension.settings()
 
-    def _install_extension_interceptor(self) -> None:
-        """Wrap the `tools/call` handler with every extension's interceptor.
+    def _install_tool_call_handler(self) -> None:
+        """Register the `tools/call` handler, wrapped in every extension's interceptor.
 
-        Installed only when at least one extension overrides `intercept_tool_call`,
+        Composed only when at least one extension overrides `intercept_tool_call`,
         so a server with purely additive extensions keeps the bare handler. The
         chain wraps the handler itself, below the runner's outbound envelope
         pass, so a short-circuiting interceptor's result is sieved and stamped
         exactly like a handler result.
         """
+        handler: RequestHandler = self._handle_call_tool
         if any(type(e).intercept_tool_call is not Extension.intercept_tool_call for e in self._extensions):
-            self._lowlevel_server.add_request_handler(
-                "tools/call",
-                CallToolRequestParams,
-                compose_tool_call_handler(self._extensions, self._handle_call_tool),
-            )
+            handler = compose_tool_call_handler(self._extensions, handler)
+        # Outside the interceptors, so they see and return the tool's own shape on every protocol version.
+        handler = partial(self._call_and_wrap_for_legacy, handler)
+        self._lowlevel_server.add_request_handler("tools/call", CallToolRequestParams, handler)
+
+    async def _call_and_wrap_for_legacy(
+        self, handler: RequestHandler, ctx: ServerRequestContext[LifespanResultT], params: CallToolRequestParams
+    ) -> HandlerResult:
+        # Looked up before the call: the tool may be removed while it runs.
+        tool = self._tool_manager.get_tool(params.name)
+        result = await handler(ctx, params)
+        if tool is None or not _needs_result_wrapper(tool.output_schema, ctx.protocol_version):
+            return result
+        if isinstance(result, CallToolResult):
+            if "structured_content" in result.model_fields_set and not result.is_error:
+                return result.model_copy(update={"structured_content": {"result": result.structured_content}})
+        elif isinstance(result, dict) and "structuredContent" in result and not result.get("isError"):
+            return {**result, "structuredContent": {"result": result["structuredContent"]}}
+        return result
 
     @overload
     def run(self, transport: Literal["stdio"] = ...) -> None: ...
@@ -479,11 +494,8 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: CallToolRequestParams
     ) -> CallToolResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
-        # Decided before the call: the tool may be removed while it runs.
-        tool = self._tool_manager.get_tool(params.name)
-        wrap = tool is not None and _needs_result_wrapper(tool.output_schema, ctx.protocol_version)
         try:
-            result = await self.call_tool(params.name, params.arguments or {}, context)
+            return await self.call_tool(params.name, params.arguments or {}, context)
         except MCPError:
             raise
         except Exception as exc:
@@ -498,9 +510,6 @@ class MCPServer(Generic[LifespanResultT]):
             else:
                 logger.exception("Tool %r raised an unexpected exception", params.name)
             return CallToolResult(content=[TextContent(type="text", text=str(exc))], is_error=True)
-        if wrap and isinstance(result, CallToolResult) and not result.is_error:
-            return result.model_copy(update={"structured_content": {"result": result.structured_content}})
-        return result
 
     async def _handle_list_resources(
         self, ctx: ServerRequestContext[LifespanResultT], params: PaginatedRequestParams | None
