@@ -11,10 +11,8 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, PaginatedRequestParams
 from pydantic import AnyUrl
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
-from starlette.types import ASGIApp
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcp.client.auth import OAuthTokenError
 from mcp.client.auth.extensions.client_credentials import ClientCredentialsOAuthProvider
@@ -46,12 +44,24 @@ async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams |
 def reject_client_id_field(app: ASGIApp) -> ASGIApp:
     """Refuse token requests that have a `client_id` field, and pass the rest to the real server."""
 
-    async def dispatch(request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if request.url.path == "/token" and b"client_id=" in await request.body():
-            return JSONResponse({"error": "invalid_request", "error_description": "multiple methods"}, 400)
-        return await call_next(request)
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["path"] != "/token":
+            await app(scope, receive, send)
+            return
 
-    return BaseHTTPMiddleware(app, dispatch)
+        # The streaming bridge delivers the whole request body in one message.
+        message = await receive()
+
+        async def replay() -> Message:
+            return message
+
+        if b"client_id=" in message["body"]:
+            refusal = JSONResponse({"error": "invalid_request", "error_description": "multiple methods"}, 400)
+            await refusal(scope, receive, send)
+        else:
+            await app(scope, replay, send)
+
+    return wrapped
 
 
 def preregister(
