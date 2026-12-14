@@ -170,6 +170,12 @@ The keys must be `str`. A `dict[int, float]` can't be a JSON object, so it falls
 
 Dictionary results use Pydantic's `TypeAdapter` for validation and serialization. If you inspect a tool's `FuncMetadata.output_model`, it holds the dictionary type annotation itself.
 
+## A `RootModel`
+
+A Pydantic `RootModel` is a model, so it isn't wrapped, even when its root is a list, a scalar or a union. Return a `RootModel[list[str]]` and `structured_content` is the list itself: `["rain", "wind"]`.
+
+**[Legacy clients](../run/legacy-clients.md)** only accept an object there, so for them the SDK wraps the schema and the value: `{"result": ["rain", "wind"]}`.
+
 ## Validation
 
 `output_schema` is not documentation. Whatever your function returns is **validated against it** before it leaves the server.

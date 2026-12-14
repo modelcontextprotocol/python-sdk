@@ -6,7 +6,7 @@ import base64
 import inspect
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import Any, Generic, Literal, TypeVar, cast, overload
+from typing import Any, Generic, Literal, TypeGuard, TypeVar, cast, overload
 
 import anyio
 import pydantic_core
@@ -44,6 +44,7 @@ from mcp_types import PromptArgument as MCPPromptArgument
 from mcp_types import Resource as MCPResource
 from mcp_types import ResourceTemplate as MCPResourceTemplate
 from mcp_types import Tool as MCPTool
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from pydantic.networks import AnyUrl
 from starlette.applications import Starlette
@@ -153,6 +154,25 @@ def lifespan_wrapper(
             yield context
 
     return wrap
+
+
+def _needs_result_wrapper(output_schema: dict[str, Any] | None, protocol_version: str) -> TypeGuard[dict[str, Any]]:
+    """Whether this connection must be sent a tool's output schema and structured content inside `result`.
+
+    Before 2026-07-28 structured output has to be an object, and a `RootModel` can be any JSON value.
+    """
+    return (
+        protocol_version not in MODERN_PROTOCOL_VERSIONS
+        and output_schema is not None
+        and output_schema.get("type") != "object"
+    )
+
+
+def _wrap_output_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    inner = dict(schema)
+    # These describe the whole document, and `#/$defs/...` references resolve from its root.
+    root = {key: inner.pop(key) for key in ("$schema", "$id", "$defs") if key in inner}
+    return {**root, "type": "object", "properties": {"result": inner}, "required": ["result"]}
 
 
 class MCPServer(Generic[LifespanResultT]):
@@ -429,7 +449,12 @@ class MCPServer(Generic[LifespanResultT]):
     async def _handle_list_tools(
         self, ctx: ServerRequestContext[LifespanResultT], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        return ListToolsResult(tools=await self.list_tools())
+        tools: list[MCPTool] = []
+        for tool in await self.list_tools():
+            if _needs_result_wrapper(tool.output_schema, ctx.protocol_version):
+                tool = tool.model_copy(update={"output_schema": _wrap_output_schema(tool.output_schema)})
+            tools.append(tool)
+        return ListToolsResult(tools=tools)
 
     def _tool_input_schema(self, name: str) -> dict[str, Any] | None:
         """Called before middleware runs, so it also finds a tool that middleware hides from the caller."""
@@ -440,8 +465,11 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: CallToolRequestParams
     ) -> CallToolResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
+        # Decided before the call: the tool may be removed while it runs.
+        tool = self._tool_manager.get_tool(params.name)
+        wrap = tool is not None and _needs_result_wrapper(tool.output_schema, ctx.protocol_version)
         try:
-            return await self.call_tool(params.name, params.arguments or {}, context)
+            result = await self.call_tool(params.name, params.arguments or {}, context)
         except MCPError:
             raise
         except Exception as exc:
@@ -456,6 +484,9 @@ class MCPServer(Generic[LifespanResultT]):
             else:
                 logger.exception("Tool %r raised an unexpected exception", params.name)
             return CallToolResult(content=[TextContent(type="text", text=str(exc))], is_error=True)
+        if wrap and isinstance(result, CallToolResult) and not result.is_error:
+            return result.model_copy(update={"structured_content": {"result": result.structured_content}})
+        return result
 
     async def _handle_list_resources(
         self, ctx: ServerRequestContext[LifespanResultT], params: PaginatedRequestParams | None
