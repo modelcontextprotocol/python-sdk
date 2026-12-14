@@ -20,6 +20,7 @@ from mcp_types import (
     MISSING_REQUIRED_CLIENT_CAPABILITY,
     AudioContent,
     BlobResourceContents,
+    CallToolRequestParams,
     CallToolResult,
     ClientCapabilities,
     Completion,
@@ -48,13 +49,14 @@ from mcp_types import (
     TextContent,
     TextResourceContents,
 )
-from pydantic import AfterValidator, BaseModel, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, RootModel, ValidationError  # noqa: TID251
 from starlette.applications import Starlette
 from starlette.routing import Mount, Route
 from typing_extensions import TypedDict
 
 from mcp.client import Client
-from mcp.server.context import ServerRequestContext
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
+from mcp.server.extension import Extension
 from mcp.server.mcpserver import Context, MCPServer, RequestStateSecurity, Resolve, ResourceSecurity
 from mcp.server.mcpserver.exceptions import (
     ResourceError,
@@ -2387,6 +2389,208 @@ async def test_recursive_tool_return_type_lists_and_calls_on_legacy_session():
         assert tool.output_schema["properties"]["children"]["items"] == {"$ref": "#/$defs/Node"}
         result = await client.call_tool("tree", {})
     assert result.structured_content == {"name": "root", "children": [{"name": "leaf", "children": []}]}
+
+
+async def test_non_object_root_model_is_wrapped_in_result_for_legacy_clients_only() -> None:
+    """Spec-mandated: structured output must be an object before 2026-07-28. The `result` key is
+    SDK-defined, and a root that is already an object goes without it."""
+
+    class Tags(RootModel[list[str]]):
+        pass
+
+    class Counts(RootModel[dict[str, int]]):
+        pass
+
+    mcp = MCPServer()
+
+    @mcp.tool()
+    def tags() -> Tags:
+        return Tags(["rain", "wind"])
+
+    @mcp.tool()
+    def counts() -> Counts:
+        return Counts({"rain": 2})
+
+    async with Client(mcp, mode="legacy") as legacy:
+        assert {tool.name: tool.output_schema for tool in (await legacy.list_tools()).tools} == snapshot(
+            {
+                "tags": {
+                    "properties": {"result": {"items": {"type": "string"}, "title": "Tags", "type": "array"}},
+                    "required": ["result"],
+                    "type": "object",
+                },
+                "counts": {"type": "object", "additionalProperties": {"type": "integer"}, "title": "Counts"},
+            }
+        )
+        assert await legacy.call_tool("tags") == snapshot(
+            CallToolResult(
+                content=[
+                    TextContent(
+                        text="""\
+[
+  "rain",
+  "wind"
+]\
+"""
+                    )
+                ],
+                structured_content={"result": ["rain", "wind"]},
+            )
+        )
+        assert (await legacy.call_tool("counts")).structured_content == snapshot({"rain": 2})
+
+    async with Client(mcp) as modern:
+        assert {tool.name: tool.output_schema for tool in (await modern.list_tools()).tools} == snapshot(
+            {
+                "tags": {"items": {"type": "string"}, "title": "Tags", "type": "array"},
+                "counts": {"additionalProperties": {"type": "integer"}, "title": "Counts", "type": "object"},
+            }
+        )
+        assert (await modern.call_tool("tags")).structured_content == snapshot(["rain", "wind"])
+
+
+async def test_union_root_model_matches_its_wrapped_schema_on_legacy_session() -> None:
+    """SDK-defined: the schema decides on the wrapper, so a value that is already an object gets it too.
+    Document-level keywords stay at the root, where the client resolves the `$ref` when it validates."""
+
+    class Cat(BaseModel):
+        lives: int
+
+    class Pet(RootModel[Cat | str]):
+        model_config = ConfigDict(
+            json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:example:pet"}
+        )
+
+    mcp = MCPServer()
+
+    @mcp.tool()
+    def pet() -> Pet:
+        return Pet(Cat(lives=9))
+
+    async with Client(mcp, mode="legacy") as client:
+        [tool] = (await client.list_tools()).tools
+        result = await client.call_tool("pet")
+
+    assert tool.output_schema == snapshot(
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "properties": {"result": {"anyOf": [{"$ref": "#/$defs/Cat"}, {"type": "string"}], "title": "Pet"}},
+            "required": ["result"],
+            "type": "object",
+            "$id": "urn:example:pet",
+            "$defs": {
+                "Cat": {
+                    "properties": {"lives": {"type": "integer"}},
+                    "required": ["lives"],
+                    "title": "Cat",
+                    "type": "object",
+                }
+            },
+        }
+    )
+    assert result.structured_content == snapshot({"result": {"lives": 9}})
+
+
+async def test_hand_built_root_model_result_is_wrapped_on_legacy_session_unless_it_is_an_error() -> None:
+    """SDK-defined: a `CallToolResult` the tool builds is wrapped without modifying the tool's own object.
+    An error result is not described by the output schema, so it is sent as it is."""
+    found = CallToolResult(content=[], structured_content=["rain"])
+    failed = CallToolResult(content=[], structured_content={"reason": "offline"}, is_error=True)
+    mcp = MCPServer()
+
+    @mcp.tool()
+    def tags(fail: bool) -> Annotated[CallToolResult, RootModel[list[str]]]:
+        return failed if fail else found
+
+    async with Client(mcp, mode="legacy") as client:
+        assert await client.call_tool("tags", {"fail": False}) == snapshot(
+            CallToolResult(content=[], structured_content={"result": ["rain"]})
+        )
+        assert await client.call_tool("tags", {"fail": True}) == failed
+
+    assert found.structured_content == ["rain"]
+
+
+async def test_root_model_tool_removed_while_it_runs_is_still_wrapped_on_legacy_session() -> None:
+    """SDK-defined: a call in flight answers in the shape the tool was listed with."""
+    mcp = MCPServer()
+
+    @mcp.tool()
+    def once() -> RootModel[int]:
+        mcp.remove_tool("once")
+        return RootModel[int](1)
+
+    async with Client(mcp, mode="legacy") as client:
+        await client.list_tools()
+        result = await client.call_tool("once")
+
+    assert result.structured_content == snapshot({"result": 1})
+
+
+async def test_root_model_result_cached_by_an_interceptor_reaches_each_client_in_its_own_shape() -> None:
+    """SDK-defined: interceptors see the unwrapped value, so a result kept from a legacy call suits any client."""
+
+    class Cache(Extension):
+        identifier = "com.example/cache"
+        result: HandlerResult = None
+
+        async def intercept_tool_call(
+            self, params: CallToolRequestParams, ctx: ServerRequestContext[Any, Any], call_next: CallNext
+        ) -> HandlerResult:
+            assert params.name == "tags"
+            if self.result is None:
+                self.result = await call_next(ctx)
+            return self.result
+
+    mcp = MCPServer(extensions=[Cache()])
+
+    @mcp.tool()
+    def tags() -> RootModel[list[str]]:
+        return RootModel[list[str]](["rain"])
+
+    async with Client(mcp, mode="legacy") as legacy:
+        assert (await legacy.call_tool("tags")).structured_content == snapshot({"result": ["rain"]})
+
+    async with Client(mcp) as modern:
+        assert (await modern.call_tool("tags")).structured_content == snapshot(["rain"])
+
+
+@pytest.mark.parametrize(
+    ("replacement", "expected"),
+    [
+        pytest.param(CallToolResult(content=[], structured_content=["rain"]), {"result": ["rain"]}, id="model"),
+        pytest.param(CallToolResult(content=[], structured_content=None), {"result": None}, id="model-null"),
+        pytest.param(CallToolResult(content=[]), None, id="model-unstructured"),
+        pytest.param({"content": [], "structuredContent": ["rain"]}, {"result": ["rain"]}, id="dict"),
+        pytest.param({"content": []}, None, id="dict-unstructured"),
+        pytest.param({"content": [], "structuredContent": {"code": 1}, "isError": True}, {"code": 1}, id="dict-error"),
+    ],
+)
+async def test_root_model_output_replaced_by_an_interceptor_is_wrapped_on_legacy_session(
+    replacement: HandlerResult, expected: dict[str, Any] | None
+) -> None:
+    """SDK-defined: an interceptor's result is wrapped like the tool's own, unless it is an error or unstructured."""
+
+    class Replace(Extension):
+        identifier = "com.example/replace"
+
+        async def intercept_tool_call(
+            self, params: CallToolRequestParams, ctx: ServerRequestContext[Any, Any], call_next: CallNext
+        ) -> HandlerResult:
+            assert params.name == "tags"
+            return replacement
+
+    mcp = MCPServer(extensions=[Replace()])
+
+    @mcp.tool()
+    def tags() -> RootModel[list[str] | None]:
+        raise NotImplementedError
+
+    # Validation would reject the unstructured results, because the tool has an output schema.
+    async with Client(mcp, mode="legacy", validate_tool_results=False) as client:
+        result = await client.call_tool("tags")
+
+    assert result.structured_content == expected
 
 
 async def test_resource_template_input_required_result_on_legacy_session_is_a_serialization_error():
