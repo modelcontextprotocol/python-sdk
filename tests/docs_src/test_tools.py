@@ -4,7 +4,7 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import TextContent, ToolAnnotations
 
-from docs_src.tools import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005, tutorial006
+from docs_src.tools import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005, tutorial006, tutorial007
 from mcp import Client
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -84,6 +84,15 @@ async def test_constraint_violation_is_an_error_the_model_can_read() -> None:
         assert result.is_error
         assert isinstance(result.content[0], TextContent)
         assert "less than or equal to 50" in result.content[0].text
+
+
+async def test_an_alias_is_the_name_the_client_sees_and_sends() -> None:
+    """tutorial007: the schema and the call say `from`, and the function receives it as `from_`."""
+    async with Client(tutorial007.mcp) as client:
+        (tool,) = (await client.list_tools()).tools
+        assert tool.input_schema["properties"] == snapshot({"from": {"type": "integer"}, "to": {"type": "integer"}})
+        result = await client.call_tool("books_published", {"from": 1960, "to": 1969})
+        assert result.content == [TextContent(type="text", text="Found 3 books published from 1960 to 1969.")]
 
 
 async def test_pydantic_model_parameter() -> None:
