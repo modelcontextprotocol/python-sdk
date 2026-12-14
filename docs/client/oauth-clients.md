@@ -43,7 +43,7 @@ You set two fields. The defaults fill in the rest: `grant_types` is already `["a
 
 **`TokenStorage`** is a `Protocol` with four async methods. You don't inherit from anything; write the methods and any class is a token store:
 
-* `get_tokens` / `set_tokens` hold the `OAuthToken`: access token, refresh token, expiry, scope.
+* `get_tokens` / `set_tokens` hold the `OAuthToken`: access token, refresh token, expiry, scope, and who issued it to which client (`bound_issuer`, `bound_client_id`). Store all of it: a token that comes back without those last two isn't refreshed, and the user signs in again when it expires.
 * `get_client_info` / `set_client_info` hold the `OAuthClientInformationFull` the authorization server issued when the provider registered you, including your `client_id`.
 
 The in-memory version above works. It also forgets everything when the process exits, so the next run does the whole dance again. Persist it to a file or your platform's keyring and the next run is silent.
@@ -81,7 +81,7 @@ The first time `Client` sends a request, the server answers `401`. The provider 
 3. **Authorization.** It generates the PKCE pair and a `state`, builds the authorization URL, awaits your `redirect_handler`, then awaits your `callback_handler` for the code.
 4. **Exchange.** It trades the code for an `OAuthToken`, stores it, and replays your original request with `Authorization: Bearer ...`.
 
-After that it is quiet. Tokens come out of storage, an expired access token is refreshed with the refresh token, and only when none of that works does it run the flow again.
+After that it is quiet. Tokens come out of storage, an expired access token is refreshed with the refresh token, and only when none of that works does it run the flow again. That holds across restarts: when a stored token gets a `401`, the provider runs discovery, checks that it found the authorization server that issued the token, and refreshes.
 
 One transport rule applies to all of these requests: like the MCP request they run inside, they follow a redirect only when it stays on the same origin and keeps the method (a trailing-slash 307/308, say), and treat any other redirect as that URL not answering.
 
@@ -124,6 +124,25 @@ The 2026-07-28 revision of the spec deprecates dynamic client registration in fa
 The SDK already speaks it: pass the URL as `client_metadata_url=` when you construct the provider. When the authorization server's metadata advertises `client_id_metadata_document_supported: true`, the provider skips the `/register` request entirely: the URL goes into the flow as the `client_id`, and there is no `client_secret`. When the server doesn't advertise it (most don't yet), or you never pass a URL, the provider falls back to dynamic registration **silently**, and everything above works exactly as described. Stored `client_info` still wins over both.
 
 The URL must be HTTPS with a non-root path; anything else is a `ValueError` at construction, before any network happens. The shipped `examples/clients/simple-auth-client/` takes it as the `MCP_CLIENT_METADATA_URL` environment variable.
+
+## Your own `state`
+
+Say your app signs in many bookshops through one redirect URI. When a browser lands there, you need to know which shop it belongs to.
+
+The authorization server sends `state` back unchanged, so you can put the answer in it. Pass **`generate_state`**:
+
+```python title="client.py" hl_lines="17-18 29"
+--8<-- "docs_src/oauth_clients/tutorial004.py"
+```
+
+The provider calls your function for each sign-in. Your redirect endpoint reads the shop from `state` and hands the result to that shop's waiting `callback_handler`, and the provider still checks that the whole value matches.
+
+!!! warning
+    `state` is the CSRF defence, so it has to be unguessable and new every time. Always include
+    a random part. It also travels in the URL, so keep secrets out of it.
+
+    In your redirect endpoint, check that the browser's session belongs to the shop that `state`
+    names. Otherwise one shop can send its sign-in link to another and end up with their token.
 
 ## Machine to machine
 
@@ -169,6 +188,7 @@ Not everything is a flow error. The network can still fail; those are ordinary `
 * Discovery, registration (dynamic, or via a **Client ID Metadata Document**), PKCE, the `state` and `iss` checks, and token refresh are the provider's job, not yours.
 * The server decides which scopes you request, unless you pass `select_scopes`.
 * `ClientCredentialsOAuthProvider` is the no-human version: `client_id` + `client_secret`, no handlers, no browser.
+* `generate_state` puts your own data in `state`, for when many sign-ins share one redirect URI.
 * Every OAuth failure is an `OAuthFlowError`; `OAuthRegistrationError` and `OAuthTokenError` are its subclasses.
 
 The other half of this handshake, making your *server* demand the token, is **[Authorization](../run/authorization.md)**.

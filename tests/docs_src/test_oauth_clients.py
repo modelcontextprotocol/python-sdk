@@ -2,18 +2,23 @@
 
 import inspect
 
+import anyio
 import httpx2
 import pytest
 from pydantic import AnyUrl, ValidationError
 
-from docs_src.oauth_clients import tutorial001, tutorial002, tutorial003
+from docs_src.oauth_clients import tutorial001, tutorial002, tutorial003, tutorial004
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError, OAuthTokenError, TokenStorage
 from mcp.client.auth.extensions.client_credentials import (
     ClientCredentialsOAuthProvider,
     PrivateKeyJWTOAuthProvider,
     static_assertion_provider,
 )
+from mcp.server import Server
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+from tests.interaction._connect import BASE_URL
+from tests.interaction.auth._harness import HeadlessOAuth, connect_with_oauth
+from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")]
@@ -117,6 +122,25 @@ async def test_the_one_more_provider_is_private_key_jwt() -> None:
     assert isinstance(provider, OAuthClientProvider)
     assert isinstance(provider, httpx2.Auth)
     assert provider.context.client_metadata.token_endpoint_auth_method == "private_key_jwt"
+
+
+async def test_the_redirect_says_which_shop_signed_in() -> None:
+    """tutorial004: the shop comes back in `state`, and the sign-in completes."""
+    provider = InMemoryAuthorizationServerProvider()
+    shop_id = "corner-books"
+    storage = tutorial001.InMemoryTokenStorage()
+    browser = HeadlessOAuth()
+    auth = tutorial004.provider_for(
+        shop_id, f"{BASE_URL}/mcp", storage, browser.redirect_handler, browser.callback_handler
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(Server("Bookshop"), provider=provider, auth=auth, headless=browser):
+            redirect = await browser.callback_handler()
+
+    assert redirect.state is not None
+    assert redirect.state.startswith(f"{shop_id}.")
+    assert storage.tokens is not None
 
 
 async def test_every_oauth_error_is_an_oauth_flow_error() -> None:

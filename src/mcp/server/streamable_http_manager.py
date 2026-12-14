@@ -24,7 +24,7 @@ from mcp.server.runner import serve_connection, serve_loop
 from mcp.server.streamable_http import MCP_SESSION_ID_HEADER, EventStore, StreamableHTTPServerTransport
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE as DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp.server.transport_security import RequestBodyLimitMiddleware as RequestBodyLimitMiddleware
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.shared._compat import resync_tracer
 from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
@@ -65,7 +65,7 @@ class StreamableHTTPSessionManager:
             resumable.
         json_response: Whether to use JSON responses instead of SSE streams
         stateless: If True, creates a completely fresh transport for each request with no session tracking or
-            state persistence between requests.
+            state persistence between requests. Only POST is served; other methods receive a 405 response.
         security_settings: Optional transport security settings.
         retry_interval: Retry interval in milliseconds to suggest to clients in SSE retry field. Used for SSE
             polling behavior.
@@ -207,6 +207,15 @@ class StreamableHTTPSessionManager:
         self, protocol_version_hint: str | None, scope: Scope, receive: Receive, send: Send
     ) -> None:
         """Process request in stateless mode - creating a new transport for each request."""
+        if scope["method"] != "POST":
+            # Without a session there is nothing to send on a GET stream and nothing to DELETE.
+            response = await TransportSecurityMiddleware(self.security_settings).validate_request(Request(scope))
+            if response is None:
+                response = _error_response("Method Not Allowed", 405)
+                response.headers["Allow"] = "POST"
+            await response(scope, receive, send)
+            return
+
         logger.debug("Stateless mode: Creating new transport for this request")
         # No session ID needed in stateless mode
         http_transport = StreamableHTTPServerTransport(

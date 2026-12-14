@@ -368,6 +368,11 @@ class Client:
     `read_resource` give up. Use `client.session.<method>(..., allow_input_required=True)`
     to drive the loop manually instead."""
 
+    validate_tool_results: bool = True
+    """Whether `call_tool` checks a successful result against the tool's output schema.
+
+    `False` skips the check, and the `tools/list` request it sends when the tool hasn't been listed yet."""
+
     extensions: Sequence[ClientExtension] | None = None
     """Opt-in client extensions (SEP-2133).
 
@@ -384,6 +389,14 @@ class Client:
     calls carrying `meta` always reach the server. A `CacheConfig` with a custom
     `store` requires `target_id` when the server is not a URL (no identity can be
     derived)."""
+
+    survive_network_errors: bool = False
+    """When `server` is a URL, let a network error fail only the call it hit.
+
+    That call raises `ConnectionClosedError` and the client stays open. By default the error
+    closes the client and comes out of the `async with` block in an `ExceptionGroup`.
+
+    Setting this with a `Transport` raises `ValueError`: pass it to `streamable_http_client` instead."""
 
     _entered: bool = field(init=False, default=False)
     _session: ClientSession | None = field(init=False, default=None)
@@ -413,10 +426,16 @@ class Client:
         if isinstance(srv, Server):
             self._connect = _connect_inproc(srv)
         elif isinstance(srv, str):
-            self._connect = _connect_transport(streamable_http_client(srv))
+            transport = streamable_http_client(srv, survive_network_errors=self.survive_network_errors)
+            self._connect = _connect_transport(transport)
         elif isinstance(srv, StdioServerParameters):
             self._connect = _connect_transport(stdio_client(srv))
         else:
+            if self.survive_network_errors:
+                raise ValueError(
+                    "survive_network_errors cannot be applied to an existing transport; "
+                    "pass it to streamable_http_client() instead"
+                )
             self._connect = _connect_transport(srv)
 
         if self.cache is not None:
@@ -465,6 +484,7 @@ class Client:
             extensions=self._folded_extensions.ad,
             result_claims=self._folded_extensions.claims,
             notification_bindings=self._folded_extensions.bindings,
+            validate_tool_results=self.validate_tool_results,
         )
 
     async def __aenter__(self) -> Client:
@@ -876,7 +896,7 @@ class Client:
             result,
             ClaimContext(session=self.session, tool_name=name, read_timeout_seconds=read_timeout_seconds),
         )
-        if not final.is_error:
+        if self.validate_tool_results and not final.is_error:
             # Match the direct path: revalidate the output schema, but never for isError results.
             await self.session.validate_tool_result(name, final)
         return final

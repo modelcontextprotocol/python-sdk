@@ -121,6 +121,8 @@ If your clients need to come and go independently, give each one a task of its o
     A long-lived client doesn't recover from `MCPError: Connection closed`, even after the server
     comes back. Catch it where you make the call, and open a new `Client`.
 
+    To keep the client open instead, see **[Network errors](client/index.md#network-errors)**.
+
 ## `Error executing tool <name>: <message>`, `Error executing tool <name>`, and `Unknown tool: <name>`
 
 You are reading a **result**, not an exception. `call_tool` did not raise, and it never will for a failing tool.

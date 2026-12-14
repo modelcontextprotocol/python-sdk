@@ -2845,6 +2845,12 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Stateless mode is a streamable-HTTP hosting option.",
     ),
+    "hosting:stateless:get-405": Requirement(
+        source=f"{SPEC_BASE_URL}/basic/transports#listening-for-messages-from-the-server",
+        behavior="A stateless server offers no standalone SSE stream, so it answers GET with 405.",
+        transports=("streamable-http",),
+        note="Stateless mode is a streamable-HTTP hosting option; 405 is an HTTP status code.",
+    ),
     "hosting:stateless:no-reuse": Requirement(
         source="sdk",
         behavior="A stateless per-request transport cannot be reused for a second request.",
@@ -3604,6 +3610,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Only observable over HTTP: Content-Type is an HTTP response header.",
     ),
+    "client-transport:http:network-error": Requirement(
+        source="issue:#915",
+        behavior=(
+            "A network error closes the client by default. With survive_network_errors it fails only the "
+            "message it hit, which is not sent again, and a request raises ConnectionClosedError from it."
+        ),
+        transports=("streamable-http",),
+        note="Only observable over HTTP: each message travels in an HTTP request of its own.",
+    ),
     "client-transport:http:no-reconnect-after-close": Requirement(
         source="sdk",
         behavior="After the transport is closed, no further reconnection attempts are scheduled.",
@@ -4069,6 +4084,24 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:refresh:bound-to-issuer": Requirement(
+        source="sdk",
+        behavior=(
+            "Stored tokens record the authorization server that issued them and the client they were issued to, "
+            "and are refreshed only there, by that client (SEP-2352). The record never crosses the wire."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    "client-auth:refresh:on-401": Requirement(
+        source="issue:#1318",
+        behavior=(
+            "After a 401 the client runs discovery and tries its refresh token, and asks the user to log in only "
+            "if that does not get the request accepted."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:refresh:transparent": Requirement(
         source="sdk",
         behavior=(
@@ -4119,6 +4152,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         behavior=(
             "A state parameter is included in the authorization URL, and authorization results with a "
             "missing or mismatched state are discarded."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    "client-auth:state:custom": Requirement(
+        source="sdk",
+        behavior=(
+            "A generate_state callback supplies the state for each authorization request, and the client "
+            "verifies the authorization result against it."
         ),
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",

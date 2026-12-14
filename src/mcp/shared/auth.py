@@ -31,6 +31,10 @@ class OAuthToken(BaseModel):
     expires_in: int | None = None
     scope: str | None = None
     refresh_token: str | None = None
+    # SEP-2352: who issued these tokens and to which client, recorded by the SDK's client (not
+    # RFC 6749 fields) so that a stored refresh token is never sent to another authorization server.
+    bound_issuer: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    bound_client_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("token_type", mode="before")
     @classmethod
@@ -40,6 +44,12 @@ class OAuthToken(BaseModel):
             # https://datatracker.ietf.org/doc/html/rfc6750#section-4
             return v.title()
         return v  # pragma: no cover
+
+    def __setstate__(self, state: dict[Any, Any]) -> None:
+        # Unpickling applies no defaults, and tokens pickled by 2.3 or earlier lack these fields.
+        super().__setstate__(state)
+        self.__dict__.setdefault("bound_issuer", None)
+        self.__dict__.setdefault("bound_client_id", None)
 
 
 class AuthorizationCodeResult(BaseModel):

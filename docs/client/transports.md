@@ -65,8 +65,8 @@ same option on `StreamableHttpParameters`.
 
 !!! warning
     `streamable_http_client` used to take `headers=` and `timeout=` directly. It does not any more:
-    its parameters are `url`, `http_client`, `terminate_on_close`, and `max_sse_event_size`. Reach for `headers=` out
-    of habit and you get:
+    its parameters are `url`, `http_client`, `terminate_on_close`, `max_sse_event_size`, and
+    [`survive_network_errors`](index.md#network-errors). Reach for `headers=` out of habit and you get:
 
     ```text
     TypeError: streamable_http_client() got an unexpected keyword argument 'headers'
