@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, validate_call
 
 from mcp.server.mcpserver.exceptions import ResourceError, UnexpectedResourceError
 from mcp.server.mcpserver.resources.types import FunctionResource, Resource
+from mcp.server.mcpserver.utilities._signature import warn_on_unpassable_parameters
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
 from mcp.server.mcpserver.utilities.func_metadata import func_metadata
 from mcp.shared._callable_inspection import is_async_callable
@@ -155,6 +156,9 @@ class ResourceTemplate(BaseModel):
             fn, skip_names=[context_kwarg] if context_kwarg is not None else [], structured_output=False
         )
         parameters = func_arg_metadata.arg_model.model_json_schema()
+
+        # The URI names a template's arguments, so `**kwargs` can collect them
+        warn_on_unpassable_parameters(fn, f"Resource template {uri_template!r}", allow_kwargs=True)
 
         # ensure the arguments are properly cast
         fn = validate_call(fn)
