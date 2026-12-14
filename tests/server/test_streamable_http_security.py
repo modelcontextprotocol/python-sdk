@@ -26,13 +26,16 @@ BASE_URL = "http://127.0.0.1:8000"
 @asynccontextmanager
 async def streamable_http_security_client(
     security_settings: TransportSecuritySettings | None = None,
+    headers: dict[str, str] | None = None,
 ) -> AsyncIterator[httpx2.AsyncClient]:
     """Yield an httpx2 client served in process by a StreamableHTTP app with the given settings."""
     session_manager = StreamableHTTPSessionManager(app=Server(SERVER_NAME), security_settings=security_settings)
     app = Starlette(routes=[Mount("/", app=session_manager.handle_request)])
 
     async with session_manager.run():
-        async with httpx2.AsyncClient(transport=StreamingASGITransport(app), base_url=BASE_URL) as client:
+        async with httpx2.AsyncClient(
+            transport=StreamingASGITransport(app), base_url=BASE_URL, headers=headers
+        ) as client:
             yield client
 
 
@@ -179,6 +182,94 @@ async def test_origin_may_differ_from_its_allowlist_entry_only_by_case(entry: st
 
     async with streamable_http_security_client(settings) as http:
         response = await http.post("/", json=_initialize_body(), headers=_base_headers() | {"Origin": origin})
+
+    assert response.status_code == status
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_browser_extension_client_connects_when_its_scheme_is_allowlisted(mode: str) -> None:
+    """SDK-defined: a scheme wildcard admits a Firefox extension, whose origin differs on every install."""
+    settings = TransportSecuritySettings(allowed_hosts=["127.0.0.1:*"], allowed_origins=["moz-extension://*"])
+    origin = "moz-extension://2c127fa4-62c7-4e4f-90e5-472b45eecfdc"
+
+    with anyio.fail_after(5):
+        async with (
+            streamable_http_security_client(settings, headers={"Origin": origin}) as http,
+            Client(streamable_http_client(f"{BASE_URL}/", http_client=http), mode=mode) as client,
+        ):
+            server_info = client.server_info
+
+    assert server_info is not None
+    assert server_info.name == SERVER_NAME
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("entry", "origin", "status"),
+    [
+        ("chrome-extension://*", "chrome-extension://abc", 200),
+        ("MOZ-EXTENSION://*", "moz-extension://abc", 200),
+        ("moz-extension://*", "MOZ-EXTENSION://abc", 200),
+        ("moz-extension://*", "chrome-extension://abc", 403),
+        ("moz-extension://*", "moz-extension-evil://abc", 403),
+        ("moz-extension://*", "moz-extension", 403),
+        ("moz-extension://*", "https://evil.example", 403),
+        ("moz-extension://*", "null", 403),
+        ("moz-extension://abc", "moz-extension://def", 403),
+        ("http://*", "http://evil.example", 403),
+        ("https://*", "https://evil.example", 403),
+        ("HTTPS://*", "HTTPS://evil.example", 403),
+    ],
+)
+async def test_scheme_wildcard_admits_its_own_scheme_but_never_a_website(entry: str, origin: str, status: int) -> None:
+    """SDK-defined: `<scheme>://*` matches that scheme in any case, unless it is http or https.
+
+    Raw HTTP, because `Client` hides the status code.
+    """
+    settings = TransportSecuritySettings(allowed_hosts=["127.0.0.1:*"], allowed_origins=[entry])
+
+    async with streamable_http_security_client(settings) as http:
+        response = await http.post("/", json=_initialize_body(), headers=_base_headers() | {"Origin": origin})
+
+    assert response.status_code == status
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        pytest.param({"Host": "tenant.example"}, 200, id="no-origin"),
+        pytest.param({"Host": "tenant.example", "Origin": "https://app.example"}, 200, id="listed-origin"),
+        pytest.param({"Host": "tenant.example", "Origin": "https://evil.example"}, 403, id="unlisted-origin"),
+    ],
+)
+async def test_turning_off_host_validation_keeps_the_origin_check(headers: dict[str, str], status: int) -> None:
+    """SDK-defined: `validate_host=False` serves any Host. Raw HTTP, because `Client` hides the status code."""
+    settings = TransportSecuritySettings(validate_host=False, allowed_origins=["https://app.example"])
+
+    async with streamable_http_security_client(settings) as http:
+        response = await http.post("/", json=_initialize_body(), headers=_base_headers() | headers)
+
+    assert response.status_code == status
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        pytest.param({"Origin": "https://any.example"}, 200, id="listed-host"),
+        pytest.param({"Origin": "https://any.example", "Host": "evil.example"}, 421, id="unlisted-host"),
+        # A web page can send text/plain to another origin without a CORS preflight.
+        pytest.param({"Origin": "https://any.example", "Content-Type": "text/plain"}, 400, id="not-json"),
+    ],
+)
+async def test_turning_off_origin_validation_keeps_the_other_checks(headers: dict[str, str], status: int) -> None:
+    """SDK-defined: `validate_origin=False` serves any Origin. Raw HTTP, because `Client` hides the status code."""
+    settings = TransportSecuritySettings(validate_origin=False, allowed_hosts=["127.0.0.1:*"])
+
+    async with streamable_http_security_client(settings) as http:
+        response = await http.post("/", json=_initialize_body(), headers=_base_headers() | headers)
 
     assert response.status_code == status
 
