@@ -202,6 +202,35 @@
       "avoid": ["서버 시작 요청"]
     },
     {
+      "source": "advertise",
+      "target": "알리다",
+      "note": "Telling the other side what is supported or available: \"the value advertised at `capabilities.extensions[...]`\" → `capabilities.extensions[...]`로 알리는 값; \"advertises no change notifications\" → 변경 알림을 지원한다고 알리지 않습니다; a schema \"advertised but never applied\" → 클라이언트에 알리기만 하고 적용하지 않습니다. Where a value is only listed or stated, say so plainly: advertised in OAuth metadata → 메타데이터에 명시된; an advertised return type or size → 표기된 반환 타입, 명시된 크기; advertised in a list result → 목록에 나타나다. The noun (\"the capability ad\", \"advertisement\") is 지원 기능 선언 or 공개 정보, never 알림, which is the term for notification. Not 광고하다, which reads as marketing. Native review (#3995).",
+      "avoid": ["광고"]
+    },
+    {
+      "source": "claim (a method, a result shape)",
+      "target": "맡다",
+      "note": "Taking over handling of a method or a `tools/call` result shape: \"it can claim extra result shapes\" → 추가 결과 형식을 맡을 수 있습니다; \"One method you cannot claim\" → 맡을 수 없는 메서드가 하나 있습니다. The extension API names `claims()`, `ResultClaim`, `ClaimContext` and `allow_claimed` stay Latin in code font; a noun \"claim\" that means one of these objects is `ResultClaim`. Not 클레임하다 or 차지하다. Claims in a token (JWT or OAuth) are a different term and stay 클레임. Native review (#3995).",
+      "avoid": ["클레임하", "클레임된"]
+    },
+    {
+      "source": "stamp (identity stamp, to stamp)",
+      "target": "신원 정보",
+      "note": "The `serverInfo` entry the SDK adds under `_meta` on 2026-era results: \"the server's identity stamp\" / \"the `serverInfo` `_meta` stamp\" → 서버의 신원 정보 / `_meta`의 `serverInfo` 신원 정보, one rendering wherever the identity stamp is meant. Any other `_meta` stamp names its key instead: \"the `_meta.ui.resourceUri` stamp\" → `_meta.ui.resourceUri` 값. The verb \"stamp X on every frame\" → 모든 프레임에 X를 붙이다; \"stamping\" as a task → 식별자 붙이기. The example extension name `Stamps` and `com.example/stamps` stay Latin. Not 도장 or 스탬프. Native review (#3995).",
+      "avoid": ["도장", "신원 스탬프"]
+    },
+    {
+      "source": "serve (a method, a request, a resource, a client, over HTTP)",
+      "target": "처리하다",
+      "note": "Render by what is served: a method or request → 처리하다 (\"serves any method\" → 어떤 메서드든 처리합니다); a resource, file, directory or skill → 제공하다 (\"Serving a skill\" → 스킬 제공하기); clients or protocol revisions → 지원하다 (\"serves both revisions\" → 두 리비전을 모두 지원합니다; \"Serving legacy clients\" → 레거시 클라이언트 지원); a server or app over a transport → 실행하다 (\"Serve it over HTTP\" → HTTP로 실행하세요; \"while serving\" → 실행 중에는); a result from a cache → 반환하다 (\"served from the cache\" → 캐시에서 반환됩니다). Not 서비스하다 in any form. Native review (#3995).",
+      "avoid": ["서비스하다", "서비스합니다", "서비스하세요", "서비스하는", "서비스하려", "서비스하면", "서비스하기", "서비스하지", "서비스하고", "서비스할", "서비스해", "서비스되", "서비스된"]
+    },
+    {
+      "source": "envelope (the `_meta` envelope, the whole envelope)",
+      "target": "블록",
+      "note": "Where the English names `_meta`: \"the `_meta` envelope\" / \"the per-request `_meta` envelope\" → `_meta` 블록 / 요청별 `_meta` 블록, matching \"the `_meta` block\" elsewhere in the source. Without `_meta` in the English, do not add the code span: \"the whole envelope is yours\" → 결과 메시지 전체를 직접 다룹니다; \"per-request-envelope versions\" → 요청별 메타데이터 방식의 버전. Not 봉투 or 래퍼 here. The cryptography senses are different terms: \"envelope encryption\" stays 봉투 암호화, and a \"sealed envelope\" (the multi-round-trip request-state token) follows whatever rendering \"seal\" uses. Native review (#3995)."
+    },
+    {
       "source": "Completions (the MCP primitive)",
       "target": "자동 완성",
       "note": "The argument-completion primitive and the title of its page; the same rendering in link text pointing to that page. `completion/complete` stays code. Native review (#3732)."
