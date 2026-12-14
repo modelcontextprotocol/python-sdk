@@ -331,6 +331,8 @@ class OAuthClientProvider(RedirectAwareAuth):
         callback_handler: Callable[[], Awaitable[AuthorizationCodeResult]] | None = None,
         client_metadata_url: str | None = None,
         validate_resource_url: Callable[[str, str | None], Awaitable[None]] | None = None,
+        *,
+        generate_state: Callable[[], Awaitable[str]] | None = None,
     ):
         """Initialize OAuth2 authentication.
 
@@ -348,6 +350,9 @@ class OAuthClientProvider(RedirectAwareAuth):
                 Called with (server_url, prm_resource) where prm_resource is the resource
                 from Protected Resource Metadata (or None if not present). If not provided,
                 default validation rejects mismatched resources per RFC 8707.
+            generate_state: Optional callback that returns the `state` for an authorization request,
+                in place of a random one. The value is the flow's CSRF protection, so it must be
+                unguessable and new on every call.
 
         Raises:
             ValueError: If client_metadata_url is provided but not a valid HTTPS URL
@@ -367,6 +372,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             callback_handler=callback_handler,
             client_metadata_url=client_metadata_url,
         )
+        self._generate_state_callback = generate_state
         self._validate_resource_url_callback = validate_resource_url
         self._initialized = False
 
@@ -427,7 +433,10 @@ class OAuthClientProvider(RedirectAwareAuth):
 
         # Generate PKCE parameters
         pkce_params = PKCEParameters.generate()
-        state = secrets.token_urlsafe(32)
+        if self._generate_state_callback is None:
+            state = secrets.token_urlsafe(32)
+        else:
+            state = await self._generate_state_callback()
 
         auth_params = {
             "response_type": "code",
@@ -455,7 +464,8 @@ class OAuthClientProvider(RedirectAwareAuth):
             await self.context.redirect_handler(authorization_url)
             result = await self.context.callback_handler()
 
-        if result.state is None or not secrets.compare_digest(result.state, state):
+        # Compared as bytes: `compare_digest` raises `TypeError` for a non-ASCII `str`.
+        if result.state is None or not secrets.compare_digest(result.state.encode(), state.encode()):
             raise OAuthFlowError(f"State parameter mismatch: {result.state} != {state}")
 
         # RFC 9207: validate the authorization-response issuer
