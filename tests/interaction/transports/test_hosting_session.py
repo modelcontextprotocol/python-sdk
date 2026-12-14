@@ -214,6 +214,51 @@ async def test_stateless_mode_never_issues_a_session_id() -> None:
     assert "DELETE" not in {request.method for request in requests}
 
 
+@requirement("hosting:stateless:get-405")
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param(base_headers(), id="listening"),
+        pytest.param(base_headers() | {"last-event-id": "1"}, id="resuming"),
+        pytest.param({"accept": "text/event-stream"}, id="no-protocol-version"),
+        pytest.param({"accept": "application/json"}, id="not-accepting-sse"),
+    ],
+)
+async def test_stateless_mode_answers_get_with_405(headers: dict[str, str]) -> None:
+    """Spec-mandated: a server that offers no standalone stream answers GET with 405."""
+    async with mounted_app(_server(), stateless_http=True) as (http, _):
+        with anyio.fail_after(5):
+            response = await http.get("/mcp", headers=headers)
+
+    assert (response.status_code, response.headers.get("allow")) == snapshot((405, "POST"))
+    assert response.json() == snapshot(
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Method Not Allowed"}}
+    )
+
+
+@requirement("hosting:http:method-405")
+@pytest.mark.parametrize("method", ["DELETE", "HEAD", "PUT"])
+async def test_stateless_mode_names_post_as_the_only_allowed_method(method: str) -> None:
+    """A 405 lists the methods the endpoint does support (RFC 9110 section 15.5.6)."""
+    async with mounted_app(_server(), stateless_http=True) as (http, _):
+        response = await http.request(method, "/mcp", headers=base_headers())
+
+    assert (response.status_code, response.headers.get("allow")) == snapshot((405, "POST"))
+
+
+@requirement("hosting:http:dns-rebinding")
+async def test_stateless_mode_checks_host_and_origin_before_the_method() -> None:
+    """A GET with a disallowed Origin gets 403 (spec-mandated) and one with a disallowed Host 421 (SDK-defined)."""
+    # transport_security=None selects the default localhost allowlists.
+    async with mounted_app(_server(), stateless_http=True, transport_security=None) as (http, _):
+        with anyio.fail_after(5):
+            bad_origin = await http.get("/mcp", headers=base_headers() | {"origin": "http://evil.example"})
+            bad_host = await http.get("/mcp", headers=base_headers() | {"host": "evil.example"})
+
+    assert (bad_origin.status_code, bad_origin.text) == snapshot((403, "Invalid Origin header"))
+    assert (bad_host.status_code, bad_host.text) == snapshot((421, "Invalid Host header"))
+
+
 @requirement("hosting:stateless:concurrent-clients")
 async def test_stateless_mode_serves_concurrent_clients_independently() -> None:
     """Two clients connected concurrently to the same stateless app each complete a round trip."""
