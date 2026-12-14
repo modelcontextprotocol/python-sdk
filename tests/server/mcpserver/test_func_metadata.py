@@ -15,8 +15,8 @@ import pytest
 from dirty_equals import IsPartialDict
 from inline_snapshot import snapshot
 from mcp_types import CallToolResult, ContentBlock, EmbeddedResource, InputRequiredResult, TextContent
-from pydantic import BaseModel, Field, ValidationError
-from typing_extensions import ReadOnly
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, PlainValidator, ValidationError, WrapValidator
+from typing_extensions import ReadOnly, TypeAliasType
 
 from mcp import Client, MCPDeprecationWarning
 from mcp.server.mcpserver import Audio, Image, MCPServer
@@ -623,6 +623,77 @@ async def test_str_annotation_runtime_validation():
     )
 
     assert result == f"Handled payload of length {len(json_array_payload)}"
+
+
+OptionalText = TypeAliasType("OptionalText", str | None)
+OptionalShortText = Annotated[str, Field(max_length=50)] | None
+OptionalLowercaseText = Annotated[str, AfterValidator(str.lower)] | None
+OptionalJoinedText = Annotated[str, PlainValidator(",".join)] | None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("text", ['{"blocks": []}', '["a", "b"]', "null"])
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        pytest.param(str | None, id="optional"),
+        pytest.param(str | int | float | bool, id="scalars"),
+        pytest.param(Annotated[str | None, Field(max_length=50)], id="constrained-union"),
+        pytest.param(OptionalShortText, id="constrained-member"),
+        pytest.param(OptionalLowercaseText, id="after-validator"),
+        pytest.param(OptionalText, id="type-alias"),
+        pytest.param(Annotated[str, BeforeValidator(str.lower)], id="plain-str-with-before-validator"),
+    ],
+)
+async def test_text_that_looks_like_json_reaches_a_text_parameter_unchanged(annotation: Any, text: str):
+    """SDK-defined: a parameter that takes `str`, and otherwise only scalars, gets the string the client sent."""
+
+    def echo(value: Any) -> str:
+        return repr(value)
+
+    echo.__annotations__["value"] = annotation
+    mcp = MCPServer("srv")
+    mcp.add_tool(echo)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("echo", {"value": text})
+
+    assert result.content == [TextContent(text=repr(text))]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("annotation", "text", "expected"),
+    [
+        pytest.param(int | None, "null", None, id="no-str-member"),
+        pytest.param(str | list[str] | None, '["a", "b"]', ["a", "b"], id="list-member"),
+        pytest.param(OptionalText | SomeInputModelA, "{}", SomeInputModelA(), id="model-member"),
+        pytest.param(Annotated[str | None, BeforeValidator(",".join)], '["a", "b"]', "a,b", id="before-validator"),
+        pytest.param(OptionalJoinedText, '["a", "b"]', "a,b", id="plain-validator"),
+        pytest.param(
+            Annotated[str | None, WrapValidator(lambda value, handler: handler(",".join(value)))],
+            '["a", "b"]',
+            "a,b",
+            id="wrap-validator",
+        ),
+    ],
+)
+async def test_json_text_is_decoded_for_a_parameter_that_can_use_the_decoded_value(
+    annotation: Any, text: str, expected: Any
+):
+    """SDK-defined: some clients send lists, objects and null as JSON text, and the tool gets the value they meant."""
+
+    def echo(value: Any) -> str:
+        return repr(value)
+
+    echo.__annotations__["value"] = annotation
+    mcp = MCPServer("srv")
+    mcp.add_tool(echo)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("echo", {"value": text})
+
+    assert result.content == [TextContent(text=repr(expected))]
 
 
 # Tests for structured output functionality

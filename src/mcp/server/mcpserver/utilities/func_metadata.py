@@ -4,6 +4,7 @@ import json
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from itertools import chain
+from types import NoneType
 from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin
 
 import anyio
@@ -11,6 +12,7 @@ import anyio.to_thread
 import pydantic_core
 from mcp_types import CallToolResult, ContentBlock, InputRequiredResult, TextContent
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -30,6 +32,7 @@ from typing_inspection.introspection import (
     inspect_annotation,
     is_union_origin,
 )
+from typing_inspection.typing_objects import is_typealiastype
 
 from mcp.server.mcpserver.exceptions import InvalidSignature
 from mcp.server.mcpserver.utilities.logging import get_logger
@@ -60,6 +63,29 @@ def _returns_content(annotation: Any) -> bool:
     if is_union_origin(origin) or origin in _CONTENT_SEQUENCE_ORIGINS:
         return any(_returns_content(arg) for arg in get_args(annotation))
     return False
+
+
+def _input_types(annotation: Any, metadata: Sequence[Any] = (), seen: Sequence[Any] = ()) -> list[Any]:
+    """The types an annotation accepts, looking through `Annotated`, type aliases and unions."""
+    # Metadata that gets the raw input (a before, wrap or plain validator, say) may accept anything.
+    if any(hasattr(m, "__get_pydantic_core_schema__") and not isinstance(m, AfterValidator) for m in metadata):
+        return [Any]
+    if is_typealiastype(annotation) and annotation not in seen:
+        return _input_types(annotation.__value__, seen=[*seen, annotation])
+    origin, args = get_origin(annotation), get_args(annotation)
+    if origin is Annotated:
+        return _input_types(args[0], args[1:], seen)
+    if is_union_origin(origin):
+        return [input_type for arg in args for input_type in _input_types(arg, seen=seen)]
+    return [annotation]
+
+
+def _takes_text(field: FieldInfo) -> bool:
+    """Whether a string sent for this field is the value itself, rather than possibly JSON to decode."""
+    if field.annotation is str:
+        return True
+    input_types = _input_types(field.annotation, field.metadata)
+    return str in input_types and all(t in (str, int, float, bool, NoneType) for t in input_types)
 
 
 class UntitledJsonSchema(GenerateJsonSchema):
@@ -252,6 +278,8 @@ class FuncMetadata(BaseModel):
         a string rather than an actual list. Claude Desktop is prone to this - in fact
         it seems incapable of NOT doing this. For sub-models, it tends to pass
         dicts (JSON objects) as JSON strings, which can be pre-parsed here.
+
+        Strings sent to a text parameter, such as `str` or `str | None`, are left as they are.
         """
         new_data = data.copy()  # Shallow copy
 
@@ -268,7 +296,7 @@ class FuncMetadata(BaseModel):
                 continue
 
             field_info = key_to_field_info[data_key]
-            if isinstance(data_value, str) and field_info.annotation is not str:
+            if isinstance(data_value, str) and not _takes_text(field_info):
                 try:
                     pre_parsed = json.loads(data_value)
                 except (ValueError, RecursionError):
