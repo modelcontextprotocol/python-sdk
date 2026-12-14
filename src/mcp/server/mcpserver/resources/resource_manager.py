@@ -17,6 +17,7 @@ from mcp.server.mcpserver.resources.templates import (
     ResourceTemplate,
 )
 from mcp.server.mcpserver.utilities.logging import get_logger
+from mcp.shared._uri_encoding import encode_literal
 
 if TYPE_CHECKING:
     from mcp.server.context import LifespanContextT, RequestT
@@ -30,6 +31,8 @@ class ResourceManager:
 
     def __init__(self, warn_on_duplicate_resources: bool = True, *, resources: list[Resource] | None = None):
         self._resources: dict[str, Resource] = {}
+        # Percent-encoded URI -> key in `_resources`, so removing a resource there removes both spellings.
+        self._encoded_uris: dict[str, str] = {}
         self._templates: dict[str, ResourceTemplate] = {}
         self.warn_on_duplicate_resources = warn_on_duplicate_resources
 
@@ -55,6 +58,8 @@ class ResourceManager:
                 logger.warning(f"Resource already exists: {resource.uri}")
             return existing
         self._resources[str(resource.uri)] = resource
+        if (encoded := encode_literal(str(resource.uri))) != str(resource.uri):
+            self._encoded_uris.setdefault(encoded, str(resource.uri))
         return resource
 
     def add_template(
@@ -91,6 +96,8 @@ class ResourceManager:
     ) -> Resource | InputRequiredResult:
         """Get resource by URI, checking concrete resources first, then templates.
 
+        If neither matches, a concrete resource is also found by its percent-encoded URI.
+
         A template function may return an `InputRequiredResult` instead of
         resource content (the 2026-07-28 multi-round-trip flow); it is passed
         through unchanged.
@@ -123,6 +130,10 @@ class ResourceManager:
                 raise ResourceNotFoundError(f"Unknown resource: {uri}") from e
             if params is not None:
                 return await template.create_resource(uri_str, params, context=context)
+
+        # Finally, check concrete resources by their percent-encoded URI
+        if (registered_uri := self._encoded_uris.get(uri_str)) and (resource := self._resources.get(registered_uri)):
+            return resource
 
         raise ResourceNotFoundError(f"Unknown resource: {uri}")
 

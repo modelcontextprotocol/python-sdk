@@ -1811,6 +1811,106 @@ async def test_resource_security_rejection_halts_template_iteration():
         assert "Unknown resource" in exc.value.error.message
 
 
+@pytest.mark.parametrize(
+    ("registered", "encoded"),
+    [
+        ("file:///café", "file:///caf%C3%A9"),
+        ("file:///my docs", "file:///my%20docs"),
+        ("file:///my%20docs/café", "file:///my%20docs/caf%C3%A9"),
+    ],
+)
+async def test_resources_are_readable_as_registered_and_percent_encoded(registered: str, encoded: str):
+    """SDK-defined: static resources and templates answer to both spellings, and are listed as registered."""
+    mcp = MCPServer()
+
+    @mcp.resource(registered)
+    def index() -> str:
+        return "index"
+
+    @mcp.resource(registered + "/{name}")
+    def page(name: str) -> str:
+        return name
+
+    async with Client(mcp) as client:
+        for base in (registered, encoded):
+            for uri, text in ((base, "index"), (f"{base}/menu", "menu")):
+                result = await client.read_resource(uri)
+                assert result.contents == [TextResourceContents(uri=uri, mime_type="text/plain", text=text)]
+        resources = (await client.list_resources()).resources
+        templates = (await client.list_resource_templates()).resource_templates
+
+    assert [resource.uri for resource in resources] == [registered]
+    assert [template.uri_template for template in templates] == [registered + "/{name}"]
+
+
+@pytest.mark.parametrize(
+    ("uri", "served_by"),
+    [
+        pytest.param("file:///caf%C3%A9/menu", "specific template", id="templates-keep-registration-order"),
+        pytest.param("file:///my%20notes", "catch-all", id="encoded-static-uri-is-tried-last"),
+    ],
+)
+async def test_percent_encoded_uri_goes_to_the_first_template_that_matches(uri: str, served_by: str):
+    """SDK-defined: which handler serves an encoded URI that a catch-all template also matches."""
+    mcp = MCPServer()
+
+    @mcp.resource("file:///my notes")
+    def notes() -> str:
+        raise NotImplementedError
+
+    @mcp.resource("file:///café/{name}")
+    def page(name: str) -> str:
+        return "specific template"
+
+    @mcp.resource("file:///{+path}")
+    def anything(path: str) -> str:
+        return "catch-all"
+
+    async with Client(mcp) as client:
+        result = await client.read_resource(uri)
+
+    assert result.contents == [TextResourceContents(uri=uri, mime_type="text/plain", text=served_by)]
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        pytest.param("file:///docs%2Fcaf%C3%A9", id="static-encoded-slash"),
+        pytest.param("file:///docs%2Fcaf%C3%A9/menu", id="template-encoded-slash"),
+        pytest.param("file:///docs/caf%25C3%25A9", id="encoded-twice"),
+        pytest.param("file:///docs/caf%C3%A9/..%2Fsecret", id="path-traversal"),
+    ],
+)
+async def test_percent_encoding_does_not_make_a_different_or_unsafe_uri_readable(uri: str):
+    """SDK-defined: the requested URI is not decoded for matching, and path-safety checks still apply."""
+    mcp = MCPServer()
+
+    @mcp.resource("file:///docs/café")
+    def index() -> str:
+        raise NotImplementedError
+
+    @mcp.resource("file:///docs/café/{name}")
+    def page(name: str) -> str:
+        raise NotImplementedError
+
+    async with Client(mcp) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.read_resource(uri)
+        assert exc_info.value.error.code == INVALID_PARAMS
+
+
+async def test_resource_named_after_an_undecodable_filename_can_be_registered():
+    """SDK-defined: the lone surrogate `os.listdir()` gives for such a name does not make registration raise."""
+    mcp = MCPServer()
+    uri = "file:///caf\udce9"
+
+    @mcp.resource(uri)
+    def index() -> str:
+        raise NotImplementedError
+
+    assert [resource.uri for resource in await mcp.list_resources()] == [uri]
+
+
 async def test_static_resource_with_context_param_errors():
     """A non-template URI with a Context-only handler should error
     at decoration time with a clear message, not silently register

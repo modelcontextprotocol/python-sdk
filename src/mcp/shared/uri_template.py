@@ -51,6 +51,8 @@ from dataclasses import dataclass, field
 from typing import Literal, TypeAlias, cast
 from urllib.parse import quote, unquote
 
+from mcp.shared._uri_encoding import RESERVED, encode_literal
+
 __all__ = [
     "DEFAULT_MAX_TEMPLATE_LENGTH",
     "DEFAULT_MAX_VARIABLES",
@@ -73,9 +75,6 @@ _VARNAME_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$")
 DEFAULT_MAX_TEMPLATE_LENGTH = 8_192
 DEFAULT_MAX_VARIABLES = 256
 DEFAULT_MAX_URI_LENGTH = 65_536
-
-# RFC 3986 reserved characters, kept unencoded by {+var} and {#var}.
-_RESERVED = ":/?#[]@!$&'()*+,;="
 
 
 @dataclass(frozen=True)
@@ -218,11 +217,15 @@ def _encode(value: str, *, allow_reserved: bool) -> str:
     out: list[str] = []
     last = 0
     for m in _PCT_TRIPLET_RE.finditer(value):
-        out.append(quote(value[last : m.start()], safe=_RESERVED))
+        out.append(quote(value[last : m.start()], safe=RESERVED))
         out.append(m.group())
         last = m.end()
-    out.append(quote(value[last:], safe=_RESERVED))
+    out.append(quote(value[last:], safe=RESERVED))
     return "".join(out)
+
+
+def _encode_literals(atoms: list[_Atom]) -> list[_Atom]:
+    return [_Lit(encode_literal(atom.text)) if isinstance(atom, _Lit) else atom for atom in atoms]
 
 
 def _expand_expression(expr: _Expression, variables: Mapping[str, str | Sequence[str]]) -> str:
@@ -297,6 +300,8 @@ class UriTemplate:
     _greedy: Variable | None = field(repr=False, compare=False)
     _suffix: list[_Atom] = field(repr=False, compare=False)
     _query_variables: list[Variable] = field(repr=False, compare=False)
+    # `_prefix` and `_suffix` with their literals percent-encoded, or None if that changes nothing.
+    _encoded: tuple[list[_Atom], list[_Atom]] | None = field(default=None, repr=False, compare=False)
 
     @staticmethod
     def is_template(value: str) -> bool:
@@ -358,6 +363,7 @@ class UriTemplate:
         path_parts, query_vars = _split_query_tail(parts)
         atoms = _flatten(path_parts)
         prefix, greedy, suffix = _partition_greedy(atoms, template)
+        encoded = (_encode_literals(prefix), _encode_literals(suffix))
 
         return cls(
             template=template,
@@ -367,6 +373,7 @@ class UriTemplate:
             _greedy=greedy,
             _suffix=suffix,
             _query_variables=query_vars,
+            _encoded=encoded if encoded != (prefix, suffix) else None,
         )
 
     @property
@@ -466,6 +473,9 @@ class UriTemplate:
         example, `file{.ext}` with `ext="tar.gz"` does not match its own
         expansion, and `{+v}` with `v="%33"` matches back as `"3"`.
 
+        Literal text matches as written or, failing that, percent-encoded:
+        `docs://café/{name}` also matches `docs://caf%C3%A9/menu`.
+
         Matching is structural at the URI level only: a simple ``{name}``
         will not match across a literal ``/`` in the URI (the scan stops
         there), but a percent-encoded ``%2F`` that decodes to ``/`` is
@@ -537,13 +547,23 @@ class UriTemplate:
         return self._scan(uri)
 
     def _scan(self, uri: str) -> dict[str, str | list[str]] | None:
+        """Scan with the literals as written, then percent-encoded."""
+        # Normalizing the URI instead would confuse a literal space with a `%20` inside a value.
+        result = self._scan_atoms(self._prefix, self._suffix, uri)
+        if result is None and self._encoded is not None:
+            return self._scan_atoms(*self._encoded, uri)
+        return result
+
+    def _scan_atoms(
+        self, prefix_atoms: list[_Atom], suffix_atoms: list[_Atom], uri: str
+    ) -> dict[str, str | list[str]] | None:
         """Run the two-ended linear scan against the path portion of a URI."""
         n = len(uri)
 
         if self._greedy is None:
             # No greedy var: the suffix IS the whole template, scanned
             # right-to-left and anchored so atoms[0] matches at position 0.
-            suffix = _scan_suffix(self._suffix, uri, n, anchored=True)
+            suffix = _scan_suffix(suffix_atoms, uri, n, anchored=True)
             if suffix is None:
                 return None
             suffix_result, suffix_start = suffix
@@ -554,11 +574,11 @@ class UriTemplate:
         # rfind-derived anchor does not depend on how far the prefix
         # scans. Scan the suffix first, then give the prefix that exact
         # position as its ceiling so it cannot consume past the anchor.
-        suffix = _scan_suffix(self._suffix, uri, n, anchored=False)
+        suffix = _scan_suffix(suffix_atoms, uri, n, anchored=False)
         if suffix is None:
             return None
         suffix_result, suffix_start = suffix
-        prefix = _scan_prefix(self._prefix, uri, 0, suffix_start)
+        prefix = _scan_prefix(prefix_atoms, uri, 0, suffix_start)
         if prefix is None:
             return None
         prefix_result, prefix_end = prefix
