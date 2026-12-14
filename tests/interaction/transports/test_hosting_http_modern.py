@@ -23,7 +23,9 @@ from mcp_types import (
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
+    PARSE_ERROR,
     SERVER_INFO_META_KEY,
+    UNSUPPORTED_PROTOCOL_VERSION,
     CallToolRequestParams,
     CallToolResult,
     DiscoverResult,
@@ -49,7 +51,7 @@ from mcp import MCPError
 from mcp.client.client import Client
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server import Server, ServerRequestContext
+from mcp.server import MCPServer, Server, ServerRequestContext
 from mcp.server.context import CallNext, HandlerResult
 from tests.interaction._connect import BASE_URL, base_headers, initialize_via_http, mounted_app
 from tests.interaction._requirements import requirement
@@ -322,14 +324,86 @@ async def test_modern_envelope_missing_required_meta_key_is_invalid_params_at_ht
     assert JSONRPCError.model_validate(response.json()).error.code == INVALID_PARAMS
 
 
-@requirement("hosting:http:modern:handler-error-status-via-table")
-async def test_modern_handler_raised_mcperror_maps_to_status_via_error_code_table() -> None:
-    """A handler-raised ``MCPError`` reaches the wire as a top-level JSON-RPC error at the table-mapped HTTP status.
+@requirement("hosting:http:modern:invalid-params-status")
+@pytest.mark.parametrize("json_response", [True, False], ids=["json", "sse"])
+@pytest.mark.parametrize(
+    ("params", "status"),
+    [
+        pytest.param({"_meta": _meta_envelope() | {CLIENT_CAPABILITIES_META_KEY: 42}}, 400, id="meta"),
+        pytest.param({"_meta": _meta_envelope(), "cursor": 42}, 200, id="method-param"),
+    ],
+)
+async def test_modern_wrongly_typed_value_is_http_400_only_inside_meta(
+    params: dict[str, object], status: int, json_response: bool
+) -> None:
+    """SDK-defined: a wrongly typed `_meta` value gets the 400 the spec gives a missing one; other params get 200.
 
-    SDK-defined for the HTTP status: the modern entry maps every JSON-RPC ``error.code`` -- whether
-    classifier-origin or handler-origin -- through one error-code-to-status table, so a handler
-    raising ``MISSING_REQUIRED_CLIENT_CAPABILITY`` produces HTTP 400 with ``error.data`` preserved.
-    Spec-mandated for the error code: the named code and its ``requiredCapabilities`` data shape are
+    Raw HTTP because the typed client cannot send either value and does not expose the status.
+    """
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params}
+    async with mounted_app(_server(), json_response=json_response) as (http, _):
+        response = await http.post("/mcp", json=body, headers=_modern_headers(method="tools/list"))
+
+    assert response.status_code == status
+    assert JSONRPCError.model_validate(response.json()).error.code == INVALID_PARAMS
+
+
+@requirement("hosting:http:modern:handler-error-status")
+@pytest.mark.parametrize("json_response", [True, False], ids=["json", "sse"])
+async def test_modern_missing_resource_is_invalid_params_at_http_200(json_response: bool) -> None:
+    """Reading a resource that does not exist is INVALID_PARAMS (spec-mandated) at HTTP 200 (SDK-defined).
+
+    Asserted at the wire because the HTTP status is the assertion.
+    """
+    uri = "notes://missing"
+    body = {"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": uri, "_meta": _meta_envelope()}}
+    async with mounted_app(MCPServer("notes"), json_response=json_response) as (http, _):
+        response = await http.post("/mcp", json=body, headers=_modern_headers(method="resources/read", name=uri))
+
+    assert response.status_code == 200
+    assert JSONRPCError.model_validate(response.json()).error == snapshot(
+        ErrorData(code=INVALID_PARAMS, message="Unknown resource: notes://missing", data={"uri": "notes://missing"})
+    )
+
+
+@requirement("hosting:http:modern:handler-error-status")
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        (PARSE_ERROR, 200),
+        (INVALID_REQUEST, 200),
+        (INVALID_PARAMS, 200),
+        (HEADER_MISMATCH, 400),
+        (UNSUPPORTED_PROTOCOL_VERSION, 400),
+        (METHOD_NOT_FOUND, 404),
+    ],
+)
+async def test_modern_handler_error_is_http_200_unless_the_spec_gives_its_code_a_status(code: int, status: int) -> None:
+    """A handler's `MCPError` travels at HTTP 200 (SDK-defined), except for codes with a spec-mandated status.
+
+    Asserted at the wire because the HTTP status is the assertion.
+    """
+    error = ErrorData(code=code, message="refused")
+
+    async def refuse(ctx: ServerRequestContext, params: RequestParams) -> EmptyResult:
+        assert ctx.method == "test/refuse"
+        raise MCPError.from_error_data(error)
+
+    server = Server("modern")
+    server.add_request_handler("test/refuse", RequestParams, refuse)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "test/refuse", "params": {"_meta": _meta_envelope()}}
+    async with mounted_app(server) as (http, _):
+        response = await http.post("/mcp", json=body, headers=_modern_headers(method="test/refuse"))
+
+    assert response.status_code == status
+    assert JSONRPCError.model_validate(response.json()).error == error
+
+
+@requirement("hosting:http:modern:handler-error-status")
+async def test_modern_handler_raised_missing_capability_error_is_http_400() -> None:
+    """A handler raising `MISSING_REQUIRED_CLIENT_CAPABILITY` produces HTTP 400 with `error.data` preserved.
+
+    Spec-mandated: the status, the named code and its ``requiredCapabilities`` data shape are
     the spec's capability-gating contract. Registered via the low-level ``add_request_handler`` so
     the high-level tool wrapper's error-swallowing is not on the path.
     """
