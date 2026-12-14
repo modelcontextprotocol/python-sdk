@@ -96,7 +96,7 @@ A couple of things about running are not about the transport. They are construct
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level`: handed to `logging.basicConfig()` the moment `MCPServer(...)` is constructed. That configures the **root** logger, so it sets the level for your own loggers too, not just the SDK's. Default `"INFO"`.
+* `log_level`: handed to `logging.basicConfig()` the moment `MCPServer(...)` is constructed. That configures the **root** logger, so it sets the level for your own loggers too, not just the SDK's. Default `"INFO"`. Pass `None` to configure logging yourself (see **[Logging](../handlers/logging.md#the-level)**).
 * `debug`: forwarded to the Starlette app that the HTTP transports build. Default `False`.
 
 Both land on `mcp.settings`, which you can read back at runtime.
