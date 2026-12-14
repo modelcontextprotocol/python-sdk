@@ -113,8 +113,14 @@ class StdioServerParameters(BaseModel):
     encoding: str = "utf-8"
     """Text encoding for messages to and from the server."""
 
-    encoding_error_handler: Literal["strict", "ignore", "replace"] = "strict"
-    """Encoding error handler; see https://docs.python.org/3/library/codecs.html#error-handlers."""
+    encoding_error_handler: Literal["strict", "ignore", "replace"] = "replace"
+    """Encoding error handler; see https://docs.python.org/3/library/codecs.html#error-handlers.
+
+    By default, undecodable bytes from the server become U+FFFD. With `"strict"`, a response that
+    contains them fails its request with `PARSE_ERROR` instead.
+
+    Messages to the server are encoded strictly unless you set this explicitly.
+    """
 
 
 @asynccontextmanager
@@ -148,25 +154,24 @@ async def stdio_client(
     async def stdout_reader() -> None:
         assert process.stdout, "Opened process is missing stdout"
 
-        stdout = TextReceiveStream(process.stdout, encoding=server.encoding, errors=server.encoding_error_handler)
+        # A strict decoder would end the stream at the first bad byte; escaped, it only fails its own line's parse.
+        errors = "surrogateescape" if server.encoding_error_handler == "strict" else server.encoding_error_handler
+        stdout = TextReceiveStream(process.stdout, encoding=server.encoding, errors=errors)
         try:
             async with read_stream_writer:
-                try:
-                    # One line at a time; no read-ahead while a delivery is blocked.
-                    pending: list[str] = []
-                    async for chunk in stdout:
-                        pending.append(chunk)
-                        if "\n" not in chunk:
-                            continue  # joining on every chunk would take quadratic time on a long line
-                        *lines, rest = "".join(pending).split("\n")
-                        pending = [rest]
-                        for line in lines:
-                            try:
-                                await read_stream_writer.send(_parse_line(line))
-                            except (anyio.ClosedResourceError, anyio.BrokenResourceError):
-                                return  # the session is gone; only the drain below remains
-                finally:
-                    await _drain_stdout(process)
+                # One line at a time; no read-ahead while a delivery is blocked.
+                pending: list[str] = []
+                async for chunk in stdout:
+                    pending.append(chunk)
+                    if "\n" not in chunk:
+                        continue  # joining on every chunk would take quadratic time on a long line
+                    *lines, rest = "".join(pending).split("\n")
+                    pending = [rest]
+                    for line in lines:
+                        try:
+                            await read_stream_writer.send(_parse_line(line))
+                        except (anyio.ClosedResourceError, anyio.BrokenResourceError):
+                            return  # the session is gone; only the drain below remains
         except anyio.ClosedResourceError:
             pass  # our own shutdown closed the stdout stream under the read
         except (anyio.BrokenResourceError, ConnectionError):
@@ -174,15 +179,20 @@ async def stdio_client(
             # the session sees clean closure when the read stream closes.
             if not shutting_down:
                 logger.exception("Reading from the MCP server's stdout failed mid-session")
+        finally:
+            # After the read stream has closed: the drain can last as long as the server does.
+            await _drain_stdout(process)
 
     async def stdin_writer() -> None:
         assert process.stdin, "Opened process is missing stdin"
 
+        # The lenient default is for the server's output; it must not rewrite what the caller sends.
+        errors = server.encoding_error_handler if "encoding_error_handler" in server.model_fields_set else "strict"
         try:
             async with write_stream_reader:
                 async for session_message in write_stream_reader:
                     json = session_message.message.model_dump_json(by_alias=True, exclude_unset=True)
-                    data = (json + "\n").encode(encoding=server.encoding, errors=server.encoding_error_handler)
+                    data = (json + "\n").encode(encoding=server.encoding, errors=errors)
                     await process.stdin.send(data)
         except (anyio.ClosedResourceError, anyio.BrokenResourceError, OSError):
             # The server may still be alive: close the read stream so the session
@@ -231,8 +241,20 @@ def _parse_line(line: str) -> SessionMessage | Exception:
         message = types.jsonrpc_message_adapter.validate_json(line, by_name=False)
     except ValueError as exc:
         logger.exception("Failed to parse JSONRPC message from server")
-        return exc
+        return _undecodable_response_error(line) or exc
     return SessionMessage(message)
+
+
+def _undecodable_response_error(line: str) -> SessionMessage | None:
+    """Returns an error for the waiting request, if the rejected line is a valid response but for its escaped bytes."""
+    try:
+        message = types.jsonrpc_message_adapter.validate_json(line.encode(errors="replace"), by_name=False)
+    except ValueError:
+        return None
+    if not isinstance(message, types.JSONRPCResponse | types.JSONRPCError):
+        return None
+    error = types.ErrorData(code=types.PARSE_ERROR, message="Server response contains undecodable bytes")
+    return SessionMessage(types.JSONRPCError(jsonrpc="2.0", id=message.id, error=error))
 
 
 async def _drain_stdout(process: ServerProcess) -> None:
