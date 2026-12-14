@@ -123,6 +123,24 @@ async def test_login_and_refresh_succeed_when_the_server_rejects_client_id_along
 
 
 @requirement("client-auth:token-endpoint-auth-method:basic-retry")
+async def test_a_refresh_after_a_401_succeeds_when_the_server_rejects_client_id_alongside_basic() -> None:
+    """SDK-defined: when the server stops accepting the access token, the refresh is retried and no login follows."""
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider()
+    storage = preregister(provider)
+    server = Server("guarded", on_list_tools=list_tools)
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server, provider=provider, storage=storage, app_shim=reject_client_id_field, on_request=on_request
+        ) as (client, _):
+            provider.access_tokens.clear()
+            await client.list_tools()
+
+    assert token_attempts(recorded)[2:] == snapshot([("refresh_token", "cid"), ("refresh_token", None)])
+
+
+@requirement("client-auth:token-endpoint-auth-method:basic-retry")
 async def test_identity_assertion_succeeds_when_the_server_rejects_client_id_alongside_basic() -> None:
     """SDK-defined: the identity-assertion provider, which has its own flow, retries the same way."""
     recorded, on_request = record_requests()

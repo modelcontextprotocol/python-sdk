@@ -411,6 +411,20 @@ class OAuthClientProvider(RedirectAwareAuth):
                 f"Protected Resource Metadata request failed: {response.status_code}"
             )  # pragma: no cover
 
+    async def _read_oauth_metadata(self, response: httpx2.Response, expected_issuer: str) -> bool:
+        """Validate and keep any authorization server metadata in `response`. Returns True if discovery should stop."""
+        ok, asm = await handle_auth_metadata_response(response)
+        if asm is None:
+            return not ok
+        # SEP-2468 / RFC 8414 §3.3: the metadata must name the expected issuer.
+        # On the legacy path a root issuer rendered with its trailing slash
+        # names the same origin.
+        if self.context.auth_server_url is None and issuers_match(str(asm.issuer), expected_issuer):
+            expected_issuer = str(asm.issuer)
+        validate_metadata_issuer(asm, expected_issuer)
+        self.context.oauth_metadata = asm
+        return True
+
     async def _read_registration(
         self, response: httpx2.Response, asm_attempts: list[str]
     ) -> OAuthClientInformationFull:
@@ -714,12 +728,11 @@ class OAuthClientProvider(RedirectAwareAuth):
             response = yield request
 
             # Machine-to-machine providers have no redirect handler, so they can still get a new token.
-            if request.extensions.get(NO_INTERACTIVE_LOGIN) and self.context.redirect_handler is not None:
-                return
+            may_authorize = not request.extensions.get(NO_INTERACTIVE_LOGIN) or self.context.redirect_handler is None
 
             step_up = _is_scope_challenge(response)
 
-            if response.status_code == 401 or step_up:
+            if may_authorize and (response.status_code == 401 or step_up):
                 # Perform full OAuth flow
                 try:
                     # Read before discovery, which may clear the tokens: on a restart the stored
@@ -781,22 +794,9 @@ class OAuthClientProvider(RedirectAwareAuth):
                             redacted_url = oauth_metadata_request.url.copy_with(userinfo=b"")
                             asm_attempts.append(f"HTTP {oauth_metadata_response.status_code} from {redacted_url}")
 
-                            ok, asm = await handle_auth_metadata_response(oauth_metadata_response)
-                            if not ok:
+                            if await self._read_oauth_metadata(oauth_metadata_response, expected_issuer):
                                 break
-                            if ok and asm:
-                                # SEP-2468 / RFC 8414 §3.3: the metadata must name the expected issuer.
-                                # On the legacy path a root issuer rendered with its trailing slash
-                                # names the same origin.
-                                if self.context.auth_server_url is None and issuers_match(
-                                    str(asm.issuer), expected_issuer
-                                ):
-                                    expected_issuer = str(asm.issuer)
-                                validate_metadata_issuer(asm, expected_issuer)
-                                self.context.oauth_metadata = asm
-                                break
-                            else:
-                                logger.debug(f"OAuth metadata discovery failed: {url}")
+                            logger.debug(f"OAuth metadata discovery failed: {url}")
 
                     # Try the refresh token before asking the user. It cannot widen scope, so a step-up skips it.
                     if (
@@ -806,6 +806,8 @@ class OAuthClientProvider(RedirectAwareAuth):
                     ):
                         refresh_request = await self._refresh_token()
                         refresh_response = yield refresh_request
+                        if retry := await retry_without_client_id(refresh_request, refresh_response):
+                            refresh_response = yield retry
 
                         if await self._handle_refresh_response(refresh_response):
                             self._add_auth_header(request)
