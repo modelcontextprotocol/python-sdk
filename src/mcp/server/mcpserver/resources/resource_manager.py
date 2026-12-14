@@ -26,6 +26,11 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _literals_need_encoding(template: ResourceTemplate) -> bool:
+    literals = template.parsed_template.expand({})
+    return encode_literal(literals) != literals
+
+
 class ResourceManager:
     """Manages MCPServer resources."""
 
@@ -96,7 +101,7 @@ class ResourceManager:
     ) -> Resource | InputRequiredResult:
         """Get resource by URI, checking concrete resources first, then templates.
 
-        If neither matches, a concrete resource is also found by its percent-encoded URI.
+        If neither matches as written, a concrete resource is also found by its percent-encoded URI.
 
         A template function may return an `InputRequiredResult` instead of
         resource content (the 2026-07-28 multi-round-trip flow); it is passed
@@ -122,8 +127,13 @@ class ResourceManager:
         if resource := self._resources.get(uri_str):
             return resource
 
+        encoded_match = self._resources.get(self._encoded_uris.get(uri_str, uri_str))
+
         # Then check templates
         for template in self._templates.values():
+            # When both would match only in encoded form, the concrete resource still comes first.
+            if encoded_match and _literals_need_encoding(template):
+                continue
             try:
                 params = template.matches(uri_str)
             except ResourceSecurityError as e:
@@ -131,9 +141,9 @@ class ResourceManager:
             if params is not None:
                 return await template.create_resource(uri_str, params, context=context)
 
-        # Finally, check concrete resources by their percent-encoded URI
-        if (registered_uri := self._encoded_uris.get(uri_str)) and (resource := self._resources.get(registered_uri)):
-            return resource
+        # Last, so that a template matching this URI as written keeps serving it.
+        if encoded_match:
+            return encoded_match
 
         raise ResourceNotFoundError(f"Unknown resource: {uri}")
 

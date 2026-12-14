@@ -1872,6 +1872,25 @@ async def test_percent_encoded_uri_goes_to_the_first_template_that_matches(uri: 
     assert result.contents == [TextResourceContents(uri=uri, mime_type="text/plain", text=served_by)]
 
 
+@pytest.mark.parametrize("uri", ["file:///café/index", "file:///caf%C3%A9/index"])
+async def test_static_resource_wins_over_its_sibling_template_in_both_spellings(uri: str):
+    """SDK-defined: encoding the text they share does not hand a static resource's URI to the template."""
+    mcp = MCPServer()
+
+    @mcp.resource("file:///café/{name}")
+    def page(name: str) -> str:
+        raise NotImplementedError
+
+    @mcp.resource("file:///café/index")
+    def index() -> str:
+        return "index"
+
+    async with Client(mcp) as client:
+        result = await client.read_resource(uri)
+
+    assert result.contents == [TextResourceContents(uri=uri, mime_type="text/plain", text="index")]
+
+
 @pytest.mark.parametrize(
     "uri",
     [
