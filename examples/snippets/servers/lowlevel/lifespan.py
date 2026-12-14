@@ -8,6 +8,7 @@ from typing import TypedDict
 
 import mcp.server.stdio
 import mcp.types as types
+from mcp import MCPError
 from mcp.server import Server, ServerRequestContext
 
 
@@ -69,7 +70,7 @@ async def handle_call_tool(
 ) -> types.CallToolResult:
     """Handle database query tool call."""
     if params.name != "query_db":
-        raise ValueError(f"Unknown tool: {params.name}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {params.name}")
 
     db = ctx.lifespan_context["db"]
     results = await db.query((params.arguments or {})["query"])

@@ -246,7 +246,7 @@ async def test_raise_exceptions_false_sanitizes_handler_error_on_modern_inproc_p
     assert exc_info.value.__cause__ is None
 
 
-async def test_raising_callback_answers_the_server_with_code_zero_and_its_text():
+async def test_raising_callback_answers_the_server_with_code_zero_and_its_text() -> None:
     """SDK-defined: unlike a server handler's, a client callback's exception text is sent to the peer."""
     failure = RuntimeError("no terminal attached")
     received: list[types.ErrorData] = []

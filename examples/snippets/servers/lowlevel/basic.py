@@ -6,6 +6,7 @@ import asyncio
 
 import mcp.server.stdio
 import mcp.types as types
+from mcp import MCPError
 from mcp.server import Server, ServerRequestContext
 
 
@@ -27,7 +28,7 @@ async def handle_list_prompts(
 async def handle_get_prompt(ctx: ServerRequestContext, params: types.GetPromptRequestParams) -> types.GetPromptResult:
     """Get a specific prompt by name."""
     if params.name != "example-prompt":
-        raise ValueError(f"Unknown prompt: {params.name}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown prompt: {params.name}")
 
     arg1_value = (params.arguments or {}).get("arg1", "default")
 

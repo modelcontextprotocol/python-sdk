@@ -124,7 +124,7 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
 
     The decorated function is wrapped in pydantic's validate_call, so a value that cannot be
     coerced to the parameter's annotation fails before the body executes; `ran` stays empty to
-    prove it. The client sees only a generic internal error, with the pydantic detail withheld.
+    prove it. Known gap: the caller's mistake is reported as an internal error, not `INVALID_PARAMS`.
     """
     mcp = MCPServer("prompter")
     ran: list[str] = []

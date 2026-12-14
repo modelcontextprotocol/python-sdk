@@ -2,6 +2,7 @@ import anyio
 import click
 import httpx2
 import mcp.types as types
+from mcp import MCPError
 from mcp.server import Server, ServerRequestContext
 
 
@@ -42,10 +43,10 @@ async def handle_list_tools(
 
 async def handle_call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
     if params.name != "fetch":
-        raise ValueError(f"Unknown tool: {params.name}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {params.name}")
     arguments = params.arguments or {}
     if "url" not in arguments:
-        raise ValueError("Missing required argument 'url'")
+        return types.CallToolResult(content=[types.TextContent(text="Missing required argument 'url'")], is_error=True)
     content = await fetch_website(arguments["url"])
     return types.CallToolResult(content=content)
 
