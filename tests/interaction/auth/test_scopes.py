@@ -13,7 +13,7 @@ from mcp_types import INTERNAL_ERROR, ListToolsResult, PaginatedRequestParams
 from pydantic import AnyHttpUrl, AnyUrl
 
 from mcp import MCPDeprecationWarning, MCPError
-from mcp.client.auth import OAuthClientProvider
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError
 from mcp.client.auth.extensions.client_credentials import (
     ClientCredentialsOAuthProvider,
     PrivateKeyJWTOAuthProvider,
@@ -39,6 +39,15 @@ from tests.interaction.auth._harness import (
 from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
 
 pytestmark = pytest.mark.anyio
+
+each_machine_to_machine_provider = pytest.mark.parametrize(
+    "build_auth",
+    [
+        partial(ClientCredentialsOAuthProvider, client_secret="secret"),
+        partial(PrivateKeyJWTOAuthProvider, assertion_provider=static_assertion_provider("a.prebuilt.jwt")),
+    ],
+    ids=["client-secret", "private-key-jwt"],
+)
 
 
 async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
@@ -164,29 +173,64 @@ async def test_a_step_up_selects_from_the_earlier_scopes_and_the_challenged_ones
 
 
 @requirement("client-auth:scope-selection:callback")
-async def test_a_request_that_needs_a_scope_the_callback_leaves_out_fails_after_one_more_sign_in() -> None:
-    """SDK-defined: the client neither overrules the callback nor keeps retrying."""
+@pytest.mark.parametrize("at_step_up", [["read"], ["read", "offline_access"]])
+async def test_a_request_that_needs_a_scope_the_callback_leaves_out_fails_without_another_sign_in(
+    at_step_up: list[str],
+) -> None:
+    """SDK-defined: a new token would give no more access, so the client keeps using the one it has."""
     provider = InMemoryAuthorizationServerProvider()
     server = Server("guarded", on_list_tools=list_tools)
-    settings = auth_settings(required_scopes=["read", "write"])
+    settings = auth_settings(required_scopes=["read"])
+    step_up = step_up_shim('Bearer error="insufficient_scope", scope="write"')
+    selections = iter([["read"], at_step_up])
 
     async def select_scopes(scopes: list[str]) -> list[str]:
-        return ["read"]
+        return next(selections)
 
     auth, headless = browser_login(select_scopes)
 
     with anyio.fail_after(5):
         # A pinned version connects without a request, so the first call meets the 401 and the second the 403.
         async with connect_with_oauth(
-            server, provider=provider, settings=settings, auth=auth, headless=headless, mode="2026-07-28"
+            server,
+            provider=provider,
+            settings=settings,
+            auth=auth,
+            headless=headless,
+            app_shim=step_up,
+            mode="2026-07-28",
         ) as (client, _):
-            with pytest.raises(MCPError) as after_sign_in:
-                await client.list_tools()
-            with pytest.raises(MCPError) as after_step_up:
-                await client.list_tools()
-            assert after_sign_in.value.code == after_step_up.value.code == INTERNAL_ERROR
+            await client.list_tools(cache_mode="bypass")
+            with pytest.raises(MCPError) as exc_info:
+                await client.list_tools(cache_mode="bypass")
+            await client.list_tools(cache_mode="bypass")
 
-    assert requested_scopes(headless) == ["read", "read"]
+    assert exc_info.value.code == INTERNAL_ERROR
+    assert requested_scopes(headless) == ["read"]
+
+
+@requirement("client-auth:scope-selection:callback")
+async def test_a_step_up_for_a_scope_already_granted_signs_in_again_when_the_callback_leaves_nothing_out() -> None:
+    """SDK-defined: only the callback's refusal skips a step-up, since the token's recorded scope may be stale."""
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+
+    async def select_scopes(scopes: list[str]) -> list[str]:
+        return scopes
+
+    auth, headless = browser_login(select_scopes)
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server,
+            provider=provider,
+            auth=auth,
+            headless=headless,
+            app_shim=step_up_shim('Bearer error="insufficient_scope", scope="mcp"'),
+        ) as (client, _):
+            await client.list_tools()
+
+    assert requested_scopes(headless) == ["mcp", "mcp"]
 
 
 @requirement("client-auth:scope-selection:callback")
@@ -227,14 +271,7 @@ async def test_another_provider_sharing_the_client_metadata_cannot_widen_the_sel
 
 
 @requirement("client-auth:scope-selection:callback")
-@pytest.mark.parametrize(
-    "build_auth",
-    [
-        partial(ClientCredentialsOAuthProvider, client_secret="secret"),
-        partial(PrivateKeyJWTOAuthProvider, assertion_provider=static_assertion_provider("a.prebuilt.jwt")),
-    ],
-    ids=["client-secret", "private-key-jwt"],
-)
+@each_machine_to_machine_provider
 async def test_a_machine_to_machine_provider_requests_a_token_for_the_selected_scopes(
     build_auth: Callable[..., OAuthClientProvider],
 ) -> None:
@@ -268,6 +305,33 @@ async def test_a_machine_to_machine_provider_requests_a_token_for_the_selected_s
     assert [parse_qs(r.content.decode())["scope"] for r in recorded if r.path == "/token"] == [["read"]]
 
 
+@requirement("client-auth:scope-selection:callback")
+@pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")
+@each_machine_to_machine_provider
+@pytest.mark.parametrize("with_callback", [True, False])
+async def test_a_machine_to_machine_provider_refuses_another_issuer_before_it_selects_scopes(
+    build_auth: Callable[..., OAuthClientProvider], with_callback: bool
+) -> None:
+    """SDK-defined: neither a callback that raises nor the fallback warning can end the flow before the issuer check."""
+    provider = InMemoryAuthorizationServerProvider()
+    settings = naming_no_scopes(authorization_server_lists=["read"])
+
+    async def select_scopes(scopes: list[str]) -> list[str]:
+        raise NotImplementedError
+
+    auth = build_auth(
+        server_url=f"{BASE_URL}/mcp",
+        storage=InMemoryTokenStorage(),
+        client_id="m2m",
+        issuer="https://auth.example.com",
+        select_scopes=select_scopes if with_callback else None,
+    )
+
+    with anyio.fail_after(5):
+        with pytest.RaisesGroup(OAuthFlowError, flatten_subgroups=True):
+            await connect_with_oauth(Server("guarded"), provider=provider, settings=settings, auth=auth).__aenter__()
+
+
 @requirement("client-auth:scope-selection:priority")
 async def test_falling_back_to_the_authorization_servers_scopes_warns_and_still_requests_them_all() -> None:
     """Pins a known gap (#3781): the spec omits `scope` when the MCP server names none."""
@@ -281,7 +345,7 @@ async def test_falling_back_to_the_authorization_servers_scopes_warns_and_still_
 
     assert [str(warning.message) for warning in caught] == snapshot(
         [
-            "The MCP server names no scopes, so the OAuth client is falling back to every scope the "
+            "The MCP server at 127.0.0.1 names no scopes, so the OAuth client is falling back to every scope the "
             "authorization server lists. This fallback is deprecated and will be removed in 3.0; pass a "
             "`select_scopes` callback that returns the scopes you need."
         ]

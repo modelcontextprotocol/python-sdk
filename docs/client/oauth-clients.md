@@ -105,11 +105,11 @@ To choose for yourself, pass **`select_scopes`**:
 --8<-- "docs_src/oauth_clients/tutorial003.py"
 ```
 
-It receives the scopes the provider is about to request and returns the ones you want. If the server advertises `books:read`, `books:write` and `billing:admin`, this client registers and signs in with only `books:read`. A token you already have in storage keeps its scopes.
+It receives the scopes the provider is about to request and returns the ones you want. If the server advertises `books:read`, `books:write` and `billing:admin`, this client registers and signs in with only `books:read`. A token or registration you already have in storage keeps its scopes.
 
 You can also add scopes, or ignore the argument and return a fixed list. Keep `offline_access` when it's there: some authorization servers won't issue a refresh token without it.
 
-Your function runs again when the server answers a request with a `403` asking for more scopes. If you leave out one that the request needs, the user signs in again and the request still fails.
+Your function runs again when the server answers a request with a `403` asking for more scopes. If you leave those out, the request fails and the provider keeps the token it has.
 
 !!! warning
     An empty list doesn't mean "no access". It sends no `scope` at all, and the authorization

@@ -146,6 +146,9 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
     def _select_authorization_server(self, advertised: list[str]) -> str:
         return _preferred_authorization_server(advertised, self._issuer)
 
+    def _check_authorization_server(self) -> None:
+        _require_metadata_for_configured_issuer(self.context, self._issuer)
+
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform client_credentials authorization."""
         return await self._exchange_token_client_credentials()
@@ -391,6 +394,9 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
 
     def _select_authorization_server(self, advertised: list[str]) -> str:
         return _preferred_authorization_server(advertised, self._issuer)
+
+    def _check_authorization_server(self) -> None:
+        _require_metadata_for_configured_issuer(self.context, self._issuer)
 
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform client_credentials authorization with private_key_jwt."""

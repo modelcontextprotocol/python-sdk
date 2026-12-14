@@ -640,6 +640,9 @@ class OAuthClientProvider(RedirectAwareAuth):
         the 2025-03-26 well-known URL is built from (RFC 8414 §3.3)."""
         return self.context.auth_server_url or _origin_issuer(self.context.server_url)
 
+    def _check_authorization_server(self) -> None:
+        """Raise if the discovered authorization server must not be used; by default any may be."""
+
     def _warn_on_scope_fallback(self, challenge: httpx2.Response) -> None:
         """Warn if the authorization server's whole `scopes_supported` list is about to be requested."""
         if self._select_scopes_callback is not None:
@@ -648,8 +651,9 @@ class OAuthClientProvider(RedirectAwareAuth):
             extract_scope_from_www_auth(challenge), self.context.protected_resource_metadata
         )
         if mcp_server_scope is None and self.context.oauth_metadata and self.context.oauth_metadata.scopes_supported:
+            host = urlparse(self.context.server_url).hostname  # the rest of the URL may hold credentials
             warnings.warn(
-                "The MCP server names no scopes, so the OAuth client is falling back to every scope the "
+                f"The MCP server at {host} names no scopes, so the OAuth client is falling back to every scope the "
                 "authorization server lists. This fallback is deprecated and will be removed in 3.0; pass a "
                 "`select_scopes` callback that returns the scopes you need.",
                 MCPDeprecationWarning,
@@ -659,9 +663,19 @@ class OAuthClientProvider(RedirectAwareAuth):
         """Give the `select_scopes` callback, if there is one, the last word on `scope`."""
         if self._select_scopes_callback is None:
             return scope
-        selected = await self._select_scopes_callback(scope.split() if scope else [])
+        with waiting_on_a_person():
+            selected = await self._select_scopes_callback(scope.split() if scope else [])
         # Deduplicated: a step-up offers the callback its own earlier additions, which it may add again.
         return " ".join(dict.fromkeys(selected)) or None
+
+    def _step_up_declined(self, offered_scope: str | None) -> bool:
+        """Whether `select_scopes` left out an offered scope and chose none that the current token lacks."""
+        tokens = self.context.current_tokens
+        selected = set((self.context.client_metadata.scope or "").split())
+        if tokens is None or selected.issuperset((offered_scope or "").split()):
+            return False
+        # `offline_access` gives no access to the resource, and a token response may not list it.
+        return selected <= {*(tokens.scope or "").split(), "offline_access"}
 
     async def _auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         """The OAuth flow proper; `async_auth_flow` drives it (see `RedirectAwareAuth`)."""
@@ -786,6 +800,8 @@ class OAuthClientProvider(RedirectAwareAuth):
                                 logger.debug(f"OAuth metadata discovery failed: {url}")
 
                     # Step 3: Apply scope selection strategy
+                    # Checked first: leaving the flow below would keep a refused server's metadata for a refresh.
+                    self._check_authorization_server()
                     self._warn_on_scope_fallback(response)
                     challenged_scope = get_client_metadata_scopes(
                         extract_scope_from_www_auth(response),
@@ -793,15 +809,14 @@ class OAuthClientProvider(RedirectAwareAuth):
                         self.context.oauth_metadata,
                         self.context.client_metadata.grant_types,
                     )
-                    if step_up:
-                        # SEP-2350: union previously requested scopes with the newly challenged ones so
-                        # escalating one operation keeps the others' grants, folding in the granted
-                        # scope read above since client_metadata.scope is not reloaded on a restart.
-                        prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)
-                        scope = union_scopes(prior_scope, challenged_scope)
-                    else:
-                        scope = challenged_scope
+                    # SEP-2350: union previously requested scopes with the newly challenged ones so
+                    # escalating one operation keeps the others' grants, folding in the granted
+                    # scope read above since client_metadata.scope is not reloaded on a restart.
+                    prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)
+                    scope = union_scopes(prior_scope, challenged_scope) if step_up else challenged_scope
                     self.context.client_metadata.scope = await self._apply_select_scopes(scope)
+                    if step_up and self._step_up_declined(scope):
+                        return
 
                     # Step 4: Register client or use URL-based client ID (CIMD)
                     if not self.context.client_info:
