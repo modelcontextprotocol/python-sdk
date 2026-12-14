@@ -33,6 +33,7 @@ from mcp.extensions.skills.types import (
 from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import MCPServer
 from mcp.shared.exceptions import MCPError
+from mcp.shared.uri_template import DEFAULT_MAX_URI_LENGTH
 
 pytestmark = pytest.mark.anyio
 
@@ -436,3 +437,30 @@ async def test_directory_read_rejects_a_handler_result_with_a_grandchild() -> No
                 ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), ReadDirectoryResult
             )
     assert exc_info.value.code == INTERNAL_ERROR
+
+
+def _uri_of_length(length: int, suffix: str) -> str:
+    return "skill://".ljust(length - len(suffix), "a") + suffix
+
+
+async def test_get_skill_rejects_a_uri_over_the_length_limit_without_repeating_it() -> None:
+    """SDK-defined: a URI at the limit reaches the handler, and one character more does not."""
+    async with Client(_server(), extensions=[ClientSkills()]) as client:
+        skills = client.extension(ClientSkills)
+        with pytest.raises(MCPError) as at_limit:
+            await skills.get_skill(_uri_of_length(DEFAULT_MAX_URI_LENGTH, "/pdf/SKILL.md"))
+        with pytest.raises(MCPError) as over_limit:
+            await skills.get_skill(_uri_of_length(DEFAULT_MAX_URI_LENGTH + 1, "/pdf/SKILL.md"))
+    assert at_limit.value.message == "unknown skill"
+    assert over_limit.value.code == INVALID_PARAMS
+    assert over_limit.value.message == snapshot("skill URI is longer than 65536 characters")
+
+
+@pytest.mark.parametrize("suffix", ["/templates", "/templates/"])
+async def test_read_directory_rejects_a_uri_over_the_length_limit_without_repeating_it(suffix: str) -> None:
+    """SDK-defined: the length is checked first, even when the URI is also malformed."""
+    async with Client(_server(with_directory_read=True), extensions=[ClientSkills()]) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.extension(ClientSkills).read_directory(_uri_of_length(DEFAULT_MAX_URI_LENGTH + 1, suffix))
+    assert exc_info.value.code == INVALID_PARAMS
+    assert exc_info.value.message == snapshot("directory URI is longer than 65536 characters")

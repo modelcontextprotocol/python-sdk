@@ -17,6 +17,8 @@ from mcp_types import CacheableResult, PaginatedRequestParams, PaginatedResult, 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+from mcp.shared.uri_template import DEFAULT_MAX_URI_LENGTH
+
 __all__ = [
     "Frontmatter",
     "SkillResource",
@@ -220,13 +222,20 @@ class ReadDirectoryRequest(Request[ReadDirectoryParams, Literal["resources/direc
     params: ReadDirectoryParams
 
 
+def _check_length(role: str, uri: str) -> None:
+    # Call this first: `urlsplit` caches its input, and the other errors repeat the URI.
+    if len(uri) > DEFAULT_MAX_URI_LENGTH:
+        raise ValueError(f"{role} is longer than {DEFAULT_MAX_URI_LENGTH} characters")
+
+
 def _split_resource_uri(role: str, uri: str) -> SplitResult:
     """Split an absolute resource URI, which error messages refer to as `role`.
 
     Raises:
-        ValueError: If `uri` has no scheme, has a query, a fragment or a control character,
+        ValueError: If `uri` is too long, has no scheme, has a query, a fragment or a control character,
             or has a `.`, `..` or empty segment once percent-decoded.
     """
+    _check_length(role, uri)
     parts = urlsplit(uri)
     # `urlsplit` silently drops leading spaces, some control characters, and an empty query or fragment.
     if not parts.scheme or re.search(r"^ |[\x00-\x1f?#]", uri):
@@ -287,6 +296,7 @@ def parse_directory_uri(uri: str) -> tuple[str, str, str]:
         ValueError: If `uri` has a trailing slash, a query, a fragment, a doubled slash
             or a traversal segment, or is otherwise not a valid absolute resource URI.
     """
+    _check_length("directory URI", uri)
     if uri.endswith("/"):
         raise ValueError(f"directory URI {uri!r} must not have a trailing slash")
     parts = _split_resource_uri("directory URI", uri)
