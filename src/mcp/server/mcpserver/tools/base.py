@@ -20,6 +20,7 @@ from mcp.server.mcpserver.resolve import (
     resolve_arguments,
     returns_input_required,
 )
+from mcp.server.mcpserver.utilities._signature import warn_on_unpassable_parameters
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, UntitledJsonSchema, func_metadata
 from mcp.shared._callable_inspection import is_async_callable
@@ -104,6 +105,7 @@ class Tool(BaseModel):
             skip_names=skip_names,
             structured_output=structured_output,
         )
+        warn_on_unpassable_parameters(fn, f"Tool {func_name!r}")
         parameters = func_arg_metadata.arg_model.model_json_schema(by_alias=True, schema_generator=UntitledJsonSchema)
         # The arguments model is generated, so its class-name title says nothing.
         parameters.pop("title", None)
