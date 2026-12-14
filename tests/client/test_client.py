@@ -246,6 +246,29 @@ async def test_raise_exceptions_false_sanitizes_handler_error_on_modern_inproc_p
     assert exc_info.value.__cause__ is None
 
 
+async def test_raising_callback_answers_the_server_with_code_zero_and_its_text() -> None:
+    """SDK-defined: unlike a server handler's, a client callback's exception text is sent to the peer."""
+    failure = RuntimeError("no terminal attached")
+    received: list[types.ErrorData] = []
+
+    async def elicitation_callback(
+        context: ClientRequestContext, params: types.ElicitRequestParams
+    ) -> types.ElicitResult:
+        raise failure
+
+    async def handle_call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "ask"
+        with pytest.raises(MCPError) as exc_info:
+            await ctx.session.elicit_form("Continue?", {"type": "object", "properties": {}})
+        received.append(exc_info.value.error)
+        return CallToolResult(content=[], is_error=True)
+
+    server = Server("test", on_call_tool=handle_call_tool)
+    async with Client(server, mode="legacy", elicitation_callback=elicitation_callback) as client:
+        await client.call_tool("ask", {})
+    assert received == [types.ErrorData(code=0, message=str(failure))]
+
+
 async def test_modern_inproc_path_refuses_server_initiated_requests():
     """The in-process modern entry enforces the same prohibition as the other
     modern entries: a handler's request-scoped server-initiated request is

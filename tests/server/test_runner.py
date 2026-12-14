@@ -800,7 +800,9 @@ async def test_runner_middleware_returning_error_data_produces_jsonrpc_error(ser
 
 
 @pytest.mark.anyio
-async def test_runner_handler_returning_unsupported_type_surfaces_as_error(server: SrvT):
+async def test_runner_handler_returning_unsupported_type_surfaces_as_error(
+    server: SrvT, caplog: pytest.LogCaptureFixture
+):
     async def bad_return(ctx: Ctx, params: PaginatedRequestParams | None) -> int:
         return 42
 
@@ -810,8 +812,8 @@ async def test_runner_handler_returning_unsupported_type_surfaces_as_error(serve
     async with connected_runner(server) as (client, _):
         with pytest.raises(MCPError) as exc:
             await client.send_raw_request("tools/list", None)
-    assert exc.value.error.code == 0
-    assert "int" in exc.value.error.message
+    assert exc.value.error == ErrorData(code=INTERNAL_ERROR, message="Internal server error")
+    assert "handler returned int" in caplog.text
 
 
 @pytest.mark.anyio
@@ -1864,8 +1866,7 @@ async def test_dual_era_loop_initialize_during_an_in_flight_modern_request_is_re
 async def test_dual_era_loop_maps_unmapped_handler_exceptions_like_the_modern_http_entry():
     """An unmapped handler exception on a modern request surfaces as the
     generic INTERNAL_ERROR - the same boundary as the modern HTTP entry - so
-    handler internals never reach the wire. (The dispatcher's code-0
-    catch-all is a handshake-era compat pin and stays legacy-only.)"""
+    handler internals never reach the wire."""
 
     async def list_tools(ctx: Ctx, params: PaginatedRequestParams | None) -> ListToolsResult:
         raise RuntimeError("handler internals")

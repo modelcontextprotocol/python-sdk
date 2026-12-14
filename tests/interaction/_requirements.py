@@ -638,23 +638,6 @@ REQUIREMENTS: dict[str, Requirement] = {
             "An unhandled exception in a request handler is returned to the caller as JSON-RPC error "
             "-32603 Internal error."
         ),
-        divergence=Divergence(
-            note=(
-                "The low-level Server returns code 0 (not a defined JSON-RPC code) instead of -32603 and "
-                "leaks str(exc) as the error message."
-            ),
-        ),
-        arm_exclusions=(
-            ArmExclusion(
-                reason="modern-error-surface",
-                spec_version="2026-07-28",
-                note=(
-                    "The modern entry maps Exception->INTERNAL_ERROR (-32603) with an opaque message, so the "
-                    "2026 arm SATISFIES this requirement; the test pins the legacy code-0 divergence and "
-                    "needs an era-aware assertion before re-admission."
-                ),
-            ),
-        ),
     ),
     "protocol:error:invalid-params": Requirement(
         source=f"{SPEC_BASE_URL}/basic#responses",
@@ -1428,7 +1411,6 @@ REQUIREMENTS: dict[str, Requirement] = {
     "mcpserver:prompt:args-validation": Requirement(
         source=f"{SPEC_BASE_URL}/server/prompts#implementation-considerations",
         behavior="prompts/get arguments that fail the prompt's argument schema are rejected before the function runs.",
-        arm_exclusions=(ArmExclusion(reason="modern-error-surface", spec_version="2026-07-28"),),
     ),
     "mcpserver:prompt:decorated": Requirement(
         source="sdk",

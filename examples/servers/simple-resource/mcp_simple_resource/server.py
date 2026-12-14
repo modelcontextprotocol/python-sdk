@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 import anyio
 import click
 import mcp.types as types
+from mcp import MCPError
 from mcp.server import Server, ServerRequestContext
 
 SAMPLE_RESOURCES = {
@@ -43,11 +44,11 @@ async def handle_read_resource(
 ) -> types.ReadResourceResult:
     parsed = urlparse(str(params.uri))
     if not parsed.path:
-        raise ValueError(f"Invalid resource path: {params.uri}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Invalid resource path: {params.uri}")
     name = parsed.path.replace(".txt", "").lstrip("/")
 
     if name not in SAMPLE_RESOURCES:
-        raise ValueError(f"Unknown resource: {params.uri}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown resource: {params.uri}")
 
     return types.ReadResourceResult(
         contents=[

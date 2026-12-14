@@ -6,6 +6,7 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
     CONNECTION_CLOSED,
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
     REQUEST_TIMEOUT,
@@ -127,16 +128,19 @@ async def test_a_handlers_own_upstream_failure_reaches_the_caller_as_a_plain_mcp
 
 
 @requirement("protocol:error:internal-error")
-async def test_call_tool_uncaught_exception_becomes_error_response(connect: Connect) -> None:
+async def test_call_tool_uncaught_exception_becomes_error_response(
+    connect: Connect, caplog: pytest.LogCaptureFixture
+) -> None:
     """An uncaught exception in the tool handler surfaces to the client as a JSON-RPC error.
 
-    The low-level server reports it with code 0 and the exception text as the message; see the
-    divergence note on the requirement.
+    The code is JSON-RPC's Internal error. SDK-defined: the message is generic, and the exception
+    goes to the server's log instead.
     """
+    failure = ValueError("boom")
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
         assert params.name == "explode"
-        raise ValueError("boom")
+        raise failure
 
     server = Server("errors", on_call_tool=call_tool)
 
@@ -144,7 +148,8 @@ async def test_call_tool_uncaught_exception_becomes_error_response(connect: Conn
         with pytest.raises(MCPError) as exc_info:
             await client.call_tool("explode", {})
 
-    assert exc_info.value.error == snapshot(ErrorData(code=0, message="boom"))
+    assert exc_info.value.error == snapshot(ErrorData(code=INTERNAL_ERROR, message="Internal server error"))
+    assert [record.exc_info[1] for record in caplog.records if record.exc_info] == [failure]
 
 
 @requirement("tools:list:basic")

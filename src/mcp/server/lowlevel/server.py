@@ -705,7 +705,7 @@ class Server(Generic[LifespanResultT]):
         read_stream: ReadStream[SessionMessage | Exception],
         write_stream: WriteStream[SessionMessage],
         initialization_options: InitializationOptions,
-        # When False, exceptions are returned as messages to the client.
+        # When False, unexpected exceptions are logged and the client gets a generic error.
         # When True, exceptions are raised, which will cause the server to shut down
         # but also make tracing exceptions much easier during testing and when using
         # in-process servers.
