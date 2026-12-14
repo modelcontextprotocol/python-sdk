@@ -431,7 +431,8 @@ async def test_by_default_a_network_error_comes_out_of_the_client_block() -> Non
 @requirement("client-transport:http:network-error")
 @pytest.mark.parametrize("mode", ["legacy", "auto"])
 async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) -> None:
-    """SDK-defined: that call raises from the `httpx2` error, and another call in flight completes."""
+    """SDK-defined: that call raises from the `httpx2` error with no retry, and another call in flight completes."""
+    dropped: list[httpx2.Request] = []
     started = anyio.Event()
     release = anyio.Event()
     reset = httpx2.ReadError("reset")
@@ -445,6 +446,7 @@ async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) ->
 
     async def drop(request: httpx2.Request) -> None:
         if b"prompts/list" in request.content:
+            dropped.append(request)
             raise reset
 
     async def lose_a_call(client: Client) -> None:
@@ -455,6 +457,7 @@ async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) ->
             ErrorData(code=CONNECTION_CLOSED, message="HTTP request failed: ReadError")
         )
         assert exc_info.value.__cause__ is reset
+        assert len(dropped) == 1
         release.set()
 
     with anyio.fail_after(5):
@@ -557,6 +560,68 @@ async def test_a_survived_network_error_on_the_discover_probe_does_not_fall_back
                     raise NotImplementedError
 
     assert methods == ["server/discover"]
+
+
+class _CutStream(httpx2.AsyncByteStream):
+    """A response's body, with `error` raised in place of its last chunk."""
+
+    def __init__(self, response: httpx2.Response, error: Exception) -> None:
+        assert isinstance(response.stream, httpx2.AsyncByteStream)
+        self._body = response.stream
+        self._error = error
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        chunks = [chunk async for chunk in self._body]
+        yield b"".join(chunks[:-1])
+        raise self._error
+
+    async def aclose(self) -> None:
+        await self._body.aclose()
+
+
+@requirement("client-transport:http:network-error")
+@pytest.mark.parametrize("resumption", ["unsupported", "rejected", "unreachable"])
+async def test_a_call_whose_response_stream_is_lost_raises_from_the_last_network_error(resumption: str) -> None:
+    """SDK-defined: the cause is the error that broke the stream, or a later one hit while resuming it."""
+    reset = httpx2.ReadError("reset")
+    refused = httpx2.ConnectError("refused")
+
+    async def cut(response: httpx2.Response) -> None:
+        if b"tools/list" in response.request.content:
+            response.stream = _CutStream(response, reset)
+
+    async def fail_resume(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            if resumption == "unreachable":
+                raise refused
+            request.headers["mcp-session-id"] = "unknown"
+
+    store = None if resumption == "unsupported" else SequencedEventStore()
+    app = mounted_app(_tooled_server(), event_store=store, retry_interval=0, on_request=fail_resume, on_response=cut)
+    with anyio.fail_after(5):
+        async with app as (http, _), _surviving_client(http, "legacy") as client:
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.list_tools()
+            assert exc_info.value.__cause__ is (refused if resumption == "unreachable" else reset)
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_lost_discover_stream_fails_the_connect_only_with_survive_network_errors() -> None:
+    """SDK-defined: the setting treats it like any lost probe, and the default falls back to `initialize`."""
+
+    async def cut(response: httpx2.Response) -> None:
+        if b"server/discover" in response.request.content:
+            # This SDK answers the probe with JSON, but a server may stream it.
+            response.headers["content-type"] = "text/event-stream"
+            response.stream = _CutStream(response, httpx2.ReadError("reset"))
+
+    with anyio.fail_after(5):
+        async with mounted_app(_tooled_server(), on_response=cut) as (http, _):
+            async with Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http)) as client:
+                assert client.protocol_version == "2025-11-25"
+            with pytest.RaisesGroup(ConnectionClosedError, flatten_subgroups=True):  # pragma: no branch
+                async with _surviving_client(http, "auto"):
+                    raise NotImplementedError
 
 
 @requirement("client-transport:http:null-id-error")

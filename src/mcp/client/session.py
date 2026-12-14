@@ -569,7 +569,7 @@ class ClientSession:
         Raises:
             MCPError: Error response. Also the base class of the next three.
             RequestTimeoutError: The read timeout elapsed.
-            ConnectionClosedError: The transport, or the connection carrying this request, closed first.
+            ConnectionClosedError: The transport, or the connection for this request, closed or failed first.
             SessionNotFoundError: The Streamable HTTP server no longer has this session.
             RuntimeError: Called before entering the context manager.
             ValueError: The request declares `name_param` but its params carry no string name.

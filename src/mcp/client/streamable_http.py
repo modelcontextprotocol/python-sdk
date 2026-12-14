@@ -500,6 +500,7 @@ class StreamableHTTPTransport:
         """Handle SSE response from the server."""
         last_event_id: str | None = None
         retry_interval_ms: int | None = None
+        cause: Exception | None = None
 
         # The caller (_handle_post_request) only reaches here inside
         # isinstance(message, JSONRPCRequest), so this is always a JSONRPCRequest.
@@ -533,13 +534,14 @@ class StreamableHTTPTransport:
                 ctx.read_stream_writer, original_request_id, f"SSE stream failed: {exc}"
             )
             return
-        except Exception:
-            logger.debug("SSE stream ended", exc_info=True)  # pragma: lax no cover
+        except Exception as exc:
+            logger.debug("SSE stream ended", exc_info=True)
+            cause = self._network_cause(exc)
 
         # Stream ended without response - reconnect if we received an event with ID
         if last_event_id is not None:
             logger.info("SSE stream disconnected, reconnecting...")
-            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms)
+            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, cause=cause)
         else:
             # Not resumable: resolve the waiter, else a listen stream's consumer
             # would hang forever instead of learning the subscription is lost.
@@ -548,13 +550,21 @@ class StreamableHTTPTransport:
                 original_request_id,
                 "SSE stream ended without a response",
                 error_type=ConnectionClosedError,
+                cause=cause,
             )
+
+    def _network_cause(self, exc: Exception) -> Exception | None:
+        """Return `exc` if a request whose stream it broke should raise from it.
+
+        Opt-in, because a cause also stops `mode="auto"` from falling back to `initialize`.
+        """
+        return exc if self._survive_network_errors and isinstance(exc, httpx2.RequestError) else None
 
     async def _report_network_error(self, ctx: RequestContext, exc: httpx2.RequestError) -> None:
         """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
         message = ctx.session_message.message
         if not isinstance(message, JSONRPCRequest):
-            logger.error("Failed to send a notification or response", exc_info=exc)
+            logger.exception("Failed to send a notification or response")
             return
         await self._resolve_abandoned_request(
             ctx.read_stream_writer,
@@ -593,6 +603,7 @@ class StreamableHTTPTransport:
         last_event_id: str,
         retry_interval_ms: int | None = None,
         attempt: int = 0,
+        cause: Exception | None = None,
     ) -> None:
         """Reconnect with Last-Event-ID to resume stream after server disconnect."""
         # Only requests reconnect: every caller arrives from a request's response stream.
@@ -608,6 +619,7 @@ class StreamableHTTPTransport:
                 original_request_id,
                 "SSE stream ended and reconnection attempts were exhausted",
                 error_type=ConnectionClosedError,
+                cause=cause,
             )
             return
 
@@ -657,11 +669,12 @@ class StreamableHTTPTransport:
                     ctx.read_stream_writer, original_request_id, f"SSE stream failed: {exc}"
                 )
             else:
-                await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
+                await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1, cause)
         except Exception as e:
             logger.debug(f"Reconnection failed: {e}")
+            cause = self._network_cause(e) or cause
             # Try to reconnect again if we still have an event ID
-            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
+            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1, cause)
 
     async def post_writer(
         self,

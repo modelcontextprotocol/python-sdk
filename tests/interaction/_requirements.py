@@ -3608,7 +3608,7 @@ REQUIREMENTS: dict[str, Requirement] = {
         source="issue:#915",
         behavior=(
             "A network error closes the client by default. With survive_network_errors it fails only the "
-            "message it hit, and a request raises ConnectionClosedError from it."
+            "message it hit, which is not sent again, and a request raises ConnectionClosedError from it."
         ),
         transports=("streamable-http",),
         note="Only observable over HTTP: each message travels in an HTTP request of its own.",
