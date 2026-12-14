@@ -88,6 +88,10 @@ class TokenHandler:
     identity_assertion_enabled: bool = False
 
     def response(self, obj: TokenSuccessResponse | TokenErrorResponse):
+        if isinstance(obj, TokenSuccessResponse):
+            # A provider may pass on tokens it obtained as a client; their binding is not for the wire.
+            obj = obj.model_copy(update={"bound_issuer": None, "bound_client_id": None})
+
         status_code = 200
         if isinstance(obj, TokenErrorResponse):
             status_code = 400

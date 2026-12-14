@@ -66,8 +66,9 @@ class ConnectionClosedError(MCPError):
     The peer may still have acted on the request. The code is `CONNECTION_CLOSED`;
     an error response from the peer with that code is a plain `MCPError`.
 
-    Over Streamable HTTP this only covers a response that had started streaming (SSE).
-    Any other dropped connection raises `httpx2`'s own error out of the transport's context.
+    Over Streamable HTTP, by default, this only covers a response that had started streaming (SSE).
+    Any other network error raises `httpx2`'s own error out of the transport's context.
+    With `survive_network_errors=True` the request raises this instead, with that error as its `__cause__`.
     """
 
 

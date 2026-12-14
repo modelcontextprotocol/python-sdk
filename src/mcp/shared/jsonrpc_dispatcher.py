@@ -124,6 +124,7 @@ class _Failure:
 
     error: ErrorData
     error_type: type[MCPError]
+    cause: Exception | None = None
 
 
 _Outcome = dict[str, Any] | _Failure
@@ -472,6 +473,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             receive.close()
 
         if isinstance(outcome, _Failure):
+            if outcome.cause is not None:
+                raise outcome.error_type.from_error_data(outcome.error) from outcome.cause
             raise outcome.error_type.from_error_data(outcome.error)
         return outcome
 
@@ -586,8 +589,10 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                 self._resolve_pending(msg.id, msg.result)
             case JSONRPCError():  # pragma: no branch
                 # Exhaustive over JSONRPCMessage, so the no-match arc is unreachable.
-                error_type = metadata.error_type if isinstance(metadata, ErrorMetadata) else MCPError
-                self._resolve_pending(msg.id, _Failure(msg.error, error_type))
+                if isinstance(metadata, ErrorMetadata):
+                    self._resolve_pending(msg.id, _Failure(msg.error, metadata.error_type, metadata.cause))
+                else:
+                    self._resolve_pending(msg.id, _Failure(msg.error, MCPError))
 
     async def _dispatch_request(
         self,

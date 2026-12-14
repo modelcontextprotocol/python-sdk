@@ -50,6 +50,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from mcp.server._malformed import check_request_id
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, AuthorizationContext, authorization_context
 from mcp.server.transport_security import (
     DEFAULT_MAX_REQUEST_BODY_SIZE,
@@ -205,7 +206,7 @@ class SseServerTransport:
                     await read_stream_writer.aclose()
                     await write_stream_reader.aclose()
                     await sse_stream_reader.aclose()
-                    logging.debug(f"Client session disconnected {session_id}")
+                    logger.debug(f"Client session disconnected {session_id}")
 
                 logger.debug("Starting SSE response task")
                 tg.start_soon(response_wrapper, scope, receive, send)
@@ -275,6 +276,7 @@ class SseServerTransport:
 
         try:
             message = types.jsonrpc_message_adapter.validate_json(body, by_name=False)
+            check_request_id(message, body)
             logger.debug("Validated client message: %s", message)
         except ValidationError as err:
             logger.exception("Failed to parse message")

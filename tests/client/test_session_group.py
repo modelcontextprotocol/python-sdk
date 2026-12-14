@@ -1,6 +1,9 @@
+import asyncio
 import contextlib
+from collections.abc import AsyncIterator, Awaitable, Callable
 from unittest import mock
 
+import anyio
 import httpx2
 import mcp_types as types
 import pytest
@@ -13,7 +16,9 @@ from mcp.client.session_group import (
     StreamableHttpParameters,
 )
 from mcp.client.stdio import StdioServerParameters
-from mcp.shared.exceptions import MCPError
+from mcp.server import MCPServer
+from mcp.shared.exceptions import ConnectionClosedError, MCPError
+from tests.interaction.transports import StreamingASGITransport
 
 
 @pytest.fixture
@@ -405,3 +410,79 @@ async def test_client_session_group_establish_session_parameterized(
             # 3. Assert returned values
             assert returned_server_info is mock_initialize_result.server_info
             assert returned_session is mock_entered_session
+
+
+HEALTHY = StreamableHttpParameters(url="http://localhost:8000/mcp")
+FLAKY = StreamableHttpParameters(url="http://localhost:8001/mcp")
+
+
+async def refuse() -> None:
+    raise httpx2.ConnectError("refused")
+
+
+@contextlib.asynccontextmanager
+async def http_group(method: str, fault: Callable[[], Awaitable[None]]) -> AsyncIterator[ClientSessionGroup]:
+    """A group whose URLs reach an in-process server, except that `method` sent to `FLAKY` runs `fault`."""
+    server = MCPServer("echoer")
+
+    @server.tool()
+    async def echo(text: str) -> str:
+        return text
+
+    app = server.streamable_http_app()
+
+    async def on_request(request: httpx2.Request) -> None:
+        if request.url == FLAKY.url and method.encode() in request.content:
+            await fault()
+
+    def create_http_client(**_: object) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=StreamingASGITransport(app), event_hooks={"request": [on_request]})
+
+    with mock.patch("mcp.client.session_group.create_mcp_http_client", create_http_client):
+        async with server.session_manager.run(), contextlib.AsyncExitStack() as stack:
+            yield ClientSessionGroup(exit_stack=stack)
+
+
+@pytest.mark.anyio
+async def test_connecting_to_an_unreachable_server_raises_and_leaves_the_group_working() -> None:
+    """SDK-defined (#915): the caller gets the error, not a cancellation."""
+    with anyio.fail_after(5):
+        async with http_group("initialize", refuse) as group:
+            await group.connect_to_server(HEALTHY)
+            with pytest.RaisesGroup(httpx2.ConnectError, flatten_subgroups=True):
+                await group.connect_to_server(FLAKY)
+            result = await group.call_tool("echo", {"text": "hi"})
+            assert result.structured_content == {"result": "hi"}
+
+
+@pytest.mark.anyio
+async def test_timing_out_the_handshake_raises_timeout_error_and_leaves_the_group_working() -> None:
+    """SDK-defined: the half-open connection is closed, and the caller's own cancellation is not swallowed.
+
+    asyncio cancels only once, so unlike an anyio scope it would not make up for a swallowed cancellation.
+    """
+    timeout = asyncio.timeout(None)
+
+    async def give_up() -> None:
+        timeout.reschedule(0)
+        await anyio.sleep_forever()
+
+    with anyio.fail_after(5):
+        async with http_group("initialize", give_up) as group:
+            with pytest.raises(TimeoutError):
+                async with timeout:
+                    await group.connect_to_server(FLAKY)
+            await group.connect_to_server(HEALTHY)
+            assert list(group.tools) == ["echo"]
+
+
+@pytest.mark.anyio
+async def test_survive_network_errors_keeps_a_grouped_server_connected_after_a_lost_call() -> None:
+    """SDK-defined: the setting on `StreamableHttpParameters` reaches that server's transport."""
+    with anyio.fail_after(5):
+        async with http_group("tools/call", refuse) as group:
+            params = StreamableHttpParameters(url=FLAKY.url, survive_network_errors=True)
+            session = await group.connect_to_server(params)
+            with pytest.raises(ConnectionClosedError):
+                await group.call_tool("echo", {"text": "hi"})
+            assert [tool.name for tool in (await session.list_tools()).tools] == ["echo"]

@@ -4,12 +4,15 @@
 by URL, so each test drives the same calls in-process against `tutorial001.mcp` instead.
 """
 
+import anyio
+import httpx2
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import REQUEST_TIMEOUT, Prompt, PromptArgument, PromptReference, TextContent, TextResourceContents, Tool
 
-from docs_src.client import tutorial001, tutorial007, tutorial008
+from docs_src.client import tutorial001, tutorial007, tutorial008, tutorial009
 from mcp import Client, MCPDeprecationWarning, MCPError
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 from mcp.shared.metadata_utils import get_display_name
 
@@ -196,6 +199,39 @@ async def test_search_does_not_mistake_a_server_error_with_the_same_code_for_a_t
         with pytest.raises(MCPError) as exc_info:
             await tutorial008.search(client)
     assert exc_info.value.error == refusal.error
+
+
+async def test_the_second_search_succeeds_after_a_network_error_fails_the_first(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """tutorial009, as written, with the HTTP client it builds for the URL routed in-process to server.py."""
+
+    async def drop_dune(request: httpx2.Request) -> None:
+        if b"dune" in request.content:
+            raise httpx2.ReadError("reset")
+
+    transport = httpx2.ASGITransport(app=tutorial001.mcp.streamable_http_app())
+    http = httpx2.AsyncClient(transport=transport, event_hooks={"request": [drop_dune]})
+    monkeypatch.setattr("mcp.client.streamable_http.create_mcp_http_client", lambda: http)
+    with anyio.fail_after(5):
+        async with tutorial001.mcp.session_manager.run():
+            await tutorial009.main()
+
+    assert capsys.readouterr().out.splitlines() == snapshot(
+        [
+            "Lost the connection while searching for dune.",
+            "{'result': \"Found 3 books matching 'emma' (showing up to 10).\"}",
+        ]
+    )
+
+
+def test_survive_network_errors_is_refused_on_a_client_given_a_transport() -> None:
+    """The `### Network errors` section: with your own transport, the keyword goes on the transport."""
+    with pytest.raises(ValueError) as exc_info:
+        Client(streamable_http_client("http://localhost:8000/mcp"), survive_network_errors=True)
+    assert str(exc_info.value) == snapshot(
+        "survive_network_errors cannot be applied to an existing transport; pass it to streamable_http_client() instead"
+    )
 
 
 async def test_raise_exceptions_is_a_constructor_flag() -> None:

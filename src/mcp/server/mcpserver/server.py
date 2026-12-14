@@ -79,6 +79,7 @@ from mcp.server.mcpserver.exceptions import (
     UnexpectedToolError,
 )
 from mcp.server.mcpserver.prompts import Prompt, PromptManager
+from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
 from mcp.server.mcpserver.resources import (
     DEFAULT_RESOURCE_SECURITY,
     FunctionResource,
@@ -107,6 +108,8 @@ logger = get_logger(__name__)
 
 _CallableT = TypeVar("_CallableT", bound=Callable[..., Any])
 
+_MAX_COMPLETION_VALUES = 100
+
 
 class Settings(BaseModel, Generic[LifespanResultT]):
     """MCPServer settings, as passed to the `MCPServer` constructor."""
@@ -114,6 +117,7 @@ class Settings(BaseModel, Generic[LifespanResultT]):
     # Server settings
     debug: bool
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+    """The level logging is configured at. With `MCPServer(log_level=None)` it reads `"INFO"` and is unused."""
 
     # resource settings
     warn_on_duplicate_resources: bool
@@ -154,6 +158,17 @@ def lifespan_wrapper(
     return wrap
 
 
+def _truncate_completion(completion: Completion) -> Completion:
+    """Fit a completion within the spec's limit on values per response."""
+    if len(completion.values) <= _MAX_COMPLETION_VALUES:
+        return completion
+    total = completion.total
+    # With `has_more` set the list was already partial, so its length isn't the total.
+    if total is None and not completion.has_more:
+        total = len(completion.values)
+    return Completion(values=completion.values[:_MAX_COMPLETION_VALUES], total=total, has_more=True)
+
+
 class MCPServer(Generic[LifespanResultT]):
     def __init__(
         self,
@@ -171,7 +186,7 @@ class MCPServer(Generic[LifespanResultT]):
         resources: list[Resource] | None = None,
         extensions: Sequence[Extension] | None = None,
         debug: bool = False,
-        log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO",
+        log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = "INFO",
         warn_on_duplicate_resources: bool = True,
         warn_on_duplicate_tools: bool = True,
         warn_on_duplicate_prompts: bool = True,
@@ -187,7 +202,7 @@ class MCPServer(Generic[LifespanResultT]):
         self._resource_security = resource_security
         self.settings = Settings(
             debug=debug,
-            log_level=log_level,
+            log_level="INFO" if log_level is None else log_level,
             warn_on_duplicate_resources=warn_on_duplicate_resources,
             warn_on_duplicate_tools=warn_on_duplicate_tools,
             warn_on_duplicate_prompts=warn_on_duplicate_prompts,
@@ -263,8 +278,9 @@ class MCPServer(Generic[LifespanResultT]):
             self._token_verifier = ProviderTokenVerifier(auth_server_provider)
         self._custom_starlette_routes: list[Route] = []
 
-        # Configure logging
-        configure_logging(self.settings.log_level)
+        self._configures_logging = log_level is not None
+        if self._configures_logging:
+            configure_logging(self.settings.log_level)
 
         self._extensions: list[Extension] = []
         for extension in extensions or ():
@@ -511,7 +527,10 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: GetPromptRequestParams
     ) -> GetPromptResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
-        return await self.get_prompt(params.name, params.arguments, context)
+        try:
+            return await self.get_prompt(params.name, params.arguments, context)
+        except InvalidPromptParamsError as err:
+            raise MCPError(code=INVALID_PARAMS, message=str(err)) from err
 
     async def list_tools(self) -> list[MCPTool]:
         """List all available tools."""
@@ -758,6 +777,8 @@ class MCPServer(Generic[LifespanResultT]):
         - argument: CompletionArgument with name and partial value
         - context: Optional CompletionContext with previously resolved arguments
 
+        If the handler returns more than 100 values, the client gets the first 100 and `has_more=True`.
+
         Example:
             ```python
             @mcp.completion()
@@ -775,9 +796,8 @@ class MCPServer(Generic[LifespanResultT]):
             ) -> CompleteResult:
                 try:
                     result = await func(params.ref, params.argument, params.context)
-                    return CompleteResult(
-                        completion=result if result is not None else Completion(values=[], total=None, has_more=None),
-                    )
+                    completion = Completion(values=[]) if result is None else Completion.model_validate(result)
+                    return CompleteResult(completion=_truncate_completion(completion))
                 except MCPError:
                     raise
                 except Exception as exc:
@@ -1096,7 +1116,7 @@ class MCPServer(Generic[LifespanResultT]):
                 self._lowlevel_server.create_initialization_options(),
             )
 
-    async def run_sse_async(  # pragma: no cover
+    async def run_sse_async(
         self,
         *,
         host: str = "127.0.0.1",
@@ -1107,8 +1127,6 @@ class MCPServer(Generic[LifespanResultT]):
         transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         """Run the server using SSE transport."""
-        import uvicorn
-
         starlette_app = self.sse_app(
             sse_path=sse_path,
             message_path=message_path,
@@ -1116,17 +1134,9 @@ class MCPServer(Generic[LifespanResultT]):
             transport_security=transport_security,
             host=host,
         )
+        await self._run_uvicorn(starlette_app, host=host, port=port)
 
-        config = uvicorn.Config(
-            starlette_app,
-            host=host,
-            port=port,
-            log_level=self.settings.log_level.lower(),
-        )
-        server = uvicorn.Server(config)
-        await server.serve()
-
-    async def run_streamable_http_async(  # pragma: no cover
+    async def run_streamable_http_async(
         self,
         *,
         host: str = "127.0.0.1",
@@ -1142,8 +1152,6 @@ class MCPServer(Generic[LifespanResultT]):
         transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         """Run the server using StreamableHTTP transport."""
-        import uvicorn
-
         starlette_app = self.streamable_http_app(
             streamable_http_path=streamable_http_path,
             json_response=json_response,
@@ -1156,15 +1164,16 @@ class MCPServer(Generic[LifespanResultT]):
             transport_security=transport_security,
             host=host,
         )
+        await self._run_uvicorn(starlette_app, host=host, port=port)
 
-        config = uvicorn.Config(
-            starlette_app,
-            host=host,
-            port=port,
-            log_level=self.settings.log_level.lower(),
-        )
-        server = uvicorn.Server(config)
-        await server.serve()
+    async def _run_uvicorn(self, app: Starlette, *, host: str, port: int) -> None:
+        import uvicorn
+
+        if self._configures_logging:
+            config = uvicorn.Config(app, host=host, port=port, log_level=self.settings.log_level.lower())
+        else:
+            config = uvicorn.Config(app, host=host, port=port, log_config=None)
+        await uvicorn.Server(config).serve()
 
     def sse_app(
         self,
@@ -1368,16 +1377,15 @@ class MCPServer(Generic[LifespanResultT]):
         carrying the echoed opaque state.
 
         Raises:
-            MCPError: If the prompt name is unknown or a required argument is missing,
-                with code `INVALID_PARAMS`, or if the prompt function raises it.
-            ValueError: If rendering fails.
+            ValueError: If the prompt name is unknown, required arguments are missing, or rendering fails.
+            MCPError: If the prompt function raises it.
         """
         if context is None:
             context = Context(mcp_server=self, subscriptions=self._subscriptions)
         try:
             prompt = self._prompt_manager.get_prompt(name)
             if not prompt:
-                raise MCPError(code=INVALID_PARAMS, message=f"Unknown prompt: {name}")
+                raise InvalidPromptParamsError(f"Unknown prompt: {name}")
 
             rendered = await prompt.render(arguments, context)
             if isinstance(rendered, InputRequiredResult):
@@ -1387,7 +1395,7 @@ class MCPServer(Generic[LifespanResultT]):
                 description=prompt.description,
                 messages=pydantic_core.to_jsonable_python(rendered),
             )
-        except MCPError:
+        except (InvalidPromptParamsError, MCPError):
             raise
         except Exception as e:
             # Not logged here: the dispatcher boundary logs it once.

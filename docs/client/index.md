@@ -118,6 +118,10 @@ That is why `main` narrows with `isinstance(block, TextContent)` before touching
 
 When both are present they say the same thing twice on purpose: `content` is for a model, `structured_content` is for code. Where the structured half comes from, and how to control it, is the **[Structured Output](../servers/structured-output.md)** page.
 
+`call_tool` checks `structured_content` against the `output_schema` and raises a `RuntimeError` if it doesn't match. If you haven't listed the tool yet, it sends a `tools/list` request to get the schema.
+
+To skip the check and that request, use `Client(url, validate_tool_results=False)`. That's useful when a server's schema is out of date, or when you're only passing results along.
+
 ### `is_error`: whether the tool failed
 
 A tool that raises does **not** raise in your client. It comes back as an ordinary result with `is_error=True`.
@@ -234,7 +238,7 @@ The client also cancels the request, but the tool may finish anyway, so be caref
 `RequestTimeoutError` is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
 
 * `RequestTimeoutError`: `read_timeout_seconds` ran out. You can keep using the client.
-* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the answer arrived.
+* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the answer arrived. It can cover [network errors](#network-errors) too.
 * `SessionNotFoundError`: the server no longer has your session (only 2025-era HTTP connections have one), usually because it restarted or the session expired. Leave the `async with` block and connect with a new `Client`.
 
 All three are subclasses of `MCPError`, so catch them first.
@@ -244,12 +248,22 @@ Go by the **class**, not by `error.code`. A server can use the same codes for it
 !!! warning
     No answer doesn't mean the tool didn't run. Only retry a call that is safe to repeat.
 
-!!! note
-    Over Streamable HTTP, a server that dies mid-call usually **doesn't** raise `ConnectionClosedError`.
+### Network errors
 
-    Unless the server had started streaming its response, a dropped or refused connection raises
-    `httpx2`'s own error. It comes out of the `async with` block in an `ExceptionGroup`, so catch it
-    around the block with `except* httpx2.TransportError`.
+Over Streamable HTTP, a dropped or refused connection closes the **whole client**, unless the server had started streaming its response. `httpx2`'s own error comes out of the `async with` block in an `ExceptionGroup`, so catch it around the block with `except* httpx2.TransportError`.
+
+To fail only the call it hit, pass `survive_network_errors=True`:
+
+```python title="client.py" hl_lines="10 15"
+--8<-- "docs_src/client/tutorial009.py"
+```
+
+* The call raises `ConnectionClosedError`, with the `httpx2` error as its `__cause__`.
+* The client stays open. Other calls carry on, and you can make new ones.
+* Nothing is retried. If a callback's answer is lost, the server keeps waiting for it, so set a [timeout](#timeouts) too.
+* Failing to connect still raises from `async with`. Catch that with `except* ConnectionClosedError`.
+
+If you [build the transport yourself](transports.md#bring-your-own-httpx2asyncclient), pass the keyword to `streamable_http_client` instead.
 
 ## In tests
 
@@ -268,5 +282,6 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
 * A call has no time limit until you set `read_timeout_seconds`, on the `Client` or on one `call_tool`.
 * `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` tell a lost request from a server's own `MCPError`.
+* `survive_network_errors=True` makes a network error fail one call instead of closing the client.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.

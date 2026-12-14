@@ -11,3 +11,4 @@ class ErrorMetadata(ClientMessageMetadata):
     """Accompanies a `JSONRPCError` on the read stream. Metadata never crosses the wire, so a peer cannot set it."""
 
     error_type: type[MCPError]
+    cause: Exception | None = None
