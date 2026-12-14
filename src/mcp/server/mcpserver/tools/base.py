@@ -22,7 +22,7 @@ from mcp.server.mcpserver.resolve import (
 )
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter
 from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, UntitledJsonSchema, func_metadata
-from mcp.shared._callable_inspection import is_async_callable
+from mcp.shared._callable_inspection import accepted_keywords, is_async_callable
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import find_invalid_x_mcp_header
 from mcp.shared.tool_name_validation import validate_and_warn_tool_name
@@ -60,6 +60,20 @@ class Tool(BaseModel):
     @cached_property
     def output_schema(self) -> dict[str, Any] | None:
         return self.fn_metadata.output_schema
+
+    def _to_keywords(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Replace aliases with parameter names, unless `fn` may accept the arguments as they are."""
+        accepted = accepted_keywords(self.fn)
+        # Callables that take `**kwargs` (generated tools, `@validate_call`) rely on getting the alias.
+        if accepted is None or arguments.keys() <= accepted:
+            return arguments
+        names: dict[str, str] = {}
+        for field_name, field in self.fn_metadata.arg_model.model_fields.items():
+            # `func_metadata` prefixes a parameter that would shadow a `BaseModel` method, such as `schema`.
+            name = field_name if field_name in accepted else field_name.removeprefix("field_")
+            if field.alias and name in accepted:
+                names[field.alias] = name
+        return {names.get(key, key): value for key, value in arguments.items()}
 
     @classmethod
     def from_function(
@@ -194,7 +208,7 @@ class Tool(BaseModel):
                     return self.fn_metadata.convert_result(resolved) if convert_result else resolved
                 pass_directly |= resolved
 
-            result = await self.fn_metadata.call_fn(self.fn, self.is_async, validated, pass_directly)
+            result = await self.fn_metadata.call_fn(self.fn, self.is_async, self._to_keywords(validated), pass_directly)
 
             # Registration rejects the annotated form of this combination; this covers
             # a body that returns an InputRequiredResult without declaring it. It is

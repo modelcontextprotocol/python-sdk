@@ -118,6 +118,18 @@ Three new things, all on the parameters:
     If you've used FastAPI or Pydantic, you already know all of this. It's the same `Field`,
     the same `Annotated`, the same validation. There is nothing MCP-specific to learn here.
 
+### Renaming an argument
+
+Sometimes the name you want for an argument isn't one Python allows, like `from`. Give the parameter an `alias`:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+The schema says `from`, the model sends `from`, and your function receives it as `from_`.
+
+If you wrap the function in a decorator that forwards `**kwargs`, write `Field(validation_alias="from")` instead. With `alias`, the decorator is handed `from`, which your function can't take.
+
 ## A model as a parameter
 
 When a tool takes more than a couple of arguments, group them into a Pydantic model:
