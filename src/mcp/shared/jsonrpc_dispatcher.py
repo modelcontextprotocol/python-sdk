@@ -93,9 +93,7 @@ def handler_exception_to_error_data(exc: BaseException) -> ErrorData | None:
     The two rungs every dispatcher shares: an `MCPError` carries its own
     `ErrorData`; a pydantic `ValidationError` is the spec's INVALID_PARAMS
     with empty ``data`` (no pydantic text on the wire). Returns ``None`` for
-    any other exception so each caller applies its own catch-all -
-    `JSONRPCDispatcher` currently pins ``code=0`` for v1 compat,
-    the modern HTTP entry uses `INTERNAL_ERROR`.
+    any other exception so each caller applies its own catch-all.
     """
     if isinstance(exc, MCPError):
         return exc.error
@@ -296,7 +294,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             transport_builder: Builds each message's `TransportContext` from
                 its `SessionMessage.metadata`.
             raise_handler_exceptions: Re-raise handler exceptions out of
-                `run()` after the error response is written.
+                `run()` after the error response is written. That response
+                carries the exception's text instead of a generic message.
             inline_methods: Methods awaited in the read loop before the next
                 message is dequeued (e.g. `initialize`); an inline handler
                 that awaits the peer deadlocks the parked loop.
@@ -314,6 +313,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         )
         self._peer_cancel_mode: PeerCancelMode = peer_cancel_mode
         self._raise_handler_exceptions = raise_handler_exceptions
+        # `ClientSession` also turns this on, for its callbacks.
+        self._send_exception_text = raise_handler_exceptions
         self._inline_methods = inline_methods
         self.on_stream_exception = on_stream_exception
         """Observer for ``Exception`` items on the read stream. Mutable so a session can
@@ -787,9 +788,11 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             error = handler_exception_to_error_data(e)
             if error is None:
                 logger.exception("handler for %r raised", req.method)
-                # TODO(L58): code=0 pins existing-server compat; JSON-RPC says
-                # INTERNAL_ERROR. Revisit per the suite's divergence entry.
-                error = ErrorData(code=0, message=str(e))
+                if self._send_exception_text:
+                    # TODO(L58): code=0 is kept for compatibility; JSON-RPC says INTERNAL_ERROR.
+                    error = ErrorData(code=0, message=str(e))
+                else:
+                    error = ErrorData(code=INTERNAL_ERROR, message="Internal server error")
                 if self._raise_handler_exceptions:
                     handler_failure = e
             # A cancel silences only the wire; the failure stays as visible as before.

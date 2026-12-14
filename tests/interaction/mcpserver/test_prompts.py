@@ -3,6 +3,7 @@
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     ErrorData,
     GetPromptResult,
@@ -123,8 +124,7 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
 
     The decorated function is wrapped in pydantic's validate_call, so a value that cannot be
     coerced to the parameter's annotation fails before the body executes; `ran` stays empty to
-    prove it. The client sees only the SDK's rendering-error message naming the prompt, with the
-    pydantic detail withheld.
+    prove it. The client sees only a generic internal error, with the pydantic detail withheld.
     """
     mcp = MCPServer("prompter")
     ran: list[str] = []
@@ -140,7 +140,7 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
             await client.get_prompt("repeat", {"phrase": "hi", "count": "many"})
 
     assert ran == []
-    assert exc_info.value.error == snapshot(ErrorData(code=0, message="Error rendering prompt repeat"))
+    assert exc_info.value.error == snapshot(ErrorData(code=INTERNAL_ERROR, message="Internal server error"))
 
 
 @requirement("mcpserver:prompt:optional-args")

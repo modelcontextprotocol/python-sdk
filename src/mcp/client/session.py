@@ -479,6 +479,9 @@ class ClientSession:
             self._dispatcher = JSONRPCDispatcher(
                 read_stream, write_stream, on_stream_exception=self._on_stream_exception
             )
+        if isinstance(self._dispatcher, JSONRPCDispatcher):
+            # A raising callback is documented to answer with code 0 and the exception's text.
+            self._dispatcher._send_exception_text = True  # pyright: ignore[reportPrivateUsage]
 
     async def __aenter__(self) -> Self:
         self._task_group = anyio.create_task_group()
