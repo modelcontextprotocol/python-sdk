@@ -2,9 +2,12 @@ import logging
 from pathlib import Path
 
 import pytest
+from inline_snapshot import snapshot
+from mcp_types import TextResourceContents
 from pydantic import AnyUrl
 
-from mcp.server.mcpserver import Context
+from mcp import Client
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
 from mcp.server.mcpserver.resources import FileResource, FunctionResource, ResourceManager, ResourceTemplate
 
@@ -69,6 +72,36 @@ def test_disable_warn_on_duplicate_resources(temp_file: Path, caplog: pytest.Log
     manager.add_resource(resource)
     manager.add_resource(resource)
     assert "Resource already exists" not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("warn", "expected_warnings"),
+    [
+        (True, snapshot(["Resource template already exists, replacing it: users://{id}"])),
+        (False, []),
+    ],
+)
+async def test_duplicate_template_replaces_the_first_and_warns_unless_disabled(
+    warn: bool, expected_warnings: list[str], caplog: pytest.LogCaptureFixture
+):
+    """SDK-defined: the last registration wins, and `warn_on_duplicate_resources` controls only the warning."""
+    mcp = MCPServer(warn_on_duplicate_resources=warn)
+
+    @mcp.resource("users://{id}")
+    def first(id: str) -> str:
+        raise NotImplementedError
+
+    @mcp.resource("users://{id}")
+    def second(id: str) -> str:
+        return "second"
+
+    assert [record.message for record in caplog.records if record.levelno == logging.WARNING] == expected_warnings
+
+    async with Client(mcp) as client:
+        result = await client.read_resource("users://1")
+
+    assert result.contents == snapshot([TextResourceContents(uri="users://1", mime_type="text/plain", text="second")])
 
 
 @pytest.mark.anyio

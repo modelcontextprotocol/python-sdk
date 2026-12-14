@@ -1307,7 +1307,7 @@ REQUIREMENTS: dict[str, Requirement] = {
             note=(
                 "MCPServer logs a warning and keeps the first registration instead of rejecting; same "
                 "warn-and-ignore behaviour as duplicate tool names (mcpserver:tool:duplicate-name). "
-                "Templates differ: a duplicate uri_template silently replaces the first with no warning."
+                "Templates differ: a duplicate uri_template logs a warning and replaces the first."
             ),
         ),
     ),
