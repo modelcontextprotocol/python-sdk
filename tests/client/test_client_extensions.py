@@ -451,6 +451,22 @@ async def test_resolver_product_gets_the_direct_paths_output_schema_revalidation
     assert str(exc_info.value) == snapshot("Tool issue has an output schema but did not return structured content")
 
 
+async def test_resolver_product_is_returned_unchecked_when_validation_is_off() -> None:
+    """SDK-defined: `validate_tool_results=False` covers a resolver's product as well as a direct result."""
+    product = CallToolResult(content=[TextContent(text="unstructured")])
+
+    async def resolve(claimed: VoucherResult, ctx: ClaimContext) -> CallToolResult:
+        return product
+
+    server = _structured_voucher_server()
+
+    with anyio.fail_after(5):
+        async with Client(server, extensions=[_VoucherExtension(resolve)], validate_tool_results=False) as client:
+            result = await client.call_tool("issue", {})
+
+    assert result is product
+
+
 async def test_resolver_error_result_is_returned_not_raised() -> None:
     """An `isError` resolver product skips output-schema revalidation and comes back as-is."""
 

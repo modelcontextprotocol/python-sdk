@@ -118,6 +118,10 @@ That is why `main` narrows with `isinstance(block, TextContent)` before touching
 
 When both are present they say the same thing twice on purpose: `content` is for a model, `structured_content` is for code. Where the structured half comes from, and how to control it, is the **[Structured Output](../servers/structured-output.md)** page.
 
+`call_tool` checks `structured_content` against the `output_schema` and raises a `RuntimeError` if it doesn't match. If you haven't listed the tool yet, it sends a `tools/list` request to get the schema.
+
+To skip the check and that request, use `Client(url, validate_tool_results=False)`. That's useful when a server's schema is out of date, or when you're only passing results along.
+
 ### `is_error`: whether the tool failed
 
 A tool that raises does **not** raise in your client. It comes back as an ordinary result with `is_error=True`.

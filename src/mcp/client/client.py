@@ -368,6 +368,11 @@ class Client:
     `read_resource` give up. Use `client.session.<method>(..., allow_input_required=True)`
     to drive the loop manually instead."""
 
+    validate_tool_results: bool = True
+    """Whether `call_tool` checks a successful result against the tool's output schema.
+
+    `False` skips the check, and the `tools/list` request it sends when the tool hasn't been listed yet."""
+
     extensions: Sequence[ClientExtension] | None = None
     """Opt-in client extensions (SEP-2133).
 
@@ -465,6 +470,7 @@ class Client:
             extensions=self._folded_extensions.ad,
             result_claims=self._folded_extensions.claims,
             notification_bindings=self._folded_extensions.bindings,
+            validate_tool_results=self.validate_tool_results,
         )
 
     async def __aenter__(self) -> Client:
@@ -876,7 +882,7 @@ class Client:
             result,
             ClaimContext(session=self.session, tool_name=name, read_timeout_seconds=read_timeout_seconds),
         )
-        if not final.is_error:
+        if self.validate_tool_results and not final.is_error:
             # Match the direct path: revalidate the output schema, but never for isError results.
             await self.session.validate_tool_result(name, final)
         return final
