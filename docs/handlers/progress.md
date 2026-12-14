@@ -51,9 +51,9 @@ The callback is an `async` function taking exactly what the server reported: `pr
 !!! info
     `progress_callback` is the same parameter whatever you handed `Client`: a URL as here, a
     `StdioServerParameters`, or the server object in a test. Mind the timing over a real
-    transport, though. Each notification is delivered on its own, beside the response, so a slow
-    callback can still be running after `call_tool` has returned. Only the in-process test
-    connection runs the callback inline and guarantees every report lands first.
+    transport, though. Each notification is delivered on its own, beside the response, so slow
+    callbacks can [overlap](#keep-updates-in-order) and still be running after `call_tool` has returned.
+    Only the in-process test connection runs the callback inline and guarantees every report lands first.
 
 ### Try it
 
@@ -90,6 +90,19 @@ Every `await ctx.report_progress(...)` on the server became one call to `show` o
     No error, no warning, same result. `report_progress` is a **no-op when the caller didn't ask
     for progress**, so you report unconditionally and never have to wonder whether anyone is
     listening.
+
+### Keep updates in order
+
+The client doesn't wait for one callback to finish before it starts the next. If yours awaits something, like a database write, an older update can finish last and overwrite a newer one.
+
+Use a lock to run the callbacks one at a time:
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* Take the lock before you await anything else in the callback. Updates then run in the order they arrived.
+* Take it again after `call_tool` to wait for the remaining updates, so `Done` is saved last.
 
 ## When you don't know the total
 
