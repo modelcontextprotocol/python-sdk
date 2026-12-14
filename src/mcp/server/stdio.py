@@ -11,6 +11,7 @@ Example:
     ```
 """
 
+import logging
 import os
 import sys
 import threading
@@ -23,13 +24,17 @@ from typing import BinaryIO, Literal, TextIO
 import anyio
 import anyio.lowlevel
 import mcp_types as types
+from pydantic import ValidationError
 
 from mcp.os.win32.utilities import rebind_std_handle_to_fd
+from mcp.server._malformed import check_request_id, error_reply
 from mcp.shared._context_streams import create_context_streams
 from mcp.shared.message import SessionMessage
 
 if sys.platform != "win32":  # pragma: no branch
     import fcntl  # pragma: lax no cover - POSIX-only line, uncovered on Windows runners
+
+logger = logging.getLogger(__name__)
 
 # Stream-claim contract (design and attack log in PR #3117):
 # - _claims is the single authority for who owns fd 0/1; mutated only under the
@@ -186,7 +191,13 @@ async def stdio_server(stdin: anyio.AsyncFile[str] | None = None, stdout: anyio.
                     async for line in stdin:
                         try:
                             message = types.jsonrpc_message_adapter.validate_json(line, by_name=False)
-                        except Exception as exc:
+                            check_request_id(message, line)
+                        except ValidationError as exc:
+                            if (reply := error_reply(line, exc)) is not None:
+                                logger.warning("Rejected malformed request (id %r): %s", reply.id, reply.error.message)
+                                # Keep reading even if the write side has closed.
+                                with suppress(anyio.ClosedResourceError, anyio.BrokenResourceError):
+                                    await write_stream.send(SessionMessage(reply))
                             await read_stream_writer.send(exc)
                             continue
 

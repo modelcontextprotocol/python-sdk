@@ -202,6 +202,19 @@ async def test_handle_modern_request_rejects_a_body_that_is_neither_request_nor_
     }
 
 
+async def test_handle_modern_request_answers_a_malformed_request_with_its_id() -> None:
+    """Spec-mandated: an error carries the id of the request it answers whenever that id can be read."""
+    body = {"jsonrpc": "1.0", "id": 7, "method": "tools/list"}
+    async with _asgi_client(Server("test")) as http:
+        response = await http.post("/mcp", json=body)
+    assert response.status_code == 400
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": body["id"],
+        "error": {"code": INVALID_REQUEST, "message": "Body must be a single JSON-RPC request or notification object"},
+    }
+
+
 async def test_handle_modern_request_rejects_malformed_body_with_parse_error() -> None:
     """An unparseable POST body yields HTTP 400 with a ``PARSE_ERROR`` JSON-RPC error envelope.
 
