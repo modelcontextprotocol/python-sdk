@@ -111,6 +111,16 @@ class Skill(_SkillModel):
     meta: dict[str, Any] | None = Field(alias="_meta", default=None)
     """Opaque `_meta` the server attaches to this entry."""
 
+    @property
+    def name(self) -> str:
+        """The skill's name. Two skills can share one, so identify a skill by its server and `uri`."""
+        return self.frontmatter["name"]
+
+    @property
+    def description(self) -> str:
+        """What the skill does and when to use it."""
+        return self.frontmatter["description"]
+
     @model_validator(mode="after")
     def _check_conformance(self) -> Skill:
         name = skill_name_from_uri(self.uri)

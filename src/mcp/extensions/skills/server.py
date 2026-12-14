@@ -9,35 +9,22 @@ methods (`skills/list`, `skills/get`) plus one optional one
 (`resources/directory/read`). See
 https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640.
 
-This module provides the protocol-level plumbing only: request/response
-handling, SEP-2640 conformance validation, and capability advertisement. It
-does not discover, read, or hash skills from a filesystem — a server author
-supplies handlers that answer `skills/list`/`skills/get`/`resources/directory/read`
-however their catalog is stored, and serves the underlying `skill://` file
-content through the server's ordinary resource-registration APIs
-(`MCPServer.add_resource`, or an `@mcp.resource(...)` template).
+To serve a folder of skills:
 
-    async def list_skills(ctx, params):
-        return ListSkillsResult(skills=[...])
-
-    async def get_skill(ctx, params):
-        if params.uri != "skill://git-workflow/SKILL.md":
-            raise MCPError(code=INVALID_PARAMS, message="unknown skill")
-        return GetSkillResult(skill=...)
-
-    mcp = MCPServer("catalog", extensions=[Skills(list_skills=list_skills, get_skill=get_skill)])
+    mcp = MCPServer("Bookshop", extensions=[Skills(Path(__file__).parent / "skills")])
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, TypeVar
+from typing import Any, TypeVar, overload
 
-from mcp_types import CacheableResult
+from mcp_types import CacheableResult, Resource
 from mcp_types.jsonrpc import INTERNAL_ERROR, INVALID_PARAMS
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
+from mcp.extensions.skills.catalog import SkillCatalog, SkillSource
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
     METHOD_GET,
@@ -54,7 +41,8 @@ from mcp.extensions.skills.types import (
     validate_directory_result,
 )
 from mcp.server.context import HandlerResult, ServerRequestContext
-from mcp.server.extension import Extension, MethodBinding
+from mcp.server.extension import Extension, MethodBinding, ResourceBinding
+from mcp.server.mcpserver.resources import BinaryResource, TextResource
 from mcp.shared.exceptions import MCPError
 
 __all__ = ["Skills"]
@@ -71,6 +59,10 @@ _INVALID_RESULT = "Handler returned an invalid result"
 class Skills(Extension):
     """The Skills extension: serve `skills/list`, `skills/get`, and directory reads.
 
+    Pass one or more directories to serve their skills and files. `Skills(*sources)` is short
+    for `Skills(SkillCatalog(*sources))`, so it takes any source a `SkillCatalog` does.
+
+    Or pass handlers, and register the files as resources yourself. In that case
     `list_skills` and `get_skill` are required; a server MUST answer both per
     SEP-2640, whether or not a skill appears in the listing. `read_directory`
     is optional — supplying it advertises the `directoryRead` capability
@@ -86,19 +78,44 @@ class Skills(Extension):
 
     identifier = EXTENSION_ID
 
+    @overload
+    def __init__(self, *sources: SkillSource) -> None: ...
+
+    @overload
     def __init__(
         self,
         *,
         list_skills: ListSkillsHandler,
         get_skill: GetSkillHandler,
         read_directory: ReadDirectoryHandler | None = None,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *sources: SkillSource,
+        list_skills: ListSkillsHandler | None = None,
+        get_skill: GetSkillHandler | None = None,
+        read_directory: ReadDirectoryHandler | None = None,
     ) -> None:
+        self._resources: list[ResourceBinding] = []
+        if sources:
+            if list_skills or get_skill or read_directory:
+                raise TypeError("Skills() takes sources or handlers, but not both")
+            first, *rest = sources
+            catalog = first if isinstance(first, SkillCatalog) and not rest else SkillCatalog(*sources)
+            list_skills, get_skill, read_directory = catalog.list_skills, catalog.get_skill, catalog.read_directory
+            self._resources = list(map(_bind, catalog.resources.values(), catalog.files.values()))
+        elif list_skills is None or get_skill is None:
+            raise TypeError("Skills() needs a directory of skills, or both list_skills and get_skill")
         self._list_skills = list_skills
         self._get_skill = get_skill
         self._read_directory = read_directory
 
     def settings(self) -> dict[str, Any]:
         return {"directoryRead": True} if self._read_directory is not None else {}
+
+    def resources(self) -> Sequence[ResourceBinding]:
+        return self._resources
 
     def methods(self) -> Sequence[MethodBinding]:
         bindings = [
@@ -131,6 +148,13 @@ class Skills(Extension):
         except ValueError:
             raise MCPError(code=INTERNAL_ERROR, message=_INVALID_RESULT) from None
         return _finalize_cacheable(result, ctx.protocol_version)
+
+
+def _bind(resource: Resource, content: str | bytes) -> ResourceBinding:
+    fields = resource.model_dump(include={"uri", "name", "description", "mime_type"})
+    if isinstance(content, str):
+        return ResourceBinding(TextResource(text=content, **fields))
+    return ResourceBinding(BinaryResource(data=content, **fields))
 
 
 async def _checked(

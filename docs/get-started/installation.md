@@ -40,3 +40,4 @@ You don't need to know any of this to use the SDK, but if you're wondering what 
 
 * `mcp[cli]` adds [`typer`](https://typer.tiangolo.com/) and [`python-dotenv`](https://pypi.org/project/python-dotenv/) for the `mcp` command-line tool (`mcp dev`, `mcp run`, `mcp install`). You'll want this during development; you may not need it in a deployed server.
 * `mcp[rich]` adds [`rich`](https://rich.readthedocs.io/) for nicer server logs.
+* `mcp[skills]` adds [`pyyaml`](https://pypi.org/project/PyYAML/) for reading the `SKILL.md` files in **[Skills](../advanced/skills.md)**.
