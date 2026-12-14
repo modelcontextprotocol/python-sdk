@@ -114,6 +114,7 @@ class Settings(BaseModel, Generic[LifespanResultT]):
     # Server settings
     debug: bool
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+    """The level logging is configured at. With `MCPServer(log_level=None)` it reads `"INFO"` and is unused."""
 
     # resource settings
     warn_on_duplicate_resources: bool
@@ -171,7 +172,7 @@ class MCPServer(Generic[LifespanResultT]):
         resources: list[Resource] | None = None,
         extensions: Sequence[Extension] | None = None,
         debug: bool = False,
-        log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO",
+        log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = "INFO",
         warn_on_duplicate_resources: bool = True,
         warn_on_duplicate_tools: bool = True,
         warn_on_duplicate_prompts: bool = True,
@@ -187,7 +188,7 @@ class MCPServer(Generic[LifespanResultT]):
         self._resource_security = resource_security
         self.settings = Settings(
             debug=debug,
-            log_level=log_level,
+            log_level="INFO" if log_level is None else log_level,
             warn_on_duplicate_resources=warn_on_duplicate_resources,
             warn_on_duplicate_tools=warn_on_duplicate_tools,
             warn_on_duplicate_prompts=warn_on_duplicate_prompts,
@@ -263,8 +264,9 @@ class MCPServer(Generic[LifespanResultT]):
             self._token_verifier = ProviderTokenVerifier(auth_server_provider)
         self._custom_starlette_routes: list[Route] = []
 
-        # Configure logging
-        configure_logging(self.settings.log_level)
+        self._configures_logging = log_level is not None
+        if self._configures_logging:
+            configure_logging(self.settings.log_level)
 
         self._extensions: list[Extension] = []
         for extension in extensions or ():
@@ -1096,7 +1098,7 @@ class MCPServer(Generic[LifespanResultT]):
                 self._lowlevel_server.create_initialization_options(),
             )
 
-    async def run_sse_async(  # pragma: no cover
+    async def run_sse_async(
         self,
         *,
         host: str = "127.0.0.1",
@@ -1107,8 +1109,6 @@ class MCPServer(Generic[LifespanResultT]):
         transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         """Run the server using SSE transport."""
-        import uvicorn
-
         starlette_app = self.sse_app(
             sse_path=sse_path,
             message_path=message_path,
@@ -1116,17 +1116,9 @@ class MCPServer(Generic[LifespanResultT]):
             transport_security=transport_security,
             host=host,
         )
+        await self._run_uvicorn(starlette_app, host=host, port=port)
 
-        config = uvicorn.Config(
-            starlette_app,
-            host=host,
-            port=port,
-            log_level=self.settings.log_level.lower(),
-        )
-        server = uvicorn.Server(config)
-        await server.serve()
-
-    async def run_streamable_http_async(  # pragma: no cover
+    async def run_streamable_http_async(
         self,
         *,
         host: str = "127.0.0.1",
@@ -1142,8 +1134,6 @@ class MCPServer(Generic[LifespanResultT]):
         transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         """Run the server using StreamableHTTP transport."""
-        import uvicorn
-
         starlette_app = self.streamable_http_app(
             streamable_http_path=streamable_http_path,
             json_response=json_response,
@@ -1156,15 +1146,16 @@ class MCPServer(Generic[LifespanResultT]):
             transport_security=transport_security,
             host=host,
         )
+        await self._run_uvicorn(starlette_app, host=host, port=port)
 
-        config = uvicorn.Config(
-            starlette_app,
-            host=host,
-            port=port,
-            log_level=self.settings.log_level.lower(),
-        )
-        server = uvicorn.Server(config)
-        await server.serve()
+    async def _run_uvicorn(self, app: Starlette, *, host: str, port: int) -> None:
+        import uvicorn
+
+        if self._configures_logging:
+            config = uvicorn.Config(app, host=host, port=port, log_level=self.settings.log_level.lower())
+        else:
+            config = uvicorn.Config(app, host=host, port=port, log_config=None)
+        await uvicorn.Server(config).serve()
 
     def sse_app(
         self,

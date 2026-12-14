@@ -216,6 +216,7 @@ select = [
     "E",      # pycodestyle
     "F",      # pyflakes
     "I",      # isort
+    "LOG015", # flake8-logging: `logging.info()` and friends install a root handler
     "PERF",   # Perflint
     "UP",     # pyupgrade
     "TID251", # https://docs.astral.sh/ruff/rules/banned-api/

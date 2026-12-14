@@ -49,6 +49,8 @@ The default is `"INFO"`.
 
 `logging.basicConfig()` never replaces handlers that already exist. If you configure logging yourself before creating the server, your configuration wins.
 
+To have the server leave logging alone, pass `log_level=None`. It skips `logging.basicConfig()`, and over HTTP `run()` skips uvicorn's logging setup too. The SDK's lines and uvicorn's then go to the handlers you configure, whether you do that before or after creating the server.
+
 You also don't need a `try`/`except` in every handler just to record failures. When a tool or resource function raises, the SDK logs it for you. **[Handling errors](../servers/handling-errors.md#any-other-exception)** explains what gets logged and at which level.
 
 ## Try it
@@ -78,6 +80,6 @@ went to standard error: the terminal, not the wire.
 * `logger = logging.getLogger(__name__)` at module level, `logger.info(...)` in the tool. That's the whole pattern.
 * Log output never reaches the model. Only the value you `return` does.
 * Standard error is yours; stdout belongs to the protocol. The SDK diverts flushed stray stdout to stderr while serving, but an unflushed `print()` can still drain onto the wire at exit, and diverted lines arrive unlabeled; use `logging`, whose handler flushes every record.
-* `MCPServer(..., log_level="DEBUG")` sets the level, and a logging configuration you made first is left alone.
+* `MCPServer(..., log_level="DEBUG")` sets the level, and a logging configuration you made first is left alone. `log_level=None` configures nothing.
 
 Telling connected clients that something on your server changed (the tool list, a resource) is **[Subscriptions](subscriptions.md)**.
