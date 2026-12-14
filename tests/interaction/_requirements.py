@@ -4101,6 +4101,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:prm-resource-default-port": Requirement(
+        source="issue:#3297",
+        behavior=(
+            "A server URL that spells out its scheme's default port matches a protected-resource metadata "
+            "resource that omits it. Unless validate_resource_url is set, the token is requested for that resource."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:prm-resource-mismatch": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#authorization-server-location",
         behavior=(

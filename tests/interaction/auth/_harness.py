@@ -412,6 +412,7 @@ async def connect_with_oauth(
     server: Server,
     *,
     provider: InMemoryAuthorizationServerProvider,
+    server_url: str = f"{BASE_URL}/mcp",
     settings: AuthSettings | None = None,
     storage: InMemoryTokenStorage | None = None,
     client_metadata: OAuthClientMetadata | None = None,
@@ -453,7 +454,7 @@ async def connect_with_oauth(
         auth
         if auth is not None
         else OAuthClientProvider(
-            server_url=f"{BASE_URL}/mcp",
+            server_url=server_url,
             client_metadata=client_metadata,
             storage=storage,
             redirect_handler=headless.redirect_handler,
@@ -496,7 +497,7 @@ async def connect_with_oauth(
         client = await stack.enter_async_context(
             # The auth flow tests snapshot the legacy initialize-handshake HTTP shape, hence the default mode.
             Client(
-                streamable_http_client(f"{BASE_URL}/mcp", http_client=http_client),
+                streamable_http_client(server_url, http_client=http_client),
                 mode=mode,
                 read_timeout_seconds=read_timeout_seconds,
             )
