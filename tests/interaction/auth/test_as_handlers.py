@@ -20,7 +20,7 @@ import pytest
 from inline_snapshot import snapshot
 
 from mcp.server import Server
-from mcp.server.auth.provider import ProviderTokenVerifier
+from mcp.server.auth.provider import AuthorizationParams, ProviderTokenVerifier
 from mcp.shared.auth import OAuthClientInformationFull, TokenEndpointAuthMethod
 from tests.interaction._connect import mounted_app
 from tests.interaction._requirements import requirement
@@ -141,6 +141,64 @@ async def test_authorize_without_a_code_challenge_is_rejected_with_invalid_reque
     assert params["error"] == ["invalid_request"]
     assert params["state"] == ["abc"]
     assert "code_challenge" in params["error_description"][0]
+
+
+@requirement("hosting:auth:as:authorize-empty-scope")
+@pytest.mark.parametrize("registered_scope", [None, "mcp"])
+async def test_an_empty_scope_reaches_the_provider_as_if_it_were_omitted(registered_scope: str | None) -> None:
+    """A parameter sent without a value is treated as omitted (RFC 6749 §3.1).
+
+    Raw HTTP, because the SDK's own client never sends an empty `scope`.
+    """
+    requested: list[list[str] | None] = []
+
+    class Provider(InMemoryAuthorizationServerProvider):
+        async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+            requested.append(params.scopes)
+            return await super().authorize(client, params)
+
+    provider = Provider()
+    provider.clients["c"] = OAuthClientInformationFull(
+        client_id="c", redirect_uris=oauth_client_metadata().redirect_uris, scope=registered_scope
+    )
+    _, challenge = _pkce_pair()
+    query = {"response_type": "code", "client_id": "c", "code_challenge": challenge, "scope": ""}
+
+    async with mounted_app(Server("guarded"), auth=auth_settings(), auth_server_provider=provider) as (http, _):
+        response = await http.get("/authorize", params=query, follow_redirects=False)
+
+    assert requested == [None]
+    assert parse_qs(urlsplit(response.headers["location"]).query)["code"] == list(provider.codes)
+
+
+@requirement("hosting:auth:as:provider-sets-scope")
+@pytest.mark.parametrize(
+    ("saved", "requested", "error"),
+    [
+        pytest.param("mcp write", "write", None, id="widened"),
+        pytest.param("mcp write", "admin", ["invalid_scope"], id="beyond-widened"),
+        pytest.param(None, "mcp", ["invalid_scope"], id="cleared"),
+    ],
+)
+async def test_the_scope_a_provider_sets_at_registration_decides_what_the_client_may_request(
+    saved: str | None, requested: str, error: list[str] | None
+) -> None:
+    """SDK-defined: the client registers for `mcp`, and is held to what `register_client` saved instead."""
+
+    class Provider(InMemoryAuthorizationServerProvider):
+        async def register_client(self, client_info: OAuthClientInformationFull) -> None:
+            assert client_info.scope == "mcp"
+            client_info.scope = saved
+            await super().register_client(client_info)
+
+    _, challenge = _pkce_pair()
+
+    async with mounted_app(Server("guarded"), auth=auth_settings(), auth_server_provider=Provider()) as (http, _):
+        client_id = (await _register_client(http)).client_id
+        query = {"response_type": "code", "client_id": client_id, "code_challenge": challenge, "scope": requested}
+        response = await http.get("/authorize", params=query, follow_redirects=False)
+
+    assert parse_qs(urlsplit(response.headers["location"]).query).get("error") == error
 
 
 @requirement("hosting:auth:as:verifier-mismatch")

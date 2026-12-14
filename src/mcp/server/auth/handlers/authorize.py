@@ -180,7 +180,8 @@ class AuthorizationHandler:
 
             # Validate scope - for scope errors, we can redirect
             try:
-                scopes = client.validate_scope(auth_request.scope)
+                # RFC 6749 §3.1: a parameter sent without a value is treated as omitted.
+                scopes = client.validate_scope(auth_request.scope or None)
             except InvalidScopeError as validation_error:
                 # For scope errors, redirect with error parameters
                 return await error_response(
