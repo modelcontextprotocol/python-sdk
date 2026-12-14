@@ -10,6 +10,7 @@ process nor hang on one.
 
 import logging
 import os
+import re
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -246,14 +247,16 @@ def _parse_line(line: str) -> SessionMessage | Exception:
 
 
 def _undecodable_response_error(line: str) -> SessionMessage | None:
-    """Returns an error for the waiting request, if the rejected line is a valid response but for its escaped bytes."""
+    """Returns an error for the waiting request, if the rejected line is a valid response but for its text."""
+    # Only the id is needed, so discard what can make a string unparsable: JSON escapes and undecodable bytes.
+    stripped = re.sub(r"\\.", "", line).encode(errors="replace")
     try:
-        message = types.jsonrpc_message_adapter.validate_json(line.encode(errors="replace"), by_name=False)
+        message = types.jsonrpc_message_adapter.validate_json(stripped, by_name=False)
     except ValueError:
         return None
     if not isinstance(message, types.JSONRPCResponse | types.JSONRPCError):
         return None
-    error = types.ErrorData(code=types.PARSE_ERROR, message="Server response contains undecodable bytes")
+    error = types.ErrorData(code=types.PARSE_ERROR, message="Server response contains undecodable text")
     return SessionMessage(types.JSONRPCError(jsonrpc="2.0", id=message.id, error=error))
 
 

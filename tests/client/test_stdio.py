@@ -336,9 +336,9 @@ async def test_invalid_json_from_the_server_surfaces_as_an_in_stream_exception(
 
 
 @asynccontextmanager
-async def _latin1_server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
-    """Put a real server behind the fake process, with its replies written as Latin-1 instead of UTF-8."""
-    server = MCPServer("latin-1")
+async def _misencoding_server(monkeypatch: pytest.MonkeyPatch, e_acute: bytes = b"\xe9") -> AsyncIterator[None]:
+    """Put a real server behind the fake process, writing U+00E9 in its replies as `e_acute` (Latin-1 by default)."""
+    server = MCPServer("misencoding")
 
     @server.tool()
     async def echo(text: str) -> str:
@@ -356,7 +356,7 @@ async def _latin1_server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]
         async def answer(request: bytes) -> None:
             await to_server.send(SessionMessage(JSONRPCRequest.model_validate_json(request)))
             reply = await _next_message(from_server)
-            await process.feed(_line(reply).decode().encode("latin-1"))
+            await process.feed(_line(reply).replace("\xe9".encode(), e_acute))
 
         monkeypatch.setattr(process.stdin, "send", answer)
         yield
@@ -366,7 +366,7 @@ async def _latin1_server(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]
 async def test_an_undecodable_byte_in_a_result_is_replaced_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """SDK-defined: the call returns, with U+FFFD in place of the byte that is not UTF-8."""
     with anyio.fail_after(5):
-        async with _latin1_server(monkeypatch), Client(FAKE_PARAMS) as client:
+        async with _misencoding_server(monkeypatch), Client(FAKE_PARAMS) as client:
             result = await client.call_tool("echo", {"text": "caf\xe9"})
 
     assert result.content == [TextContent(text="caf\N{REPLACEMENT CHARACTER}")]
@@ -381,13 +381,35 @@ async def test_an_undecodable_response_fails_only_its_own_call_when_strict(
     params = StdioServerParameters(command="fake-server", encoding_error_handler="strict")
 
     with anyio.fail_after(5):
-        async with _latin1_server(monkeypatch), Client(params) as client:
+        async with _misencoding_server(monkeypatch), Client(params) as client:
             with pytest.raises(MCPError) as exc_info:
                 await client.call_tool(tool, {"text": "caf\xe9"})
             result = await client.call_tool("echo", {"text": "tea"})
 
     assert exc_info.value.code == PARSE_ERROR
-    assert exc_info.value.message == snapshot("Server response contains undecodable bytes")
+    assert exc_info.value.message == snapshot("Server response contains undecodable text")
+    assert result.content == [TextContent(text="tea")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param(rb"\ud83d", id="half-an-emoji"),
+        pytest.param(b"\x95\\", id="cp932-character-ending-in-a-backslash"),
+    ],
+)
+async def test_a_response_with_an_invalid_escape_fails_only_its_own_call(
+    monkeypatch: pytest.MonkeyPatch, written: bytes
+) -> None:
+    """SDK-defined: text that replacement cannot make parsable becomes a parse error, and the next call works."""
+    with anyio.fail_after(5):
+        async with _misencoding_server(monkeypatch, e_acute=written), Client(FAKE_PARAMS) as client:
+            with pytest.raises(MCPError) as exc_info:
+                await client.call_tool("echo", {"text": 'a "caf\xe9 au lait"'})
+            result = await client.call_tool("echo", {"text": "tea"})
+
+    assert exc_info.value.code == PARSE_ERROR
     assert result.content == [TextContent(text="tea")]
 
 
@@ -423,7 +445,10 @@ async def test_any_other_undecodable_line_surfaces_as_an_in_stream_exception_whe
 
 @pytest.mark.anyio
 async def test_a_decoder_that_cannot_continue_closes_the_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    """SDK-defined: the waiting call fails while the server is still running, and the cause is raised on exit."""
+    """SDK-defined: the waiting call fails while the server is still running, and the cause is raised on exit.
+
+    Fed as raw bytes because a real server could not read the client's UTF-16 request to answer it.
+    """
     params = StdioServerParameters(command="fake-server", encoding="utf-16")
     process = FakeProcess(on_stdin_close=lambda: process.exit(0))
     install_fake_process(monkeypatch, process)
@@ -443,7 +468,7 @@ async def test_unencodable_outgoing_text_raises_by_default(monkeypatch: pytest.M
     params = StdioServerParameters(command="fake-server", encoding="ascii")
 
     with anyio.fail_after(5), pytest.RaisesGroup(UnicodeEncodeError, flatten_subgroups=True):
-        async with _latin1_server(monkeypatch), Client(params) as client:
+        async with _misencoding_server(monkeypatch), Client(params) as client:
             await client.call_tool("echo", {"text": "caf\xe9"})
 
 
@@ -456,7 +481,7 @@ async def test_an_explicit_error_handler_also_applies_to_outgoing_text(
     params = StdioServerParameters(command="fake-server", encoding="ascii", encoding_error_handler=handler)
 
     with anyio.fail_after(5):
-        async with _latin1_server(monkeypatch), Client(params) as client:
+        async with _misencoding_server(monkeypatch), Client(params) as client:
             result = await client.call_tool("echo", {"text": "caf\xe9"})
 
     assert result.content == [TextContent(text=received)]

@@ -157,7 +157,7 @@ Entering the block spawns the process. Leaving it shuts the subprocess down: clo
 
 The child's stderr goes to yours. To send it somewhere else, build the transport yourself with `stdio_client` (from `mcp`) and pass that instead: `Client(stdio_client(server, errlog=log_file))`.
 
-If a result contains bytes that aren't valid UTF-8, you get the replacement character (`U+FFFD`) in their place. To have that call raise an `MCPError` instead, set `encoding_error_handler="strict"` on the `StdioServerParameters`.
+If a result contains bytes that aren't valid UTF-8, you get the replacement character (`U+FFFD`) in their place. To have that call raise an `MCPError` instead, set `encoding_error_handler="strict"` on the `StdioServerParameters`. If the server uses another encoding, set `encoding` to match.
 
 !!! warning
     The child does **not** inherit your environment. It gets a minimal allow-list (`HOME`, `LOGNAME`,
