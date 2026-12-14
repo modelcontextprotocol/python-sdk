@@ -176,6 +176,25 @@ async def test_a_400_from_the_registration_endpoint_surfaces_as_a_registration_e
     assert [r.path for r in recorded if r.path in ("/authorize", "/token")] == []
 
 
+@requirement("client-auth:dcr:registration-error-surfaces")
+async def test_a_registration_error_after_failed_metadata_discovery_names_the_metadata_requests() -> None:
+    """SDK-defined: when `/register` was only a fallback, the error leads with why it was tried."""
+    app_shim = shim(serve={ASM_ROOT: (403, b"blocked"), "/register": (403, b"blocked")})
+    provider = InMemoryAuthorizationServerProvider()
+    message = snapshot(
+        "No usable authorization server metadata "
+        "(HTTP 403 from http://127.0.0.1:8000/.well-known/oauth-authorization-server, "
+        "HTTP 404 from http://127.0.0.1:8000/.well-known/openid-configuration), "
+        "so registration fell back to /register on the MCP server. Registration failed: 403 blocked"
+    )
+
+    with anyio.fail_after(5):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(OAuthRegistrationError, check=lambda e: str(e) == message), flatten_subgroups=True
+        ):
+            await connect_with_oauth(Server("guarded"), provider=provider, app_shim=app_shim).__aenter__()
+
+
 @requirement("client-auth:dcr:substituted-metadata")
 async def test_a_registration_response_with_substituted_metadata_completes_the_flow() -> None:
     """A 201 whose echoed metadata differs from the request still yields a working client.

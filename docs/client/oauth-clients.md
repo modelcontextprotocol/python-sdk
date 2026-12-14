@@ -43,7 +43,7 @@ You set three fields. The defaults fill in the rest: `grant_types` is already `[
 
 **`TokenStorage`** is a `Protocol` with four async methods. You don't inherit from anything; write the methods and any class is a token store:
 
-* `get_tokens` / `set_tokens` hold the `OAuthToken`: access token, refresh token, expiry, scope.
+* `get_tokens` / `set_tokens` hold the `OAuthToken`: access token, refresh token, expiry, scope, and who issued it to which client (`bound_issuer`, `bound_client_id`). Store all of it: a token that comes back without those last two isn't refreshed, and the user signs in again when it expires.
 * `get_client_info` / `set_client_info` hold the `OAuthClientInformationFull` the authorization server issued when the provider registered you, including your `client_id`.
 
 The in-memory version above works. It also forgets everything when the process exits, so the next run does the whole dance again. Persist it to a file or your platform's keyring and the next run is silent.
@@ -81,7 +81,7 @@ The first time `Client` sends a request, the server answers `401`. The provider 
 3. **Authorization.** It generates the PKCE pair and a `state`, builds the authorization URL, awaits your `redirect_handler`, then awaits your `callback_handler` for the code.
 4. **Exchange.** It trades the code for an `OAuthToken`, stores it, and replays your original request with `Authorization: Bearer ...`.
 
-After that it is quiet. Tokens come out of storage, an expired access token is refreshed with the refresh token, and only when none of that works does it run the flow again.
+After that it is quiet. Tokens come out of storage, an expired access token is refreshed with the refresh token, and only when none of that works does it run the flow again. That holds across restarts: when a stored token gets a `401`, the provider runs discovery, checks that it found the authorization server that issued the token, and refreshes.
 
 One transport rule applies to all of these requests: like the MCP request they run inside, they follow a redirect only when it stays on the same origin and keeps the method (a trailing-slash 307/308, say), and treat any other redirect as that URL not answering.
 
