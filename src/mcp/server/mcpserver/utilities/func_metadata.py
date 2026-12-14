@@ -224,6 +224,10 @@ class FuncMetadata(BaseModel):
         if output_model is None:
             return CallToolResult(content=unstructured_content)
 
+        if not unstructured_content and result in ([], ()):
+            # One block per item would leave the model, which reads only `content`, with no answer.
+            unstructured_content.append(TextContent(type="text", text="[]"))
+
         if self.wrap_output:
             result = {"result": result}
 

@@ -143,7 +143,7 @@ A `list[...]` isn't a JSON object either, so it gets the `{"result": ...}` wrapp
 }
 ```
 
-Ask for a two-day forecast and `structured_content` is `{"result": [{...}, {...}]}`. `content` becomes **two** `TextContent` blocks, one per item: a list is flattened for the model rather than dumped as one string.
+Ask for a two-day forecast and `structured_content` is `{"result": [{...}, {...}]}`. `content` becomes **two** `TextContent` blocks, one per item: a list is flattened for the model rather than dumped as one string. An empty list becomes a single `[]` block, so the model still gets an answer.
 
 `tuple[...]`, `set[...]`, `frozenset[...]`, unions, and `Optional[...]` are wrapped the same way. A bare `list`, `tuple`, `set` or `frozenset` is text-only unless you pass `structured_output=True`. For a `list` or `tuple`, read **[Content blocks and media](#content-blocks-and-media)** first.
 
