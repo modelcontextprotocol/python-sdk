@@ -317,9 +317,10 @@ ERROR_CODE_HTTP_STATUS: Final[Mapping[int, int]] = MappingProxyType(
 )
 """HTTP status to send for a JSON-RPC `error.code`.
 
-Consulted for classifier-origin *and* handler-origin errors, so one table
-decides the wire status regardless of where the error was produced. Unmapped
-codes fall back to the caller's default (typically 200).
+The `PARSE_ERROR`, `INVALID_REQUEST` and `INVALID_PARAMS` entries are for a
+malformed JSON-RPC message or `_meta`; a handler's error with one of those codes
+is sent with 200. The other entries apply wherever the error was produced.
+Unmapped codes fall back to the caller's default (typically 200).
 """
 
 

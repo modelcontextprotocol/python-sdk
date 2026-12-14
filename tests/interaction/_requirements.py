@@ -3469,12 +3469,22 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Only observable over streamable HTTP: the HTTP status is the assertion.",
     ),
-    "hosting:http:modern:handler-error-status-via-table": Requirement(
+    "hosting:http:modern:invalid-params-status": Requirement(
+        source="sdk",
+        behavior=(
+            "A 2026-07-28 request that fails schema validation is answered INVALID_PARAMS, at HTTP 400 "
+            "when the fault is in params._meta and at HTTP 200 when it is in the method's own params."
+        ),
+        added_in="2026-07-28",
+        transports=("streamable-http",),
+        note="Only observable over streamable HTTP: the HTTP status is the assertion.",
+    ),
+    "hosting:http:modern:handler-error-status": Requirement(
         source="sdk",
         behavior=(
             "A handler-raised MCPError on the 2026-07-28 entry reaches the wire as a top-level "
-            "JSON-RPC error with its data preserved, and the HTTP status is the error-code table "
-            "entry for that code (handler-origin and classifier-origin errors share one table)."
+            "JSON-RPC error with its data preserved, at HTTP 200 unless the spec ties its code to "
+            "a status (header mismatch, missing capability, unsupported version, method not found)."
         ),
         added_in="2026-07-28",
         transports=("streamable-http",),
