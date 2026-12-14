@@ -29,7 +29,7 @@ import anyio
 import httpx2
 
 from mcp.client.auth import OAuthFlowError, OAuthTokenError, TokenStorage
-from mcp.client.auth._token_request import token_request_headers
+from mcp.client.auth._token_request import raise_if_retry_failed, retry_without_client_id, token_request_headers
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
     create_oauth_metadata_request,
@@ -200,7 +200,12 @@ class IdentityAssertionOAuthProvider(RedirectAwareAuth):
                     raise OAuthFlowError(f"No authorization server metadata at configured issuer {self._issuer}")
 
             assertion = await self._assertion_provider(self._issuer, self._resource)
-            token_response = yield self._build_token_request(scope_to_request, assertion)
+            token_request = self._build_token_request(scope_to_request, assertion)
+            token_response = yield token_request
+            if retry := await retry_without_client_id(token_request, token_response):
+                retry_response = yield retry
+                await raise_if_retry_failed(token_response, retry_response)
+                token_response = retry_response
             if token_response.status_code != 200:
                 body = (await token_response.aread()).decode(errors="replace")
                 raise OAuthTokenError(
