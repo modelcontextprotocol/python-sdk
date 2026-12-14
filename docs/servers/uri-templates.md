@@ -89,6 +89,16 @@ The most common patterns:
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
 
+### Accents and spaces
+
+Some clients percent-encode a URI before they send it, so what you
+register also matches in its encoded form. `books://café/{isbn}` serves
+both `books://café/978` and `books://caf%C3%A9/978`. The same goes for
+a fixed URI, unless a template like `books://{+path}` catches it first.
+
+If you restrict access by comparing URIs, list the ones you allow.
+Blocking one spelling doesn't block the other.
+
 ### What the parser rejects
 
 A few template shapes are caught up front rather than failing on the
