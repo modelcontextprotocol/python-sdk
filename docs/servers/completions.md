@@ -34,8 +34,8 @@ Add **one** function decorated with `@mcp.completion()`:
 * You return a `Completion(values=[...])`, or `None` when you have nothing to offer.
 
 !!! tip
-    `argument.value` is the prefix the user has typed. The SDK does **not** filter for you: whatever
-    you put in `values` is what the UI shows. The `startswith` is yours to write.
+    `argument.value` is the prefix the user has typed. The SDK does **not** filter for you.
+    The `startswith` is yours to write.
 
 ### Try it
 
@@ -109,9 +109,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 Drop `context_arguments=` and the same call returns `[]`. The handler can't know which repos to offer until it knows the owner.
 
-!!! info
-    `Completion` also takes `total=` and `has_more=`. Set them when `values` is a slice of a longer
-    list, so a UI can show *"and 200 more"*. Most handlers never need them.
+## Long lists
+
+A response holds at most **100 values**, so put the best matches first. If you return 300, the SDK sends the first 100 with `total=300` and `has_more=True`, which lets a UI show *"and 200 more"*.
+
+If you shorten the list yourself, with a `LIMIT` in a query for example, set `has_more=True` on the `Completion`, and `total=` if you know it.
 
 ## Recap
 

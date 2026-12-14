@@ -1584,6 +1584,45 @@ class TestServerPrompts:
             assert exc_info.value.message == snapshot("Missing required arguments: {'name'}")
 
 
+async def test_direct_get_prompt_raises_value_error_for_an_unknown_name():
+    """SDK-defined: only the `prompts/get` handler turns an unknown name into a protocol error."""
+    mcp = MCPServer()
+
+    with pytest.raises(ValueError) as exc_info:
+        await mcp.get_prompt("unknown")
+
+    assert str(exc_info.value) == snapshot("Unknown prompt: unknown")
+
+
+async def test_direct_get_prompt_raises_value_error_for_a_missing_argument():
+    """SDK-defined: only the `prompts/get` handler turns a missing argument into a protocol error."""
+    mcp = MCPServer()
+
+    @mcp.prompt()
+    def greet(name: str) -> str:
+        raise NotImplementedError
+
+    with pytest.raises(ValueError) as exc_info:
+        await mcp.get_prompt("greet")
+
+    assert str(exc_info.value) == snapshot("Missing required arguments: {'name'}")
+
+
+async def test_prompt_that_gets_an_unknown_prompt_fails_with_an_internal_error():
+    """SDK-defined: the client's own params were valid, so the server's bad lookup is not `INVALID_PARAMS`."""
+    mcp = MCPServer()
+
+    @mcp.prompt()
+    async def outer() -> str:
+        return str(await mcp.get_prompt("unknown"))
+
+    async with Client(mcp) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.get_prompt("outer")
+        assert exc_info.value.code == INTERNAL_ERROR
+        assert exc_info.value.message == snapshot("Internal server error")
+
+
 async def test_resource_decorator_rfc6570_reserved_expansion():
     # Regression: old regex-based param extraction couldn't see `path`
     # in `{+path}` and failed with a confusing mismatch error.
@@ -1851,6 +1890,50 @@ async def test_completion_decorator() -> None:
         ref = PromptReference(type="ref/prompt", name="test")
         result = await client.complete(ref=ref, argument={"name": "style", "value": "b"})
         assert result.completion.values == ["bold", "italic", "underline"]
+
+
+@pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])
+@pytest.mark.parametrize(
+    ("total", "has_more", "expected_total"),
+    [
+        pytest.param(None, None, 101, id="total-is-counted"),
+        pytest.param(None, False, 101, id="has-more-is-corrected"),
+        pytest.param(500, None, 500, id="supplied-total-is-kept"),
+        pytest.param(None, True, None, id="unknown-total-stays-unknown"),
+    ],
+)
+async def test_completion_over_100_values_sends_the_first_100(
+    mode: str, total: int | None, has_more: bool | None, expected_total: int | None
+) -> None:
+    """The limit of 100 is spec-mandated. Truncating to it, and how `total` is filled in, is SDK-defined."""
+    mcp = MCPServer()
+    titles = [f"Book {n}" for n in range(101)]
+
+    @mcp.completion()
+    async def complete(ref: PromptReference, argument: CompletionArgument, context: CompletionContext | None):
+        assert argument.name == "title"
+        return Completion(values=titles, total=total, has_more=has_more)
+
+    async with Client(mcp, mode=mode) as client:
+        result = await client.complete(ref=PromptReference(name="review"), argument={"name": "title", "value": ""})
+
+    assert result.completion == Completion(values=titles[:100], total=expected_total, has_more=True)
+
+
+async def test_completion_of_exactly_100_values_is_sent_unchanged() -> None:
+    """SDK-defined: a completion within the limit gains no `total` or `has_more`."""
+    mcp = MCPServer()
+    titles = [f"Book {n}" for n in range(100)]
+
+    @mcp.completion()
+    async def complete(ref: PromptReference, argument: CompletionArgument, context: CompletionContext | None):
+        assert argument.name == "title"
+        return Completion(values=titles)
+
+    async with Client(mcp) as client:
+        result = await client.complete(ref=PromptReference(name="review"), argument={"name": "title", "value": ""})
+
+    assert result.completion == Completion(values=titles)
 
 
 async def test_custom_resource_returning_the_wrong_type_is_a_crash(caplog: pytest.LogCaptureFixture) -> None:
@@ -2241,6 +2324,45 @@ async def test_prompt_input_required_result_on_legacy_session_is_a_serialization
             await client.get_prompt("briefing")
     assert exc.value.error.code == INTERNAL_ERROR
     assert exc.value.error.message == "Handler returned an invalid result"
+
+
+async def test_empty_list_or_tuple_is_sent_as_text_only_by_a_tool_with_structured_output() -> None:
+    """The spec recommends a text block alongside structured content. SDK-defined: `None` still sends no
+    content, and so does an empty list without an output schema, where it can mean "no content blocks"."""
+    mcp = MCPServer()
+
+    @mcp.tool()
+    def typed_list() -> list[str]:
+        return []
+
+    @mcp.tool()
+    def typed_tuple() -> tuple[str, ...]:
+        return ()
+
+    @mcp.tool()
+    def none() -> list[str] | None:
+        return None
+
+    @mcp.tool()
+    def blocks() -> list[ContentBlock]:
+        return []
+
+    @mcp.tool(structured_output=False)
+    def opted_out() -> list[str]:
+        return []
+
+    async with Client(mcp) as client:
+        results = {tool.name: await client.call_tool(tool.name) for tool in (await client.list_tools()).tools}
+
+    assert {name: (result.content, result.structured_content) for name, result in results.items()} == snapshot(
+        {
+            "typed_list": ([TextContent(text="[]")], {"result": []}),
+            "typed_tuple": ([TextContent(text="[]")], {"result": []}),
+            "none": ([], {"result": None}),
+            "blocks": ([], None),
+            "opted_out": ([], None),
+        }
+    )
 
 
 async def test_recursive_tool_return_type_lists_and_calls_on_legacy_session():

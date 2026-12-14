@@ -2715,6 +2715,12 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("sse",),
         note="Only observable over the legacy SSE transport.",
     ),
+    "transport:sse:post:invalid-request-id": Requirement(
+        source=f"{SPEC_BASE_URL}/basic#requests",
+        behavior="A POSTed request whose id is not a string or integer is rejected with 400.",
+        transports=("sse",),
+        note="Only observable over the legacy SSE transport.",
+    ),
     "transport:sse:post:session-routing": Requirement(
         source="sdk",
         behavior=(
@@ -4002,8 +4008,8 @@ REQUIREMENTS: dict[str, Requirement] = {
     "client-auth:login-time:not-counted": Requirement(
         source="issue:#3601",
         behavior=(
-            "The time OAuthClientProvider spends awaiting redirect_handler and callback_handler does not count "
-            "against the timeout of the request that was challenged; afterwards the timeout resumes with the "
+            "The time OAuthClientProvider spends awaiting select_scopes, redirect_handler and callback_handler does "
+            "not count against the timeout of the request that was challenged; afterwards the timeout resumes with the "
             "budget that was left. The provider's own HTTP calls do count."
         ),
         transports=("streamable-http",),
@@ -4093,6 +4099,24 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:refresh:bound-to-issuer": Requirement(
+        source="sdk",
+        behavior=(
+            "Stored tokens record the authorization server that issued them and the client they were issued to, "
+            "and are refreshed only there, by that client (SEP-2352). The record never crosses the wire."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    "client-auth:refresh:on-401": Requirement(
+        source="issue:#1318",
+        behavior=(
+            "After a 401 the client runs discovery and tries its refresh token, and asks the user to log in only "
+            "if that does not get the request accepted."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:refresh:transparent": Requirement(
         source="sdk",
         behavior=(
@@ -4112,6 +4136,16 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:scope-selection:callback": Requirement(
+        source="sdk",
+        behavior=(
+            "A select_scopes callback receives the scopes the client would request, at first authorization "
+            "and at step-up, and the client requests the ones it returns. A step-up that it narrows to scopes "
+            "already granted is skipped."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:scope-selection:priority": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#scope-selection-strategy",
         behavior=(
@@ -4124,7 +4158,7 @@ REQUIREMENTS: dict[str, Requirement] = {
             note=(
                 "The SDK inserts an extra fallback step between PRM and omit: if the authorization "
                 "server metadata advertises scopes_supported, that list is used (client/auth/utils.py). "
-                "This is beyond the spec's two-step chain."
+                "This is beyond the spec's two-step chain; it is deprecated and will be removed in 3.0."
             ),
         ),
     ),
@@ -4133,6 +4167,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         behavior=(
             "A state parameter is included in the authorization URL, and authorization results with a "
             "missing or mismatched state are discarded."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    "client-auth:state:custom": Requirement(
+        source="sdk",
+        behavior=(
+            "A generate_state callback supplies the state for each authorization request, and the client "
+            "verifies the authorization result against it."
         ),
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
@@ -4413,6 +4456,196 @@ REQUIREMENTS: dict[str, Requirement] = {
             "A resource_link returned by a tool call can be followed with resources/read on the linked "
             "URI to retrieve the referenced contents."
         ),
+    ),
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Connecting without a handshake
+    # ═══════════════════════════════════════════════════════════════════════════
+    "lifecycle:discover:server-description": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/discover#response",
+        behavior="After connecting, a client can read the server's identity, instructions and capabilities.",
+        added_in="2026-07-28",
+    ),
+    "lifecycle:stateless:client-identity": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic#_meta",
+        behavior="A tool can see which client is calling it.",
+        added_in="2026-07-28",
+    ),
+    "lifecycle:stateless:lifespan": Requirement(
+        source="sdk",
+        behavior="Tool calls share the state that the server's lifespan set up.",
+        added_in="2026-07-28",
+    ),
+    "hosting:http:dual-era": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/versioning#backward-compatibility-with-initialization-based-versions",
+        behavior="One HTTP endpoint serves 2025 and 2026 clients at the same time.",
+        added_in="2026-07-28",
+        transports=("streamable-http",),
+        note="Only HTTP has an endpoint that clients share.",
+    ),
+    "transport:stdio:dual-era-serving": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/versioning#backward-compatibility-with-initialization-based-versions",
+        behavior="A stdio server serves a 2026 client with no extra configuration.",
+        added_in="2026-07-28",
+        transports=("stdio",),
+        note="Needs a real subprocess.",
+    ),
+    "extensions:server:advertised": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/versioning#extension-negotiation",
+        behavior="A client can read which extensions the server supports, and their settings.",
+        added_in="2026-07-28",
+    ),
+    "flow:oauth:no-handshake": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/authorization#authorization-flow-steps",
+        behavior="A 2026 client can log in to a protected server, and a tool can read its access token.",
+        added_in="2026-07-28",
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    "client-auth:dcr:app-type-override": Requirement(
+        source="sdk",
+        behavior="An application can choose the application_type it registers with.",
+        added_in="2026-07-28",
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Asking the client for input (multi round-trip requests)
+    # ═══════════════════════════════════════════════════════════════════════════
+    "mcpserver:resolve:elicit": Requirement(
+        source="sdk",
+        behavior="A tool can ask the user questions through resolvers, and can handle a decline or cancel.",
+        arm_exclusions=(ArmExclusion(reason="server-initiated-request", transport="streamable-http-stateless"),),
+    ),
+    "mcpserver:resolve:sample": Requirement(
+        source="sdk",
+        behavior="A tool can ask the client's model for a completion through a resolver, with or without tools.",
+        arm_exclusions=(ArmExclusion(reason="server-initiated-request", transport="streamable-http-stateless"),),
+    ),
+    "mcpserver:resolve:list-roots": Requirement(
+        source="sdk",
+        behavior="A tool can ask for the client's roots through a resolver.",
+        arm_exclusions=(ArmExclusion(reason="server-initiated-request", transport="streamable-http-stateless"),),
+    ),
+    "mcpserver:resolve:capability-not-declared": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic#_meta",
+        behavior="When the client cannot answer a resolver, the call fails naming the missing capability.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:tools-call:basic": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/patterns/mrtr#inputresponses",
+        behavior="A tool can return questions and its own state, and is called again with the answers and that state.",
+        added_in="2026-07-28",
+    ),
+    "prompts:mrtr:get:basic": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/prompts#getting-a-prompt",
+        behavior="A prompt can ask for input before it renders.",
+        added_in="2026-07-28",
+    ),
+    "resources:mrtr:read:basic": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/resources#reading-resources",
+        behavior="A resource can ask for input before it is read.",
+        added_in="2026-07-28",
+    ),
+    "elicitation:mrtr:url": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/client/elicitation#example-request-sensitive-data",
+        behavior="A tool can send the user to a URL and finish once they have been there.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:manual-loop": Requirement(
+        source="sdk",
+        behavior="A caller can take the server's questions and retry the call itself.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:input-requests:refused": Requirement(
+        source="sdk",
+        behavior="An error returned by a client callback fails the call with that error.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:rounds-cap": Requirement(
+        source="sdk",
+        behavior="A client can limit how many rounds of questions it answers for one call.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:push-api:loud-fail-2026": Requirement(
+        source="sdk",
+        behavior="Eliciting in the middle of a call raises an error that the tool can catch.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:request-state:protected": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/patterns/mrtr#server-requirements-basic-workflow",
+        behavior="MCPServer rejects request state that is forged, expired or from a different call or user.",
+        added_in="2026-07-28",
+    ),
+    "mrtr:request-state:shared-key": Requirement(
+        source="sdk",
+        behavior="Servers that share a key can finish each other's calls.",
+        added_in="2026-07-28",
+    ),
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Caching
+    # ═══════════════════════════════════════════════════════════════════════════
+    "caching:hints": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/utilities/caching#cacheable-results",
+        behavior="A server can say how long a result may be cached and for whom, per method or per result.",
+        added_in="2026-07-28",
+    ),
+    "caching:ttl": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/utilities/caching#time-to-live-ttl-field",
+        behavior="A client reuses a result until its TTL passes, and reuses nothing if the server sets no hint.",
+        added_in="2026-07-28",
+    ),
+    "caching:opt-out": Requirement(
+        source="sdk",
+        behavior="A caller can bypass or refresh the cache for one call, or turn it off.",
+        added_in="2026-07-28",
+    ),
+    "caching:invalidation": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/utilities/caching#interaction-with-notifications",
+        behavior="After a change notification, listing or reading again returns the new result even within the TTL.",
+        added_in="2026-07-28",
+    ),
+    "caching:shared-store": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/utilities/caching#cache-scope-field",
+        behavior="Users with their own partitions of one cache can share public results, but not private ones.",
+        added_in="2026-07-28",
+    ),
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Publishing changes to listening clients
+    # ═══════════════════════════════════════════════════════════════════════════
+    "subscriptions:listen:list-changed": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/patterns/subscriptions#opening-a-stream",
+        behavior="A server can tell listening clients that its tools, prompts or resources changed.",
+        added_in="2026-07-28",
+    ),
+    "subscriptions:listen:shared-bus": Requirement(
+        source="sdk",
+        behavior="A resource update reaches the clients watching it on any server that shares the bus.",
+        added_in="2026-07-28",
+    ),
+    "subscriptions:listen:disabled": Requirement(
+        source="sdk",
+        behavior="A server can turn subscriptions off.",
+        added_in="2026-07-28",
+    ),
+    "subscriptions:listen:capacity-guard": Requirement(
+        source="sdk",
+        behavior="A server can limit how many subscriptions are open at once.",
+        added_in="2026-07-28",
+    ),
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Tool schemas from 2026-07-28
+    # ═══════════════════════════════════════════════════════════════════════════
+    "client:jsonschema:non-object-output": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/server/tools#output-schema",
+        behavior="A tool can return an array, string or number as its structured content.",
+        added_in="2026-07-28",
+    ),
+    "mcpserver:tool:header-parameter": Requirement(
+        source=f"{SPEC_2026_BASE_URL}/basic/transports/streamable-http#custom-headers-from-tool-parameters",
+        behavior="A tool can have an argument mirrored into an HTTP header.",
+        added_in="2026-07-28",
+        transports=("streamable-http",),
+        note="Only HTTP has headers.",
     ),
 }
 

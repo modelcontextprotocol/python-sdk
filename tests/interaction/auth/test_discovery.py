@@ -19,6 +19,7 @@ from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
+from mcp import MCPDeprecationWarning
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, ProtectedResourceMetadata
@@ -104,7 +105,7 @@ async def test_prm_discovery_falls_back_from_path_well_known_to_root_on_404() ->
     server = Server("guarded", on_list_tools=list_tools)
 
     prm = ProtectedResourceMetadata(
-        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(BASE_URL)]
+        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(BASE_URL)], scopes_supported=["mcp"]
     )
     app_shim = shim(
         not_found=frozenset({PRM_PATH_SUFFIXED}),
@@ -139,7 +140,8 @@ async def test_when_every_prm_probe_fails_the_client_discovers_as_metadata_at_th
     server = Server("guarded", on_list_tools=list_tools)
     app_shim = shim(not_found=frozenset({PRM_PATH_SUFFIXED, PRM_ROOT}))
 
-    with anyio.fail_after(5):
+    # With no PRM to name scopes, the client also takes the deprecated fallback to the authorization server's list.
+    with anyio.fail_after(5), pytest.warns(MCPDeprecationWarning):
         async with connect_with_oauth(server, provider=provider, app_shim=app_shim, on_request=on_request) as (
             client,
             _,
@@ -176,6 +178,44 @@ async def test_a_400_from_the_registration_endpoint_surfaces_as_a_registration_e
             await connect_with_oauth(server, provider=provider, app_shim=app_shim, on_request=on_request).__aenter__()
 
     assert [r.path for r in recorded if r.path in ("/authorize", "/token")] == []
+
+
+@requirement("client-auth:dcr:registration-error-surfaces")
+async def test_a_registration_error_after_failed_metadata_discovery_names_the_metadata_requests() -> None:
+    """SDK-defined: when `/register` was only a fallback, the error leads with why it was tried."""
+    app_shim = shim(serve={ASM_ROOT: (403, b"blocked"), "/register": (403, b"blocked")})
+    provider = InMemoryAuthorizationServerProvider()
+    message = snapshot(
+        "No usable authorization server metadata "
+        "(HTTP 403 from http://127.0.0.1:8000/.well-known/oauth-authorization-server, "
+        "HTTP 404 from http://127.0.0.1:8000/.well-known/openid-configuration), "
+        "so registration fell back to /register on the MCP server. Registration failed: 403 blocked"
+    )
+
+    with anyio.fail_after(5):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(OAuthRegistrationError, check=lambda e: str(e) == message), flatten_subgroups=True
+        ):
+            await connect_with_oauth(Server("guarded"), provider=provider, app_shim=app_shim).__aenter__()
+
+
+@requirement("client-auth:dcr:registration-error-surfaces")
+async def test_a_registration_error_leaves_out_credentials_in_the_server_url() -> None:
+    """SDK-defined: with no protected resource metadata, the URL the error names is built from the server URL."""
+    app_shim = shim(not_found=frozenset({PRM_PATH_SUFFIXED, PRM_ROOT, ASM_ROOT}), serve={"/register": (403, b"no")})
+    provider = InMemoryAuthorizationServerProvider()
+    auth = OAuthClientProvider("http://user:secret@127.0.0.1:8000/mcp", oauth_client_metadata(), InMemoryTokenStorage())
+    message = snapshot(
+        "No usable authorization server metadata "
+        "(HTTP 404 from http://127.0.0.1:8000/.well-known/oauth-authorization-server), "
+        "so registration fell back to /register on the MCP server. Registration failed: 403 no"
+    )
+
+    with anyio.fail_after(5):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(OAuthRegistrationError, check=lambda e: str(e) == message), flatten_subgroups=True
+        ):
+            await connect_with_oauth(Server("guarded"), provider=provider, auth=auth, app_shim=app_shim).__aenter__()
 
 
 @requirement("client-auth:dcr:substituted-metadata")
@@ -414,7 +454,9 @@ async def test_as_metadata_discovery_falls_back_through_the_spec_endpoint_order(
     server = Server("guarded", on_list_tools=list_tools)
 
     prm = ProtectedResourceMetadata(
-        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(authorization_server)]
+        resource=AnyHttpUrl(f"{BASE_URL}/mcp"),
+        authorization_servers=[AnyHttpUrl(authorization_server)],
+        scopes_supported=["mcp"],
     )
     app_shim = shim(
         not_found=not_found,

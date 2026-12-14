@@ -234,6 +234,7 @@ async def test_a_rejected_delete_opens_a_login_only_on_a_normal_exit(
                 async with client_via_http(http):  # pragma: no branch
                     await anyio.wait_all_tasks_blocked()  # the GET stream opens while the token is still good
                     provider.access_tokens.clear()
+                    provider.refresh_tokens.clear()
                     browser.authorize_urls.clear()
                     if cancelled:
                         scope.cancel()

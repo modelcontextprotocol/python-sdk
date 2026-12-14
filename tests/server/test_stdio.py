@@ -1,9 +1,10 @@
 import gc
 import io
+import logging
 import os
 import sys
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from io import TextIOWrapper
 
@@ -14,13 +15,20 @@ from inline_snapshot import snapshot
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
     CLIENT_INFO_META_KEY,
+    INVALID_REQUEST,
+    PARSE_ERROR,
     PROTOCOL_VERSION_META_KEY,
     SERVER_INFO_META_KEY,
+    ErrorData,
+    JSONRPCError,
     JSONRPCMessage,
+    JSONRPCNotification,
     JSONRPCRequest,
     JSONRPCResponse,
+    RequestId,
     jsonrpc_message_adapter,
 )
+from pydantic import ValidationError
 from typing_extensions import Buffer
 
 from mcp.server.mcpserver import MCPServer
@@ -625,14 +633,14 @@ class _NotifyingStdout(io.RawIOBase):
 
 
 def _serve_stdio_and_collect(
-    monkeypatch: pytest.MonkeyPatch, server: MCPServer, frames: list[JSONRPCRequest], responses: int
+    monkeypatch: pytest.MonkeyPatch, server: MCPServer, frames: Sequence[JSONRPCRequest | str], responses: int
 ) -> list[JSONRPCMessage]:
     """Serve `frames` over process stdio and return the parsed response lines.
 
     Runs the blocking server.run("stdio") in a daemon thread and signals stdin EOF only after
     `responses` lines arrive - as a real client would - so handlers never race EOF cancellation.
     """
-    payload = "".join(f.model_dump_json(by_alias=True, exclude_none=True) + "\n" for f in frames).encode()
+    payload = b"".join(f"{f}\n".encode() if isinstance(f, str) else _frame(f) for f in frames)
     stdin = _GatedStdin(payload)
     stdout = _NotifyingStdout()
     monkeypatch.setattr(sys, "stdin", TextIOWrapper(stdin, encoding="utf-8"))
@@ -658,6 +666,103 @@ def test_mcpserver_run_stdio_serves_until_stdin_closes(monkeypatch: pytest.Monke
     responses = _serve_stdio_and_collect(monkeypatch, MCPServer(name="RunStdioServer"), [ping], 1)
 
     assert responses == [JSONRPCResponse(jsonrpc="2.0", id=1, result={})]
+
+
+@pytest.mark.parametrize(
+    ("line", "reply_id"),
+    [
+        pytest.param('{"jsonrpc": "1.0", "id": 7, "method": "ping"}', 7, id="wrong-jsonrpc-version"),
+        pytest.param('{"id": "seven", "method": "ping"}', "seven", id="no-jsonrpc-member"),
+        pytest.param('{"jsonrpc": "2.0", "id": 0, "method": 12345}', 0, id="method-not-a-string"),
+        pytest.param('{"id": 7, "method": "notifications/initialized"}', 7, id="notification-method-with-an-id"),
+        pytest.param('{"jsonrpc": "2.0", "id": null, "method": "ping"}', None, id="null-id"),
+        pytest.param('{"jsonrpc": "2.0", "id": 7.5, "method": "ping"}', None, id="fractional-id"),
+        pytest.param('{"jsonrpc": "2.0", "id": true, "method": "ping"}', None, id="boolean-id"),
+    ],
+)
+def test_request_with_an_invalid_envelope_is_answered_with_invalid_request(
+    monkeypatch: pytest.MonkeyPatch, line: str, reply_id: RequestId | None
+) -> None:
+    """Spec-mandated: the error carries the request's id if that is valid, and the server keeps serving.
+
+    Sent as a raw line because the typed API cannot produce it.
+    """
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+
+    responses = _serve_stdio_and_collect(monkeypatch, MCPServer("test"), [line, ping], 2)
+
+    assert responses == [
+        JSONRPCError(
+            jsonrpc="2.0", id=reply_id, error=ErrorData(code=INVALID_REQUEST, message=snapshot("Invalid request"))
+        ),
+        JSONRPCResponse(jsonrpc="2.0", id=ping.id, result={}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("id_json", "value_json", "reply_id"),
+    [
+        pytest.param("7", r'"cut \ud83d"', 7, id="lone-surrogate"),
+        pytest.param("7", "[" * 256 + "]" * 256, 7, id="deep-nesting"),
+        pytest.param(r'"\ud83d"', "0", None, id="lone-surrogate-in-the-id"),
+        pytest.param("7", "9" * 5000, None, id="past-the-stdlib-parser-limits"),
+    ],
+)
+def test_request_the_parser_refuses_is_answered_with_parse_error(
+    monkeypatch: pytest.MonkeyPatch, id_json: str, value_json: str, reply_id: RequestId | None
+) -> None:
+    """Spec-mandated: the error carries the request's id if that is readable, and the server keeps serving.
+
+    Sent as a raw line because the typed API cannot serialise a lone surrogate.
+    """
+    line = f'{{"jsonrpc": "2.0", "method": "ping", "params": {{"value": {value_json}}}, "id": {id_json}}}'
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+
+    responses = _serve_stdio_and_collect(monkeypatch, MCPServer("test"), [line, ping], 2)
+
+    assert responses == [
+        JSONRPCError(jsonrpc="2.0", id=reply_id, error=ErrorData(code=PARSE_ERROR, message=snapshot("Parse error"))),
+        JSONRPCResponse(jsonrpc="2.0", id=ping.id, result={}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("", id="blank-line"),
+        pytest.param("starting up", id="stray-text"),
+        pytest.param('{"jsonrpc": "2.0", "id": 7, "method": "ping"', id="cut-off-json"),
+        pytest.param('{"jsonrpc": "1.0", "method": "notifications/initialized"}', id="malformed-notification"),
+        pytest.param('{"jsonrpc": "1.0", "id": 7, "result": {}}', id="malformed-response"),
+    ],
+)
+def test_malformed_line_that_is_not_a_request_gets_no_reply(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    """SDK-defined: only recognisable requests are answered. Sent raw because the typed API cannot produce it."""
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+
+    responses = _serve_stdio_and_collect(monkeypatch, MCPServer("test"), [line, ping], 1)
+
+    assert responses == [JSONRPCResponse(jsonrpc="2.0", id=ping.id, result={})]
+
+
+@pytest.mark.anyio
+async def test_malformed_request_is_reported_and_reading_continues_when_it_cannot_be_answered(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """SDK-defined: with the write stream closed, the failure still reaches the log and the read stream."""
+    stdin = io.StringIO('{"id": 7, "method": "ping"}\n{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
+
+    with anyio.fail_after(5):
+        async with stdio_server(anyio.AsyncFile(stdin), anyio.AsyncFile(io.StringIO())) as (read_stream, write_stream):
+            await write_stream.aclose()
+            failure, following = [item async for item in read_stream]
+            await read_stream.aclose()
+
+    assert isinstance(failure, ValidationError)
+    assert following == SessionMessage(JSONRPCNotification(jsonrpc="2.0", method="notifications/initialized"))
+    assert [record.message for record in caplog.records if record.levelno == logging.WARNING] == snapshot(
+        ["Rejected malformed request (id 7): Invalid request"]
+    )
 
 
 def test_mcpserver_run_stdio_runs_lifespan_cleanup_after_stdin_closes(monkeypatch: pytest.MonkeyPatch) -> None:

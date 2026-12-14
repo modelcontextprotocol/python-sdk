@@ -1,6 +1,8 @@
 """Client-side Skills extension (SEP-2640).
 
-`Skills` is an opt-in [`ClientExtension`](../advanced/extensions.md) for talking
+Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
+
+`Skills` is an opt-in `ClientExtension` for talking
 to a skills catalog server. Register it with `Client(extensions=[Skills()])`,
 then call `client.extension(Skills)` for the SEP-2640 verbs — `list_skills`, `get_skill`,
 and `read_directory` — tied to that connection:
@@ -42,6 +44,8 @@ __all__ = ["Skills", "SkillsClient"]
 class Skills(ClientExtension):
     """The client-side Skills extension: register, then access its typed verbs.
 
+    Provisional: may change in a 2.x minor release.
+
     Pass an instance to `Client(extensions=[Skills()])` — this advertises
     `io.modelcontextprotocol/skills` under the client's capabilities — and call
     `client.extension(Skills)` once connected for a `SkillsClient` handle.
@@ -56,6 +60,8 @@ class Skills(ClientExtension):
 
 class SkillsClient:
     """The SEP-2640 verbs bound to one connected session.
+
+    Provisional: may change in a 2.x minor release.
 
     Obtain it from `client.extension(Skills)`. The catalog verbs — `list_skills`,
     `get_skill`, and `read_directory` — check that the server advertises the

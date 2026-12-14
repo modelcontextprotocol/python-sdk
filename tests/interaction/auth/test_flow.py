@@ -22,7 +22,7 @@ from pydantic import AnyUrl
 
 from mcp.server import Server, ServerRequestContext
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.shared.auth import OAuthClientInformationFull
+from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata
 from tests.interaction._connect import BASE_URL
 from tests.interaction._requirements import requirement
 from tests.interaction.auth._harness import (
@@ -270,3 +270,44 @@ async def test_shimmed_app_serves_overrides_404s_and_otherwise_forwards_to_the_w
             forwarded = await http.get("/.well-known/oauth-authorization-server")
             assert forwarded.status_code == 200
             assert forwarded.json()["issuer"] == "http://127.0.0.1:8000/"
+
+
+@requirement("flow:oauth:no-handshake")
+@pytest.mark.parametrize("mode", ["auto", "2026-07-28"])
+async def test_a_2026_client_logs_in_and_the_tool_sees_its_token(mode: str) -> None:
+    """The login runs on whichever request is challenged first, discovery or the call itself. Spec-mandated."""
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "whoami"
+        token = get_access_token()
+        assert token is not None
+        return CallToolResult(content=[TextContent(text=token.client_id)])
+
+    server = Server("guarded", on_list_tools=list_tools, on_call_tool=call_tool)
+    provider = InMemoryAuthorizationServerProvider()
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, mode=mode) as (client, _):
+            assert client.protocol_version == "2026-07-28"
+            result = await client.call_tool("whoami")
+
+    [client_id] = provider.clients
+    assert result.content == [TextContent(text=client_id)]
+
+
+@requirement("client-auth:dcr:app-type-override")
+async def test_a_client_can_register_as_a_web_application() -> None:
+    """The authorization server records the `application_type` the application chose. SDK-defined."""
+    server = Server("guarded", on_list_tools=list_tools)
+    provider = InMemoryAuthorizationServerProvider()
+    metadata = OAuthClientMetadata(redirect_uris=[AnyUrl("https://app.example.com/callback")], application_type="web")
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, client_metadata=metadata, mode="2026-07-28") as (
+            client,
+            _,
+        ):
+            await client.list_tools()
+
+    [registered] = provider.clients.values()
+    assert registered.application_type == metadata.application_type
