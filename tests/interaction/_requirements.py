@@ -4146,6 +4146,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:state:custom": Requirement(
+        source="sdk",
+        behavior=(
+            "A generate_state callback supplies the state for each authorization request, and the client "
+            "verifies the authorization result against it."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:authorization-response:iss-verify": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#authorization-server-metadata-discovery",
         behavior=(
