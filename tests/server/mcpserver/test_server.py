@@ -2243,6 +2243,45 @@ async def test_prompt_input_required_result_on_legacy_session_is_a_serialization
     assert exc.value.error.message == "Handler returned an invalid result"
 
 
+async def test_empty_list_or_tuple_is_sent_as_text_only_by_a_tool_with_structured_output() -> None:
+    """The spec recommends a text block alongside structured content. SDK-defined: `None` still sends no
+    content, and so does an empty list without an output schema, where it can mean "no content blocks"."""
+    mcp = MCPServer()
+
+    @mcp.tool()
+    def typed_list() -> list[str]:
+        return []
+
+    @mcp.tool()
+    def typed_tuple() -> tuple[str, ...]:
+        return ()
+
+    @mcp.tool()
+    def none() -> list[str] | None:
+        return None
+
+    @mcp.tool()
+    def blocks() -> list[ContentBlock]:
+        return []
+
+    @mcp.tool(structured_output=False)
+    def opted_out() -> list[str]:
+        return []
+
+    async with Client(mcp) as client:
+        results = {tool.name: await client.call_tool(tool.name) for tool in (await client.list_tools()).tools}
+
+    assert {name: (result.content, result.structured_content) for name, result in results.items()} == snapshot(
+        {
+            "typed_list": ([TextContent(text="[]")], {"result": []}),
+            "typed_tuple": ([TextContent(text="[]")], {"result": []}),
+            "none": ([], {"result": None}),
+            "blocks": ([], None),
+            "opted_out": ([], None),
+        }
+    )
+
+
 async def test_recursive_tool_return_type_lists_and_calls_on_legacy_session():
     """A 2025-11-25 session requires `type: object` at the outputSchema root; a self-referential
     return type must not fail the whole listing, and its result validates client-side via `$defs`."""
