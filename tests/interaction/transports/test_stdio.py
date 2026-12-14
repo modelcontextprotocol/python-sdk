@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 import anyio
@@ -15,6 +16,8 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
     CallToolResult,
+    ElicitRequestParams,
+    ElicitResult,
     JSONRPCNotification,
     JSONRPCRequest,
     JSONRPCResponse,
@@ -23,9 +26,10 @@ from mcp_types import (
 )
 from mcp_types.jsonrpc import jsonrpc_message_adapter
 
-from mcp.client import stdio
+from mcp.client import ClientRequestContext, stdio
 from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.subscriptions import ToolsListChanged
 from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
 from tests.interaction._connect import initialize_body
@@ -134,3 +138,43 @@ async def test_stdio_server_writes_one_jsonrpc_message_per_line() -> None:
     assert [type(message).__name__ for message in messages] == snapshot(["JSONRPCResponse", "JSONRPCNotification"])
     assert r"line\nbreak" in lines[0]
     assert r"two\nlines" in lines[1]
+
+
+@requirement("transport:stdio:dual-era-serving")
+async def test_a_2026_client_answers_questions_and_listens_for_changes_over_stdio() -> None:
+    """A multi round-trip call and a subscription share the one pipe. Spec-mandated."""
+    script = textwrap.dedent("""
+        from typing import Annotated
+        from pydantic import BaseModel
+        from mcp.server.mcpserver import Context, Elicit, MCPServer, Resolve
+
+        mcp = MCPServer("plugins")
+
+        class Plugin(BaseModel):
+            name: str
+
+        def ask() -> Elicit[Plugin]:
+            return Elicit("Which plugin?", Plugin)
+
+        @mcp.tool()
+        async def install(plugin: Annotated[Plugin, Resolve(ask)], ctx: Context) -> str:
+            await ctx.notify_tools_changed()
+            return f"installed {plugin.name}"
+
+        mcp.run()
+    """)
+    server = StdioServerParameters(command=sys.executable, args=["-c", script])
+
+    async def answer(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        return ElicitResult(action="accept", content={"name": "search"})
+
+    with anyio.fail_after(30):  # includes interpreter startup
+        async with (
+            Client(server, mode="2026-07-28", elicitation_callback=answer) as client,
+            client.listen(tools_list_changed=True) as changes,
+        ):
+            result = await client.call_tool("install")
+            change = await anext(changes)
+
+        assert result.content == snapshot([TextContent(text="installed search")])
+        assert change == ToolsListChanged()

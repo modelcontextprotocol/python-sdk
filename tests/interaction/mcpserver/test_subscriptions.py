@@ -2,9 +2,19 @@
 
 import anyio
 import pytest
+from inline_snapshot import snapshot
+from mcp_types import METHOD_NOT_FOUND
 
-from mcp.client.subscriptions import ListenNotSupportedError, ResourceUpdated, ToolsListChanged
+from mcp import MCPError
+from mcp.client.subscriptions import (
+    ListenNotSupportedError,
+    PromptsListChanged,
+    ResourcesListChanged,
+    ResourceUpdated,
+    ToolsListChanged,
+)
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.subscriptions import InMemorySubscriptionBus
 from tests.interaction._connect import Connect
 from tests.interaction._requirements import requirement
 
@@ -60,3 +70,59 @@ async def test_listen_on_a_pre_2026_connection_raises_the_typed_steer(connect: C
                 await client.listen(tools_list_changed=True).__aenter__()
             assert exc_info.value.negotiated_version == client.session.protocol_version
             assert "subscribe_resource" in str(exc_info.value)
+
+
+@requirement("subscriptions:listen:list-changed")
+async def test_list_changes_a_tool_announces_reach_another_client_that_is_listening(connect: Connect) -> None:
+    """Spec-mandated: each list change reaches a client listening for it, whoever made the change."""
+    mcp = MCPServer("plugins")
+
+    @mcp.tool()
+    async def reload(ctx: Context) -> None:
+        await ctx.notify_tools_changed()
+        await ctx.notify_prompts_changed()
+        await ctx.notify_resources_changed()
+
+    with anyio.fail_after(5):
+        async with (
+            connect(mcp) as caller,
+            connect(mcp) as listener,
+            listener.listen(tools_list_changed=True, prompts_list_changed=True, resources_list_changed=True) as sub,
+        ):
+            await caller.call_tool("reload", {})
+            events = [await anext(sub), await anext(sub), await anext(sub)]
+
+        assert events == snapshot([ToolsListChanged(), PromptsListChanged(), ResourcesListChanged()])
+
+
+@requirement("subscriptions:listen:shared-bus")
+async def test_an_update_on_one_replica_reaches_a_client_watching_that_resource_on_another(connect: Connect) -> None:
+    """Servers on one bus share their changes (SDK-defined), and only watched URIs arrive (spec-mandated)."""
+    bus = InMemorySubscriptionBus()
+    first = MCPServer("notes", subscriptions=bus)
+    second = MCPServer("notes", subscriptions=bus)
+
+    @first.tool()
+    async def edit(name: str, ctx: Context) -> None:
+        await ctx.notify_resource_updated(f"note://{name}")
+
+    with anyio.fail_after(5):
+        async with (
+            connect(first) as editor,
+            connect(second) as viewer,
+            viewer.listen(resource_subscriptions=["note://work"]) as changes,
+        ):
+            await editor.call_tool("edit", {"name": "home"})
+            await editor.call_tool("edit", {"name": "work"})
+            change = await anext(changes)
+        assert change == snapshot(ResourceUpdated(uri="note://work"))
+
+
+@requirement("subscriptions:listen:disabled")
+async def test_a_server_with_subscriptions_off_refuses_to_be_listened_to(connect: Connect) -> None:
+    """Entering `listen` raises when the server was built with `subscriptions=False`. SDK-defined."""
+    async with connect(MCPServer("static", subscriptions=False)) as client:
+        with anyio.fail_after(5), pytest.raises(MCPError) as exc_info:
+            await client.listen(tools_list_changed=True).__aenter__()
+
+    assert exc_info.value.error.code == METHOD_NOT_FOUND

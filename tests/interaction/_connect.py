@@ -23,6 +23,7 @@ from mcp_types import (
     JSONRPCRequest,
     JSONRPCResponse,
     LoggingLevel,
+    SamplingCapability,
     jsonrpc_message_adapter,
 )
 from mcp_types.version import LATEST_HANDSHAKE_VERSION, MODERN_PROTOCOL_VERSIONS
@@ -31,6 +32,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Mount, Route
 
+from mcp.client.caching import CacheConfig
 from mcp.client.client import Client
 from mcp.client.extension import ClientExtension
 from mcp.client.session import ElicitationFnT, ListRootsFnT, LoggingFnT, MessageHandlerFnT, SamplingFnT
@@ -76,6 +78,9 @@ class Connect(Protocol):
         elicitation_callback: ElicitationFnT | None = None,
         elicitation_capabilities: ElicitationCapability | None = None,
         extensions: Sequence[ClientExtension] | None = None,
+        sampling_capabilities: SamplingCapability | None = None,
+        input_required_max_rounds: int = Client.input_required_max_rounds,
+        cache: CacheConfig | None = CacheConfig(),
         spec_version: str = LATEST_HANDSHAKE_VERSION,
     ) -> AbstractAsyncContextManager[Client]: ...
 
@@ -94,6 +99,9 @@ async def connect_in_memory(
     elicitation_callback: ElicitationFnT | None = None,
     elicitation_capabilities: ElicitationCapability | None = None,
     extensions: Sequence[ClientExtension] | None = None,
+    sampling_capabilities: SamplingCapability | None = None,
+    input_required_max_rounds: int = Client.input_required_max_rounds,
+    cache: CacheConfig | None = CacheConfig(),
     spec_version: str = LATEST_HANDSHAKE_VERSION,
 ) -> AsyncIterator[Client]:
     """Yield a Client connected to the server over the in-memory transport.
@@ -115,6 +123,9 @@ async def connect_in_memory(
         elicitation_callback=elicitation_callback,
         elicitation_capabilities=elicitation_capabilities,
         extensions=extensions,
+        sampling_capabilities=sampling_capabilities,
+        input_required_max_rounds=input_required_max_rounds,
+        cache=cache,
     ) as client:
         yield client
 
@@ -137,6 +148,9 @@ async def connect_over_streamable_http(
     elicitation_callback: ElicitationFnT | None = None,
     elicitation_capabilities: ElicitationCapability | None = None,
     extensions: Sequence[ClientExtension] | None = None,
+    sampling_capabilities: SamplingCapability | None = None,
+    input_required_max_rounds: int = Client.input_required_max_rounds,
+    cache: CacheConfig | None = CacheConfig(),
     spec_version: str = LATEST_HANDSHAKE_VERSION,
 ) -> AsyncIterator[Client]:
     """Yield a Client connected to the server's streamable HTTP app, entirely in process.
@@ -174,6 +188,9 @@ async def connect_over_streamable_http(
             elicitation_callback=elicitation_callback,
             elicitation_capabilities=elicitation_capabilities,
             extensions=extensions,
+            sampling_capabilities=sampling_capabilities,
+            input_required_max_rounds=input_required_max_rounds,
+            cache=cache,
         ) as client,
     ):
         yield client
@@ -380,6 +397,9 @@ async def connect_over_sse(
     elicitation_callback: ElicitationFnT | None = None,
     elicitation_capabilities: ElicitationCapability | None = None,
     extensions: Sequence[ClientExtension] | None = None,
+    sampling_capabilities: SamplingCapability | None = None,
+    input_required_max_rounds: int = Client.input_required_max_rounds,
+    cache: CacheConfig | None = CacheConfig(),
     spec_version: str = LATEST_HANDSHAKE_VERSION,
 ) -> AsyncIterator[Client]:
     """Yield a Client connected to the server's legacy SSE transport, entirely in process."""
@@ -416,5 +436,8 @@ async def connect_over_sse(
         elicitation_callback=elicitation_callback,
         elicitation_capabilities=elicitation_capabilities,
         extensions=extensions,
+        sampling_capabilities=sampling_capabilities,
+        input_required_max_rounds=input_required_max_rounds,
+        cache=cache,
     ) as client:
         yield client
