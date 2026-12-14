@@ -29,11 +29,19 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from trio.testing import MockClock
 
 from mcp import MCPError
+from mcp.client.auth import OAuthClientProvider
 from mcp.client.session import DISCOVER_TIMEOUT_SECONDS
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import AuthorizationCodeResult
+from tests.interaction._connect import BASE_URL
 from tests.interaction._requirements import requirement
-from tests.interaction.auth._harness import AppShim, HeadlessOAuth, connect_with_oauth
+from tests.interaction.auth._harness import (
+    AppShim,
+    HeadlessOAuth,
+    InMemoryTokenStorage,
+    connect_with_oauth,
+    oauth_client_metadata,
+)
 from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
 
 pytestmark = [
@@ -153,6 +161,39 @@ async def test_auto_mode_negotiates_modern_when_the_login_far_outlasts_the_probe
             Server("guarded"),
             provider=InMemoryAuthorizationServerProvider(),
             headless=Person(LOGIN_SECONDS),
+            on_request=on_request,
+            mode="auto",
+        ) as (client, _):
+            assert client.protocol_version == LATEST_MODERN_VERSION
+
+    assert timeline == [(0.0, "server/discover", False), (LOGIN_SECONDS, "server/discover", True)]
+
+
+@requirement("client-auth:login-time:not-counted")
+async def test_auto_mode_negotiates_modern_when_choosing_scopes_far_outlasts_the_probe_deadline() -> None:
+    """SDK-defined: `select_scopes` may ask the person too, so it is off the clock like the two handlers."""
+    timeline, on_request = record_timeline()
+
+    async def select_scopes(scopes: list[str]) -> list[str]:
+        await anyio.sleep(LOGIN_SECONDS)  # virtual time
+        return scopes
+
+    headless = HeadlessOAuth()
+    auth = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=InMemoryTokenStorage(),
+        redirect_handler=headless.redirect_handler,
+        callback_handler=headless.callback_handler,
+        select_scopes=select_scopes,
+    )
+
+    with anyio.fail_after(LOGIN_SECONDS * 2):
+        async with connect_with_oauth(
+            Server("guarded"),
+            provider=InMemoryAuthorizationServerProvider(),
+            auth=auth,
+            headless=headless,
             on_request=on_request,
             mode="auto",
         ) as (client, _):

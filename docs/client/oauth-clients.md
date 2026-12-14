@@ -8,7 +8,7 @@ This page is the client side. Making your own server demand a token is **[Author
 
 ## The provider
 
-```python title="client.py" hl_lines="44-54"
+```python title="client.py" hl_lines="44-53"
 --8<-- "docs_src/oauth_clients/tutorial001.py"
 ```
 
@@ -25,7 +25,7 @@ Nothing else in the file mentions OAuth. `main()` never sees a token.
 
 `OAuthClientMetadata` is the real [RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591) registration document, as a Pydantic model.
 
-You set three fields. The defaults fill in the rest: `grant_types` is already `["authorization_code", "refresh_token"]` and `response_types` is already `["code"]`, which is exactly the flow this provider runs.
+You set two fields. The defaults fill in the rest: `grant_types` is already `["authorization_code", "refresh_token"]` and `response_types` is already `["code"]`, which is exactly the flow this provider runs.
 
 !!! check
     Because it is a Pydantic model, it validates **before a single byte goes over the network**.
@@ -95,6 +95,28 @@ The in-memory `Client(server)` your tests use is no help here: the whole point o
 
 The repository ships the live version. `examples/servers/simple-auth/` runs a standalone authorization server and a protected MCP server; `examples/clients/simple-auth-client/` is this page's client grown into a small CLI. Its README has the two commands: start the servers, run the client against them, and you watch the four steps go by.
 
+## Choosing scopes
+
+By default, the server decides what you ask for. The provider requests the scopes named in the `401`, or else all the ones in the server's Protected Resource Metadata, and that overwrites any `scope` you configured.
+
+To choose for yourself, pass **`select_scopes`**:
+
+```python title="client.py" hl_lines="44-45 57"
+--8<-- "docs_src/oauth_clients/tutorial003.py"
+```
+
+It receives the scopes the provider is about to request and returns the ones you want. If the server advertises `books:read`, `books:write` and `billing:admin`, this client registers and signs in with only `books:read`. A token or registration you already have in storage keeps its scopes.
+
+You can also add scopes, or ignore the argument and return a fixed list. Keep `offline_access` when it's there: some authorization servers won't issue a refresh token without it.
+
+Your function runs again when the server answers a request with a `403` asking for more scopes. If you leave those out, the request fails and the provider keeps the token it has.
+
+!!! warning
+    An empty list doesn't mean "no access". It sends no `scope` at all, and the authorization
+    server may grant its defaults.
+
+If the MCP server names no scopes, the provider falls back to every scope the *authorization server* lists. That fallback is **[deprecated](../deprecated.md#deprecated-sdk-helpers)**, so for such a server, return a fixed list.
+
 ## Client ID Metadata Documents
 
 The 2026-07-28 revision of the spec deprecates dynamic client registration in favor of **Client ID Metadata Documents** (CIMD). Instead of POSTing a fresh registration to every authorization server it meets, your client publishes one JSON document about itself at a stable HTTPS URL, and that URL *is* its `client_id`. The authorization server fetches the document; the provider never touches it.
@@ -128,7 +150,7 @@ A nightly job, a CI step, another service. There is no browser and nobody to cli
 
 `ClientCredentialsOAuthProvider` is the same `httpx2.Auth`, minus the human:
 
-```python title="client.py" hl_lines="4 27-34"
+```python title="client.py" hl_lines="4 27-33"
 --8<-- "docs_src/oauth_clients/tutorial002.py"
 ```
 
@@ -136,8 +158,7 @@ What changed:
 
 * No `OAuthClientMetadata`, no handlers. You pass `client_id` and `client_secret`; the provider builds a minimal `client_credentials` registration around them and skips dynamic registration entirely.
 * `issuer` names the authorization server that issued those credentials; use the `issuer` value its `/.well-known/oauth-authorization-server` document returns. Discovery still runs as above, but token requests are only ever built from metadata for *that* issuer; if the MCP server points anywhere else, the flow stops with an `OAuthFlowError` instead. Leaving it out is deprecated and it becomes required in 3.0 (see **[Deprecated features](../deprecated.md#deprecated-sdk-helpers)**); until then the provider warns and uses whichever authorization server discovery finds.
-* `scope` is a space-separated string, the OAuth wire format.
-* Everything downstream is identical: the same `TokenStorage`, the same `httpx2.AsyncClient(auth=...)`, the same `streamable_http_client`.
+* Everything downstream is identical: the same `TokenStorage`, the same [`select_scopes`](#choosing-scopes), the same `httpx2.AsyncClient(auth=...)`, the same `streamable_http_client`.
 
 By default the secret travels as HTTP Basic auth on the token request (`client_secret_basic`). Pass `token_endpoint_auth_method="client_secret_post"` to put it in the form body instead. Some authorization servers only accept one of the two.
 
@@ -165,6 +186,7 @@ Not everything is a flow error. The network can still fail; those are ordinary `
 * You supply four things: the server URL, an `OAuthClientMetadata`, a `TokenStorage`, and the redirect/callback handler pair.
 * `TokenStorage` is a `Protocol`: four async methods, no base class. Persist `client_info` as well as the tokens.
 * Discovery, registration (dynamic, or via a **Client ID Metadata Document**), PKCE, the `state` and `iss` checks, and token refresh are the provider's job, not yours.
+* The server decides which scopes you request, unless you pass `select_scopes`.
 * `ClientCredentialsOAuthProvider` is the no-human version: `client_id` + `client_secret`, no handlers, no browser.
 * `generate_state` puts your own data in `state`, for when many sign-ins share one redirect URI.
 * Every OAuth failure is an `OAuthFlowError`; `OAuthRegistrationError` and `OAuthTokenError` are its subclasses.

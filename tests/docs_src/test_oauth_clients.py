@@ -7,7 +7,7 @@ import httpx2
 import pytest
 from pydantic import AnyUrl, ValidationError
 
-from docs_src.oauth_clients import tutorial001, tutorial002, tutorial004
+from docs_src.oauth_clients import tutorial001, tutorial002, tutorial003, tutorial004
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError, OAuthTokenError, TokenStorage
 from mcp.client.auth.extensions.client_credentials import (
     ClientCredentialsOAuthProvider,
@@ -69,6 +69,13 @@ async def test_the_redirect_handler_receives_the_authorization_url(capsys: pytes
     assert capsys.readouterr().out == "Visit: https://auth.example.com/authorize?client_id=abc\n"
 
 
+async def test_read_only_keeps_the_read_scopes_and_offline_access() -> None:
+    """tutorial003: the page's example. `tests/interaction/auth/test_scopes.py` proves what the provider does next."""
+    advertised = ["books:read", "books:write", "billing:admin"]
+    assert await tutorial003.read_only(advertised) == ["books:read"]
+    assert await tutorial003.read_only([*advertised, "offline_access"]) == ["books:read", "offline_access"]
+
+
 async def test_client_credentials_provider_has_no_human_in_the_loop() -> None:
     """tutorial002: `ClientCredentialsOAuthProvider` is the same `httpx2.Auth`, minus the handlers."""
     assert isinstance(tutorial002.oauth, OAuthClientProvider)
@@ -83,7 +90,6 @@ async def test_client_credentials_provider_builds_its_own_metadata() -> None:
     assert metadata.grant_types == ["client_credentials"]
     assert metadata.token_endpoint_auth_method == "client_secret_basic"
     assert metadata.redirect_uris is None
-    assert metadata.scope == "user"
 
 
 @pytest.mark.parametrize("provider_class", [ClientCredentialsOAuthProvider, PrivateKeyJWTOAuthProvider])

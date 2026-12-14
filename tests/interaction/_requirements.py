@@ -4008,8 +4008,8 @@ REQUIREMENTS: dict[str, Requirement] = {
     "client-auth:login-time:not-counted": Requirement(
         source="issue:#3601",
         behavior=(
-            "The time OAuthClientProvider spends awaiting redirect_handler and callback_handler does not count "
-            "against the timeout of the request that was challenged; afterwards the timeout resumes with the "
+            "The time OAuthClientProvider spends awaiting select_scopes, redirect_handler and callback_handler does "
+            "not count against the timeout of the request that was challenged; afterwards the timeout resumes with the "
             "budget that was left. The provider's own HTTP calls do count."
         ),
         transports=("streamable-http",),
@@ -4127,6 +4127,16 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:scope-selection:callback": Requirement(
+        source="sdk",
+        behavior=(
+            "A select_scopes callback receives the scopes the client would request, at first authorization "
+            "and at step-up, and the client requests the ones it returns. A step-up that it narrows to scopes "
+            "already granted is skipped."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:scope-selection:priority": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#scope-selection-strategy",
         behavior=(
@@ -4139,7 +4149,7 @@ REQUIREMENTS: dict[str, Requirement] = {
             note=(
                 "The SDK inserts an extra fallback step between PRM and omit: if the authorization "
                 "server metadata advertises scopes_supported, that list is used (client/auth/utils.py). "
-                "This is beyond the spec's two-step chain."
+                "This is beyond the spec's two-step chain; it is deprecated and will be removed in 3.0."
             ),
         ),
     ),
