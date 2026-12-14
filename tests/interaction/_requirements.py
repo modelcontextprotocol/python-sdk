@@ -2715,6 +2715,12 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("sse",),
         note="Only observable over the legacy SSE transport.",
     ),
+    "transport:sse:post:invalid-request-id": Requirement(
+        source=f"{SPEC_BASE_URL}/basic#requests",
+        behavior="A POSTed request whose id is not a string or integer is rejected with 400.",
+        transports=("sse",),
+        note="Only observable over the legacy SSE transport.",
+    ),
     "transport:sse:post:session-routing": Requirement(
         source="sdk",
         behavior=(
