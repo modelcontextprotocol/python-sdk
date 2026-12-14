@@ -65,6 +65,9 @@ class StreamableHttpParameters(BaseModel):
     # Maximum bytes in one server-sent event. None disables the limit.
     max_sse_event_size: int | None = Field(default=DEFAULT_MAX_SSE_EVENT_SIZE, gt=0)
 
+    # Let a network error fail only the call it hit, with ConnectionClosedError.
+    survive_network_errors: bool = False
+
 
 ServerParameters: TypeAlias = StdioServerParameters | SseServerParameters | StreamableHttpParameters
 
@@ -338,6 +341,7 @@ class ClientSessionGroup:
                     http_client=httpx_client,
                     terminate_on_close=server_params.terminate_on_close,
                     max_sse_event_size=server_params.max_sse_event_size,
+                    survive_network_errors=server_params.survive_network_errors,
                 )
                 read, write = await session_stack.enter_async_context(client)
 
@@ -365,9 +369,8 @@ class ClientSessionGroup:
             await self._exit_stack.enter_async_context(session_stack)
 
             return result.server_info, session
-        except Exception:  # pragma: no cover
-            # If anything during this setup fails, ensure the session-specific
-            # stack is closed.
+        except BaseException:
+            # Cancellation included: a failing transport cancels this task, and only raises its error once closed.
             await session_stack.aclose()
             raise
 

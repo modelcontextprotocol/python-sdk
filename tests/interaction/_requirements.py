@@ -3604,6 +3604,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Only observable over HTTP: Content-Type is an HTTP response header.",
     ),
+    "client-transport:http:network-error": Requirement(
+        source="issue:#915",
+        behavior=(
+            "A network error closes the client by default. With survive_network_errors it fails only the "
+            "message it hit, and a request raises ConnectionClosedError from it."
+        ),
+        transports=("streamable-http",),
+        note="Only observable over HTTP: each message travels in an HTTP request of its own.",
+    ),
     "client-transport:http:no-reconnect-after-close": Requirement(
         source="sdk",
         behavior="After the transport is closed, no further reconnection attempts are scheduled.",

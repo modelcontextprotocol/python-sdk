@@ -118,17 +118,25 @@ class _InFlightPost:
 class StreamableHTTPTransport:
     """StreamableHTTP client transport implementation."""
 
-    def __init__(self, url: str, *, max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
+        survive_network_errors: bool = False,
+    ) -> None:
         """Initialize the StreamableHTTP transport.
 
         Args:
             url: The endpoint URL.
             max_sse_event_size: Maximum bytes in one SSE event. None disables the limit.
+            survive_network_errors: If True, a network error fails only the message it hit.
         """
         if max_sse_event_size is not None and max_sse_event_size <= 0:
             raise ValueError("max_sse_event_size must be positive or None")
         self.url = url
         self.max_sse_event_size = max_sse_event_size
+        self._survive_network_errors = survive_network_errors
         self.session_id: str | None = None
         # Captured from each stamped message's metadata, synchronously in the
         # post_writer loop so the cache always reflects wire order (a POST task's
@@ -542,6 +550,21 @@ class StreamableHTTPTransport:
                 error_type=ConnectionClosedError,
             )
 
+    async def _report_network_error(self, ctx: RequestContext, exc: httpx2.RequestError) -> None:
+        """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
+        message = ctx.session_message.message
+        if not isinstance(message, JSONRPCRequest):
+            logger.error("Failed to send a notification or response", exc_info=exc)
+            return
+        await self._resolve_abandoned_request(
+            ctx.read_stream_writer,
+            message.id,
+            # Not `str(exc)`: it can quote a header value, and a server relays an `MCPError` to its own client.
+            f"HTTP request failed: {type(exc).__name__}",
+            error_type=ConnectionClosedError,
+            cause=exc,
+        )
+
     async def _resolve_abandoned_request(
         self,
         read_stream_writer: StreamWriter,
@@ -550,13 +573,14 @@ class StreamableHTTPTransport:
         *,
         code: int = CONNECTION_CLOSED,
         error_type: type[MCPError] | None = None,
+        cause: Exception | None = None,
     ) -> None:
         """Resolve a request whose response can never arrive with a synthesized error.
 
         Best-effort: a closed read stream means the session is tearing down.
         """
         error_data = ErrorData(code=code, message=message)
-        metadata = ErrorMetadata(error_type=error_type) if error_type is not None else None
+        metadata = ErrorMetadata(error_type=error_type, cause=cause) if error_type is not None else None
         error_msg = SessionMessage(JSONRPCError(jsonrpc="2.0", id=request_id, error=error_data), metadata)
         try:
             await read_stream_writer.send(error_msg)
@@ -689,10 +713,15 @@ class StreamableHTTPTransport:
                     )
 
                     async def handle_request_async():
-                        if is_resumption:
-                            await self._handle_resumption_request(ctx)
-                        else:
-                            await self._handle_post_request(ctx)
+                        try:
+                            if is_resumption:
+                                await self._handle_resumption_request(ctx)
+                            else:
+                                await self._handle_post_request(ctx)
+                        except httpx2.RequestError as exc:
+                            if not self._survive_network_errors:
+                                raise
+                            await self._report_network_error(ctx, exc)
 
                     # If this is a request, start a new task to handle it
                     if isinstance(message, JSONRPCRequest):
@@ -762,6 +791,7 @@ async def streamable_http_client(
     http_client: httpx2.AsyncClient | None = None,
     terminate_on_close: bool = True,
     max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
+    survive_network_errors: bool = False,
 ) -> AsyncGenerator[TransportStreams, None]:
     """Client transport for StreamableHTTP.
 
@@ -781,6 +811,10 @@ async def streamable_http_client(
             Inside an already cancelled scope the request is still sent, and is abandoned after 5 seconds.
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
             JSON responses are not affected.
+        survive_network_errors: If True, a network error (any `httpx2.RequestError`) fails only the
+            message it hit: a request raises `ConnectionClosedError` from it, and a notification or
+            response is logged and dropped. If False, it closes the transport, and a request's
+            error comes out of this context in an `ExceptionGroup`.
 
     Yields:
         Tuple containing:
@@ -798,7 +832,9 @@ async def streamable_http_client(
         # Create default client with recommended MCP timeouts
         client = create_mcp_http_client()
 
-    transport = StreamableHTTPTransport(url, max_sse_event_size=max_sse_event_size)
+    transport = StreamableHTTPTransport(
+        url, max_sse_event_size=max_sse_event_size, survive_network_errors=survive_network_errors
+    )
 
     logger.debug(f"Connecting to StreamableHTTP endpoint: {url}")
 

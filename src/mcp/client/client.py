@@ -385,6 +385,14 @@ class Client:
     `store` requires `target_id` when the server is not a URL (no identity can be
     derived)."""
 
+    survive_network_errors: bool = False
+    """When `server` is a URL, let a network error fail only the call it hit.
+
+    That call raises `ConnectionClosedError` and the client stays open. By default the error
+    closes the client and comes out of the `async with` block in an `ExceptionGroup`.
+
+    Setting this with a `Transport` raises `ValueError`: pass it to `streamable_http_client` instead."""
+
     _entered: bool = field(init=False, default=False)
     _session: ClientSession | None = field(init=False, default=None)
     _exit_stack: AsyncExitStack | None = field(init=False, default=None)
@@ -413,10 +421,16 @@ class Client:
         if isinstance(srv, Server):
             self._connect = _connect_inproc(srv)
         elif isinstance(srv, str):
-            self._connect = _connect_transport(streamable_http_client(srv))
+            transport = streamable_http_client(srv, survive_network_errors=self.survive_network_errors)
+            self._connect = _connect_transport(transport)
         elif isinstance(srv, StdioServerParameters):
             self._connect = _connect_transport(stdio_client(srv))
         else:
+            if self.survive_network_errors:
+                raise ValueError(
+                    "survive_network_errors cannot be applied to an existing transport; "
+                    "pass it to streamable_http_client() instead"
+                )
             self._connect = _connect_transport(srv)
 
         if self.cache is not None:

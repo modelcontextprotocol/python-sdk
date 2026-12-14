@@ -33,6 +33,7 @@ from mcp import ConnectionClosedError, MCPError, SessionNotFoundError
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer, Server, ServerRequestContext
+from mcp.shared.message import ClientMessageMetadata
 from tests.interaction._connect import BASE_URL, NO_DNS_REBINDING_PROTECTION, client_via_http, mounted_app
 from tests.interaction._requirements import requirement
 from tests.interaction.transports._bridge import StreamingASGITransport
@@ -405,6 +406,157 @@ async def test_a_response_stream_that_cannot_be_resumed_raises_connection_closed
             assert exc_info.value.error == snapshot(
                 ErrorData(code=CONNECTION_CLOSED, message="SSE stream ended and reconnection attempts were exhausted")
             )
+
+
+def _surviving_client(http: httpx2.AsyncClient, mode: str) -> Client:
+    return Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http, survive_network_errors=True), mode=mode)
+
+
+@requirement("client-transport:http:network-error")
+async def test_by_default_a_network_error_comes_out_of_the_client_block() -> None:
+    """SDK-defined: the documented `except* httpx2.TransportError` around the block depends on this."""
+
+    async def drop(request: httpx2.Request) -> None:
+        if b"tools/list" in request.content:
+            raise httpx2.ReadError("reset")
+
+    with anyio.fail_after(5):
+        async with mounted_app(_tooled_server(), on_request=drop) as (http, _):
+            transport = streamable_http_client(f"{BASE_URL}/mcp", http_client=http)
+            with pytest.RaisesGroup(httpx2.ReadError, flatten_subgroups=True):  # pragma: no branch
+                async with Client(transport) as client:  # pragma: no branch
+                    await client.list_tools()
+
+
+@requirement("client-transport:http:network-error")
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) -> None:
+    """SDK-defined: that call raises from the `httpx2` error, and another call in flight completes."""
+    started = anyio.Event()
+    release = anyio.Event()
+    reset = httpx2.ReadError("reset")
+    server = MCPServer("flaky")
+
+    @server.tool()
+    async def slow() -> str:
+        started.set()
+        await release.wait()
+        return "done"
+
+    async def drop(request: httpx2.Request) -> None:
+        if b"prompts/list" in request.content:
+            raise reset
+
+    async def lose_a_call(client: Client) -> None:
+        await started.wait()
+        with pytest.raises(ConnectionClosedError) as exc_info:
+            await client.list_prompts()
+        assert exc_info.value.error == snapshot(
+            ErrorData(code=CONNECTION_CLOSED, message="HTTP request failed: ReadError")
+        )
+        assert exc_info.value.__cause__ is reset
+        release.set()
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(server, on_request=drop) as (http, _),
+            _surviving_client(http, mode) as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(lose_a_call, client)
+            result = await client.call_tool("slow", {})
+            assert result.structured_content == {"result": "done"}
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_response_body_that_cannot_be_decoded_is_survived() -> None:
+    """SDK-defined: `DecodingError` counts as a network error, though it is not a `TransportError`."""
+
+    async def mislabel(response: httpx2.Response) -> None:
+        if b"tools/call" in response.request.content:
+            response.headers["content-encoding"] = "gzip"
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), json_response=True, on_response=mislabel) as (http, _),
+            _surviving_client(http, "auto") as client,
+        ):
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("echo", {"text": "hi"})
+            assert isinstance(exc_info.value.__cause__, httpx2.DecodingError)
+            assert [tool.name for tool in (await client.list_tools()).tools] == ["echo"]
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_network_error_while_resuming_a_request_is_survived() -> None:
+    """SDK-defined: a resumed request is a GET, and fails like a POST. Only the session takes a resumption token."""
+    reset = httpx2.ReadError("reset")
+
+    async def drop(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            raise reset
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), on_request=drop) as (http, _),
+            _surviving_client(http, "legacy") as client,
+        ):
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.session.send_request(
+                    types.ListToolsRequest(), ListToolsResult, metadata=ClientMessageMetadata(resumption_token="1")
+                )
+            assert exc_info.value.__cause__ is reset
+            assert [tool.name for tool in (await client.list_tools()).tools] == ["echo"]
+
+
+@requirement("client-transport:http:network-error")
+async def test_network_errors_that_no_caller_is_waiting_for_are_survived() -> None:
+    """SDK-defined: the caller gives up, then its cancellation notification and its POST both fail."""
+    caller = anyio.CancelScope()
+    notification_failed = anyio.Event()
+    post_failed = anyio.Event()
+
+    async def black_hole(request: httpx2.Request) -> None:
+        if b"tools/call" in request.content:
+            caller.cancel()
+            await notification_failed.wait()
+            post_failed.set()
+            raise httpx2.ConnectTimeout("timed out")
+        if b"notifications/cancelled" in request.content:
+            notification_failed.set()
+            raise httpx2.ConnectTimeout("timed out")
+
+    async def abandoned_call(client: Client) -> None:
+        with caller:
+            await client.call_tool("echo", {"text": "hi"})
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), on_request=black_hole) as (http, _),
+            _surviving_client(http, "legacy") as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(abandoned_call, client)
+            await post_failed.wait()
+            assert [tool.name for tool in (await client.list_tools()).tools] == ["echo"]
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_survived_network_error_on_the_discover_probe_does_not_fall_back_to_initialize() -> None:
+    """SDK-defined: connecting fails, where falling back would downgrade a 2026 server over one lost request."""
+    methods: list[str] = []
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        methods.append(json.loads(request.content)["method"])
+        raise httpx2.ConnectError("refused")
+
+    with anyio.fail_after(5):
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(refuse)) as http:
+            with pytest.RaisesGroup(ConnectionClosedError, flatten_subgroups=True):  # pragma: no branch
+                async with _surviving_client(http, "auto"):
+                    raise NotImplementedError
+
+    assert methods == ["server/discover"]
 
 
 @requirement("client-transport:http:null-id-error")
