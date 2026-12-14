@@ -25,9 +25,11 @@ import json
 import logging
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import anyio
+import anyio.lowlevel
 from anyio.streams.memory import MemoryObjectSendStream
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
@@ -48,12 +50,13 @@ from mcp_types import methods as _methods
 from pydantic import ValidationError
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcp.server.connection import Connection
 from mcp.server.runner import modern_error_data, serve_one
 from mcp.server.streamable_http import check_accept_headers
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
+from mcp.shared._compat import resync_tracer
 from mcp.shared.dispatcher import CallOptions
 from mcp.shared.exceptions import NoBackChannelError
 from mcp.shared.inbound import (
@@ -370,6 +373,8 @@ async def handle_modern_request(
     scope: Scope,
     receive: Receive,
     send: Send,
+    *,
+    json_cancel_on_disconnect: bool = False,
 ) -> None:
     """ASGI handler for a single stateless-era POST.
 
@@ -441,10 +446,62 @@ async def handle_modern_request(
         await _write_rejection(verdict, req.id, scope, receive, send)
         return
 
+    # A listen response IS a notification stream, so it always takes the
+    # SSE path regardless of the JSON-response preference (the TypeScript
+    # and Go SDKs route it the same way).
+    json_only = json_response and req.method != "subscriptions/listen"
+    serve = partial(_serve_request, app, request, req, verdict, lifespan_state, json_only=json_only)
+    if json_only and not json_cancel_on_disconnect:
+        await serve(scope, receive, send)
+    else:
+        await _run_until_disconnect(serve, scope, receive, send)
+
+
+async def _run_until_disconnect(serve: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Run `serve`, cancelling it if the client disconnects. The request body must already have been read."""
+    response_started = False
+
+    async def send_unless_cancelled(message: Message) -> None:
+        nonlocal response_started
+        await anyio.lowlevel.checkpoint_if_cancelled()
+        response_started = True
+        await send(message)
+
+    async def watch_disconnect(cancel_scope: anyio.CancelScope) -> None:
+        while (await receive()).get("type") != "http.disconnect":
+            pass  # pragma: no cover
+        cancel_scope.cancel()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(watch_disconnect, tg.cancel_scope)
+        await serve(scope, receive, send_unless_cancelled)
+        tg.cancel_scope.cancel()
+    await resync_tracer()
+
+    if not response_started:
+        # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+        await Response(status_code=400)(scope, receive, send)
+
+
+async def _serve_request(
+    app: Server[Any],
+    request: Request,
+    req: JSONRPCRequest,
+    verdict: InboundModernRoute,
+    lifespan_state: Any,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    *,
+    json_only: bool,
+) -> None:
+    """Check `req`'s `Mcp-Param-*` headers, dispatch it and write the reply: every step that runs a handler."""
     mcp_param_rejection = await _mcp_param_rejection(app, request, req, verdict, lifespan_state)
     if mcp_param_rejection is not None:
         await _write_rejection(mcp_param_rejection, req.id, scope, receive, send)
         return
+    # A listing that was shielded or waiting on a thread returns normally even when cancelled.
+    await anyio.lowlevel.checkpoint_if_cancelled()
 
     connection = Connection.from_envelope(
         verdict.protocol_version,
@@ -458,10 +515,7 @@ async def handle_modern_request(
         progress_token=progress_token_from_params(req.params),
     )
 
-    if json_response and req.method != "subscriptions/listen":
-        # A listen response IS a notification stream, so it always takes the
-        # SSE path below regardless of the JSON-response preference (the
-        # TypeScript and Go SDKs route it the same way).
+    if json_only:
         msg = await _to_jsonrpc_response(
             req.id, serve_one(app, dctx, req.method, req.params, connection=connection, lifespan_state=lifespan_state)
         )
@@ -481,14 +535,8 @@ async def handle_modern_request(
                 )
             )
 
-    async def watch_disconnect(cancel_scope: anyio.CancelScope) -> None:
-        while (await receive()).get("type") != "http.disconnect":
-            pass  # pragma: no cover
-        cancel_scope.cancel()
-
     async with recv_ch, anyio.create_task_group() as tg:
         tg.start_soon(run_handler)
-        tg.start_soon(watch_disconnect, tg.cancel_scope)
 
         event: bytes | None = None
         done = False
@@ -529,5 +577,3 @@ async def handle_modern_request(
                     except anyio.EndOfStream:
                         done = True
             await send({"type": "http.response.body", "body": _sse_event(result[0]), "more_body": False})
-
-        tg.cancel_scope.cancel()

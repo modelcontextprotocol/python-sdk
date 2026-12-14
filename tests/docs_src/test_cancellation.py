@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 
 import anyio
 import anyio.from_thread
+import httpx2
 import pytest
 from mcp_types import REQUEST_TIMEOUT
 
@@ -13,6 +14,7 @@ from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 from tests.interaction._connect import BASE_URL, mounted_app
+from tests.interaction.transports import StreamingASGITransport
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")]
@@ -210,8 +212,8 @@ async def test_two_http_options_keep_the_cancellation_from_the_handler(
 
     Pins known gaps. A stateless legacy server has no session in which to find the request that
     `notifications/cancelled` names. In JSON-response mode the 2026-07-28 entry does not watch for
-    the disconnect that is that revision's cancellation signal; if that arm starts timing out, the
-    gap was closed and the warning should lose that half.
+    the disconnect that is that revision's cancellation signal unless the server opts in; if that
+    arm starts timing out, the default changed and the warning should lose that half.
     """
     started = anyio.Event()
     resume = anyio.Event()
@@ -232,3 +234,19 @@ async def test_two_http_options_keep_the_cancellation_from_the_handler(
         ):
             await abandon(lambda: client.call_tool("order_book", {}), started, then=resume.set)
             await finished.wait()
+
+
+async def test_json_cancel_on_disconnect_switches_cancellation_back_on(
+    payment_started: anyio.Event, hold_released: anyio.Event
+) -> None:
+    """The last section: with the option set, abandoning a call to a JSON-response server reaches tutorial001."""
+    app = tutorial001.mcp.streamable_http_app(json_response=True, json_cancel_on_disconnect=True)
+    with anyio.fail_after(5):
+        async with (
+            tutorial001.mcp.session_manager.run(),
+            httpx2.AsyncClient(transport=StreamingASGITransport(app)) as http,
+            Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http), mode="2026-07-28") as client,
+        ):
+            await abandon(lambda: client.call_tool("order_book", {"title": "Dune"}), payment_started)
+            await hold_released.wait()
+    assert tutorial001.holds == set()

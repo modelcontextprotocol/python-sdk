@@ -40,6 +40,7 @@ async def test_streamable_http_app_takes_runs_options_except_port() -> None:
     assert parameters == {
         "streamable_http_path",
         "json_response",
+        "json_cancel_on_disconnect",
         "stateless_http",
         "event_store",
         "retry_interval",
