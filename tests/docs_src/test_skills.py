@@ -16,15 +16,15 @@ async def test_list_skills_returns_the_registered_skill() -> None:
     skills = Skills()
     async with Client(tutorial001.mcp, extensions=[skills]) as client:
         result = await client.extension(Skills).list_skills()
-    assert [s.uri for s in result] == [tutorial001.SKILL_URI]
+    assert [s.uri for s in result.skills] == [tutorial001.SKILL_URI]
 
 
 async def test_get_skill_answers_by_uri() -> None:
     """tutorial001: `get_skill` returns the same entry `list_skills` does."""
     skills = Skills()
     async with Client(tutorial001.mcp, extensions=[skills]) as client:
-        skill = await client.extension(Skills).get_skill(tutorial001.SKILL_URI)
-    assert skill.frontmatter["name"] == "git-workflow"
+        result = await client.extension(Skills).get_skill(tutorial001.SKILL_URI)
+    assert result.skill.frontmatter["name"] == "git-workflow"
 
 
 async def test_get_skill_rejects_an_unknown_uri() -> None:
