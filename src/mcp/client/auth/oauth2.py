@@ -766,7 +766,8 @@ class OAuthClientProvider(RedirectAwareAuth):
                         for url in asm_discovery_urls:  # pragma: no branch
                             oauth_metadata_request = create_oauth_metadata_request(url)
                             oauth_metadata_response = yield oauth_metadata_request
-                            asm_attempts.append(f"HTTP {oauth_metadata_response.status_code} from {url}")
+                            redacted_url = oauth_metadata_request.url.copy_with(userinfo=b"")
+                            asm_attempts.append(f"HTTP {oauth_metadata_response.status_code} from {redacted_url}")
 
                             ok, asm = await handle_auth_metadata_response(oauth_metadata_response)
                             if not ok:
@@ -869,6 +870,8 @@ class OAuthClientProvider(RedirectAwareAuth):
                     # Step 5: Perform authorization and complete token exchange
                     token_response = yield await self._perform_authorization()
                     await self._handle_token_response(token_response)
+                    # Cancel any reload a failed refresh asked for: storage may not return the new tokens.
+                    self._initialized = True
                 except Exception:
                     logger.exception("OAuth flow error")
                     raise

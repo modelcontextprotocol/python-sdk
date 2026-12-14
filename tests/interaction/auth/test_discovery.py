@@ -19,7 +19,7 @@ from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
-from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, ProtectedResourceMetadata
 from tests.interaction._connect import BASE_URL, mounted_app
@@ -31,6 +31,7 @@ from tests.interaction.auth._harness import (
     auth_settings,
     connect_with_oauth,
     metadata_body,
+    oauth_client_metadata,
     record_requests,
     shim,
 )
@@ -193,6 +194,25 @@ async def test_a_registration_error_after_failed_metadata_discovery_names_the_me
             pytest.RaisesExc(OAuthRegistrationError, check=lambda e: str(e) == message), flatten_subgroups=True
         ):
             await connect_with_oauth(Server("guarded"), provider=provider, app_shim=app_shim).__aenter__()
+
+
+@requirement("client-auth:dcr:registration-error-surfaces")
+async def test_a_registration_error_leaves_out_credentials_in_the_server_url() -> None:
+    """SDK-defined: with no protected resource metadata, the URL the error names is built from the server URL."""
+    app_shim = shim(not_found=frozenset({PRM_PATH_SUFFIXED, PRM_ROOT, ASM_ROOT}), serve={"/register": (403, b"no")})
+    provider = InMemoryAuthorizationServerProvider()
+    auth = OAuthClientProvider("http://user:secret@127.0.0.1:8000/mcp", oauth_client_metadata(), InMemoryTokenStorage())
+    message = snapshot(
+        "No usable authorization server metadata "
+        "(HTTP 404 from http://127.0.0.1:8000/.well-known/oauth-authorization-server), "
+        "so registration fell back to /register on the MCP server. Registration failed: 403 no"
+    )
+
+    with anyio.fail_after(5):
+        with pytest.RaisesGroup(
+            pytest.RaisesExc(OAuthRegistrationError, check=lambda e: str(e) == message), flatten_subgroups=True
+        ):
+            await connect_with_oauth(Server("guarded"), provider=provider, auth=auth, app_shim=app_shim).__aenter__()
 
 
 @requirement("client-auth:dcr:substituted-metadata")

@@ -6,12 +6,13 @@ import anyio
 import httpx2
 import pytest
 from inline_snapshot import snapshot
+from mcp_types import ListToolsResult, PaginatedRequestParams
 from pydantic import AnyHttpUrl
 
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError
 from mcp.client.auth.extensions.client_credentials import ClientCredentialsOAuthProvider
 from mcp.client.auth.utils import handle_token_response_scopes
-from mcp.server import Server
+from mcp.server import Server, ServerRequestContext
 from mcp.server.auth.handlers.token import TokenHandler
 from mcp.server.auth.middleware.client_auth import ClientAuthenticator
 from mcp.shared.auth import OAuthMetadata, OAuthToken, ProtectedResourceMetadata
@@ -58,6 +59,12 @@ def advertise(issuer: str, *, metadata_status: int = 200) -> AppShim:
 def unattended(storage: InMemoryTokenStorage) -> OAuthClientProvider:
     """A provider with no login handlers, so it either refreshes or raises."""
     return OAuthClientProvider(f"{BASE_URL}/mcp", oauth_client_metadata(), storage)
+
+
+def login_needed() -> pytest.RaisesExc[OAuthFlowError]:
+    """What an unattended provider raises when it gets as far as a login."""
+    message = snapshot("No redirect handler provided for authorization code grant")
+    return pytest.RaisesExc(OAuthFlowError, check=lambda e: str(e) == message)
 
 
 async def connect(
@@ -148,6 +155,37 @@ async def test_the_user_logs_in_when_refreshing_does_not_get_the_request_accepte
 
 
 @requirement("client-auth:refresh:on-401")
+async def test_the_login_after_a_refused_refresh_lasts_when_storage_is_read_only() -> None:
+    """SDK-defined: later requests use the token from that login, not the dead one still in storage."""
+
+    async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+        return ListToolsResult(tools=[])
+
+    class ReadOnlyStorage(InMemoryTokenStorage):
+        async def set_tokens(self, tokens: OAuthToken) -> None:
+            pass
+
+    provider = InMemoryAuthorizationServerProvider()
+    stored = await expired_login(provider)
+    provider.refresh_tokens.clear()
+    storage = ReadOnlyStorage(client_info=stored.client_info)
+    storage.tokens = stored.tokens
+    recorded, on_request = record_requests()
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            Server("guarded", on_list_tools=list_tools),
+            provider=provider,
+            settings=auth_settings(valid_scopes=["mcp", "write"]),
+            storage=storage,
+            on_request=on_request,
+        ) as (client, _):
+            await client.list_tools()
+
+    assert grants(recorded) == ["refresh_token", "authorization_code"]
+
+
+@requirement("client-auth:refresh:on-401")
 async def test_a_scope_challenge_to_the_refreshed_token_steps_up_keeping_the_granted_scope() -> None:
     """The SEP-2350 union applies when the first request after a restart also needs more scope."""
     provider = InMemoryAuthorizationServerProvider()
@@ -168,7 +206,7 @@ async def test_an_unattended_client_recovers_after_a_token_endpoint_outage() -> 
     storage = await expired_login(provider)
     auth = unattended(storage)
 
-    with pytest.RaisesGroup(OAuthFlowError, flatten_subgroups=True):
+    with pytest.RaisesGroup(login_needed(), flatten_subgroups=True):
         await connect(provider, storage, shim(serve={"/token": (503, b"")}), auth)
 
     assert grants(await connect(provider, storage, auth=auth)) == ["refresh_token"]
@@ -200,7 +238,7 @@ async def test_a_client_credentials_provider_answers_a_401_with_its_own_grant() 
 async def test_the_refresh_token_is_withheld_unless_its_issuer_and_client_are_confirmed(
     binding: dict[str, str | None], metadata_status: int
 ) -> None:
-    """Spec-mandated (SEP-2352): tokens are kept apart per authorization server, so a login is needed instead."""
+    """SDK-defined: this is how the client keeps tokens apart per authorization server, which SEP-2352 requires."""
     provider = InMemoryAuthorizationServerProvider(issuer=ISSUER)
     storage = await expired_login(provider, advertise(ISSUER))
     assert storage.tokens is not None
@@ -212,7 +250,7 @@ async def test_the_refresh_token_is_withheld_unless_its_issuer_and_client_are_co
 
     # The second attempt starts with whatever the first one discovered.
     for _ in range(2):
-        with anyio.fail_after(5), pytest.RaisesGroup(OAuthFlowError, flatten_subgroups=True):
+        with anyio.fail_after(5), pytest.RaisesGroup(login_needed(), flatten_subgroups=True):
             await connect_with_oauth(
                 Server("guarded"), provider=provider, auth=auth, app_shim=app_shim, on_request=on_request
             ).__aenter__()
