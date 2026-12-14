@@ -1,5 +1,7 @@
 """Wire types and SEP-2640 conformance checks for the Skills extension.
 
+Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
+
 Shared by the server (`mcp.server.skills`) and client (`mcp.client.extensions.skills`)
 surfaces, mirroring how `mcp.shared.extension` hosts the identifier grammar
 both tiers need. See https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640.
