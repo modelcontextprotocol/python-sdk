@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager
 from typing import Any, NoReturn
 
 import pytest
-from mcp_types import INVALID_PARAMS, ErrorData, Resource
+from inline_snapshot import snapshot
+from mcp_types import INVALID_PARAMS, ErrorData, RequestParamsMeta, Resource
 from pydantic import ValidationError
 
 from mcp.client.client import Client
@@ -150,7 +151,7 @@ async def _skills(server: MCPServer) -> AsyncIterator[SkillsClient]:
 async def test_list_skills_follows_next_cursor_to_completion() -> None:
     async with _skills(_server()) as skills:
         result = await skills.list_skills()
-    assert [s.uri for s in result] == [_SKILL_URI, "skill://other/SKILL.md"]
+    assert [s.uri for s in result.skills] == [_SKILL_URI, "skill://other/SKILL.md"]
 
 
 async def test_list_skills_raises_on_a_server_that_repeats_its_cursor() -> None:
@@ -174,7 +175,7 @@ async def test_list_skills_collapses_a_skill_repeated_across_pages() -> None:
     server = MCPServer("catalog", extensions=[Skills(list_skills=handler, get_skill=_get_skill)])
     async with _skills(server) as skills:
         result = await skills.list_skills()
-    assert [s.uri for s in result] == [_SKILL_URI]
+    assert [s.uri for s in result.skills] == [_SKILL_URI]
 
 
 async def test_list_skills_requires_the_extension_to_be_advertised() -> None:
@@ -186,8 +187,8 @@ async def test_list_skills_requires_the_extension_to_be_advertised() -> None:
 
 async def test_get_skill_returns_the_matching_entry() -> None:
     async with _skills(_server()) as skills:
-        skill = await skills.get_skill(_SKILL_URI)
-    assert skill.uri == _SKILL_URI
+        result = await skills.get_skill(_SKILL_URI)
+    assert result.skill.uri == _SKILL_URI
 
 
 async def test_list_and_get_skill_preserve_skill_meta() -> None:
@@ -210,8 +211,8 @@ async def test_list_and_get_skill_preserve_skill_meta() -> None:
     async with _skills(server) as skills:
         listed = await skills.list_skills()
         fetched = await skills.get_skill(_SKILL_URI)
-    assert [s.meta for s in listed] == [meta]
-    assert fetched.meta == meta
+    assert [s.meta for s in listed.skills] == [meta]
+    assert fetched.skill.meta == meta
 
 
 async def test_get_skill_propagates_the_servers_unknown_skill_error() -> None:
@@ -223,8 +224,8 @@ async def test_get_skill_propagates_the_servers_unknown_skill_error() -> None:
 
 async def test_read_directory_follows_next_cursor_to_completion() -> None:
     async with _skills(_server(with_directory_read=True)) as skills:
-        resources = await skills.read_directory("skill://git-workflow/references")
-    assert [r.uri for r in resources] == [
+        result = await skills.read_directory("skill://git-workflow/references")
+    assert [r.uri for r in result.resources] == [
         "skill://git-workflow/references/A.md",
         "skill://git-workflow/references/B.md",
     ]
@@ -246,8 +247,8 @@ async def test_read_directory_accepts_distinct_children_with_the_same_name() -> 
         extensions=[Skills(list_skills=_paginated_list_handler(), get_skill=_get_skill, read_directory=handler)],
     )
     async with _skills(server) as skills:
-        resources = await skills.read_directory("skill://git-workflow/references")
-    assert [resource.uri for resource in resources] == [
+        result = await skills.read_directory("skill://git-workflow/references")
+    assert [resource.uri for resource in result.resources] == [
         "skill://git-workflow/references/a.md",
         "skill://git-workflow/references/b.md",
     ]
@@ -290,8 +291,8 @@ async def test_read_directory_collapses_a_child_repeated_across_pages() -> None:
         extensions=[Skills(list_skills=_paginated_list_handler(), get_skill=_get_skill, read_directory=handler)],
     )
     async with _skills(server) as skills:
-        resources = await skills.read_directory("skill://git-workflow/references")
-    assert [r.uri for r in resources] == ["skill://git-workflow/references/A.md"]
+        result = await skills.read_directory("skill://git-workflow/references")
+    assert [r.uri for r in result.resources] == ["skill://git-workflow/references/A.md"]
 
 
 async def test_get_skill_rejects_a_mismatched_uri_from_a_non_conformant_server() -> None:
@@ -317,17 +318,17 @@ async def test_get_skill_round_trips_a_dynamic_skill() -> None:
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=_paginated_list_handler(), get_skill=get_dynamic)])
     async with _skills(server) as skills:
-        skill = await skills.get_skill(dynamic.uri)
-    assert skill.resources == "dynamic"
-    assert skill.frontmatter["name"] == "generated"
+        result = await skills.get_skill(dynamic.uri)
+    assert result.skill.resources == "dynamic"
+    assert result.skill.frontmatter["name"] == "generated"
 
 
 async def test_list_skills_starts_from_a_caller_supplied_cursor() -> None:
     """A host resuming from a saved cursor: `list_skills` begins at that cursor rather than the
     top, so only the pages after it come back (here, page 1's skill is skipped)."""
     async with _skills(_server()) as skills:
-        result = await skills.list_skills(ListSkillsParams(cursor="page-2"))
-    assert [s.uri for s in result] == ["skill://other/SKILL.md"]
+        result = await skills.list_skills(cursor="page-2")
+    assert [s.uri for s in result.skills] == ["skill://other/SKILL.md"]
 
 
 async def test_list_skills_detects_a_server_repeating_the_caller_supplied_cursor() -> None:
@@ -343,7 +344,7 @@ async def test_list_skills_detects_a_server_repeating_the_caller_supplied_cursor
     server = MCPServer("catalog", extensions=[Skills(list_skills=handler, get_skill=_get_skill)])
     async with _skills(server) as skills:
         with pytest.raises(ValueError, match="repeated"):
-            await skills.list_skills(ListSkillsParams(cursor="resume-here"))
+            await skills.list_skills(cursor="resume-here")
     assert calls == 1
 
 
@@ -366,8 +367,7 @@ async def test_list_skills_threads_request_meta_onto_every_page() -> None:
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=handler, get_skill=_get_skill)])
     async with _skills(server) as skills:
-        params = ListSkillsParams.model_validate({"_meta": {"progressToken": "t"}})
-        await skills.list_skills(params)
+        await skills.list_skills(meta={"progress_token": "t"})
     # `_meta` crosses the wire camelCase (`progressToken`), but the server deserializes it back
     # through the meta model, which exposes the known field snake_case as `progress_token`; the
     # transport also enriches `_meta` with its own keys. What matters is the caller's token
@@ -478,4 +478,96 @@ async def test_file_names_that_only_resemble_a_malformed_uri_reach_the_client(ro
     extension = Skills(list_skills=_paginated_list_handler(), get_skill=_get_skill, read_directory=read_directory)
 
     async with _skills(MCPServer("catalog", extensions=[extension])) as skills:
-        assert await skills.read_directory(root) == files
+        result = await skills.read_directory(root)
+    assert result.resources == files
+
+
+async def test_get_skill_returns_the_servers_cache_hints_and_meta() -> None:
+    """SDK-defined: the caller's `meta` reaches the handler, and the fields beside the skill reach the caller."""
+    trace, ttl_ms = "abc", 60_000
+
+    async def get_skill(ctx: ServerRequestContext, params: GetSkillParams) -> GetSkillResult:
+        assert params.uri == _SKILL_URI
+        assert params.meta is not None
+        return GetSkillResult(
+            skill=_skill(), ttl_ms=ttl_ms, cache_scope="public", _meta={"echo": params.meta.get("trace")}
+        )
+
+    extension = Skills(list_skills=_paginated_list_handler(), get_skill=get_skill)
+
+    async with _skills(MCPServer("catalog", extensions=[extension])) as skills:
+        result = await skills.get_skill(_SKILL_URI, meta={"trace": trace})
+
+    assert result.meta is not None
+    assert (result.ttl_ms, result.cache_scope, result.meta["echo"]) == (ttl_ms, "public", trace)
+
+
+async def test_list_skills_keeps_the_first_pages_meta_and_the_strictest_cache_hints() -> None:
+    """SDK-defined: a combined listing is no more cacheable than any page, even from a server that
+    breaks the spec by varying `cacheScope` between pages."""
+    pages = {
+        None: ListSkillsResult(skills=[], ttl_ms=3000, cache_scope="public", next_cursor="2", _meta={"page": 1}),
+        "2": ListSkillsResult(skills=[], ttl_ms=1000, cache_scope="private", next_cursor="3"),
+        "3": ListSkillsResult(skills=[], ttl_ms=2000, cache_scope="public", _meta={"page": 3}),
+    }
+
+    async def list_skills(ctx: ServerRequestContext, params: ListSkillsParams) -> ListSkillsResult:
+        return pages[params.cursor]
+
+    extension = Skills(list_skills=list_skills, get_skill=_get_skill)
+
+    async with _skills(MCPServer("catalog", extensions=[extension])) as skills:
+        result = await skills.list_skills()
+
+    assert result.model_dump() == snapshot(
+        {
+            "meta": {"page": 1, "io.modelcontextprotocol/serverInfo": {"name": "catalog", "version": ""}},
+            "ttl_ms": 1000,
+            "cache_scope": "private",
+            "next_cursor": None,
+            "skills": [],
+        }
+    )
+
+
+async def test_read_directory_combines_the_pages_after_a_cursor_and_sends_meta_with_each() -> None:
+    """SDK-defined: public pages combine into one public result with the shortest `ttl_ms`."""
+    root, trace = "skill://git-workflow", "abc"
+    pages = {
+        "2": ReadDirectoryResult(resources=[], ttl_ms=2000, cache_scope="public", next_cursor="3"),
+        "3": ReadDirectoryResult(resources=[], ttl_ms=1000, cache_scope="public"),
+    }
+    seen: list[RequestParamsMeta] = []
+
+    async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+        assert params.uri == root
+        assert params.cursor is not None and params.meta is not None
+        seen.append(params.meta)
+        return pages[params.cursor]
+
+    extension = Skills(list_skills=_paginated_list_handler(), get_skill=_get_skill, read_directory=read_directory)
+
+    async with _skills(MCPServer("catalog", extensions=[extension])) as skills:
+        result = await skills.read_directory(root, cursor="2", meta={"trace": trace})
+
+    assert [meta.get("trace") for meta in seen] == [trace, trace]
+    assert result.model_dump() == snapshot(
+        {
+            "meta": {"io.modelcontextprotocol/serverInfo": {"name": "catalog", "version": ""}},
+            "ttl_ms": 1000,
+            "cache_scope": "public",
+            "next_cursor": None,
+            "resources": [],
+        }
+    )
+
+
+async def test_combined_listings_leave_the_cache_hints_unset_when_the_server_sent_none() -> None:
+    """SDK-defined: `model_fields_set` tells "the server said 0" from "the server said nothing", as on core results."""
+    async with Client(_server(with_directory_read=True), mode="legacy", extensions=[ClientSkills()]) as client:
+        skills = client.extension(ClientSkills)
+        listing = await skills.list_skills()
+        directory = await skills.read_directory("skill://git-workflow/references")
+
+    assert listing.model_fields_set == snapshot({"next_cursor", "skills"})
+    assert directory.model_fields_set == snapshot({"next_cursor", "resources"})

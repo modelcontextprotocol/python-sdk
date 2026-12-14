@@ -8,7 +8,8 @@ then call `client.extension(Skills)` for the SEP-2640 verbs — `list_skills`, `
 and `read_directory` — tied to that connection:
 
     async with Client("http://localhost:8000/mcp", extensions=[Skills()]) as client:
-        for skill in await client.extension(Skills).list_skills():
+        result = await client.extension(Skills).list_skills()
+        for skill in result.skills:
             print(skill.uri, skill.frontmatter["description"])
 
 `client.extension(Skills)` returns a `SkillsClient`. Its catalog verbs — `list_skills`,
@@ -19,7 +20,9 @@ extension and validate its response; `list_skills` and `read_directory` follow
 
 from __future__ import annotations
 
-from mcp_types import Resource
+from typing import TypeVar
+
+from mcp_types import RequestParamsMeta, Resource
 
 from mcp.client.extension import ClientExtension
 from mcp.client.session import ClientSession
@@ -39,6 +42,20 @@ from mcp.extensions.skills.types import (
 )
 
 __all__ = ["Skills", "SkillsClient"]
+
+_PageT = TypeVar("_PageT", ListSkillsResult, ReadDirectoryResult)
+
+
+def _merge_pages(pages: list[_PageT], **entries: list[Skill] | list[Resource]) -> _PageT:
+    """The first page, holding `entries` and no more cacheable than any of `pages`."""
+    merged = pages[0].model_copy(update={**entries, "next_cursor": None})
+    # Assign a hint only where pages disagree, so one the server never sent stays out of `model_fields_set`.
+    for page in pages[1:]:
+        if page.ttl_ms < merged.ttl_ms:
+            merged.ttl_ms = page.ttl_ms
+        if page.cache_scope != merged.cache_scope:
+            merged.cache_scope = "private"
+    return merged
 
 
 class Skills(ClientExtension):
@@ -82,11 +99,13 @@ class SkillsClient:
         if directory_read and not settings.get("directoryRead"):
             raise ValueError(f"server does not advertise {EXTENSION_ID!r}'s directoryRead setting")
 
-    async def list_skills(self, params: ListSkillsParams | None = None) -> list[Skill]:
+    async def list_skills(
+        self, *, cursor: str | None = None, meta: RequestParamsMeta | None = None
+    ) -> ListSkillsResult:
         """Call `skills/list`, following `nextCursor` to completion, and validate the result.
 
         A skill a changing catalog surfaces on more than one page is returned once, in the order
-        first seen.
+        first seen. The result has the first page's `meta` and the strictest cache hints of any page.
 
         Raises:
             ValueError: If the server doesn't advertise the Skills extension, its response is not
@@ -94,8 +113,7 @@ class SkillsClient:
             MCPError: If the server returns an error response.
         """
         self._require_extension()
-        base = params if params is not None else ListSkillsParams()
-        cursor = base.cursor
+        pages: list[ListSkillsResult] = []
         skills: list[Skill] = []
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
@@ -103,7 +121,7 @@ class SkillsClient:
             # `send_request` parses each page into `ListSkillsResult`, whose validators reject a
             # non-conformant skill or a duplicate URI — no separate conformance call is needed.
             page = await self._session.send_request(
-                ListSkillsRequest(params=base.model_copy(update={"cursor": cursor})), ListSkillsResult
+                ListSkillsRequest(params=ListSkillsParams(cursor=cursor, _meta=meta)), ListSkillsResult
             )
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
             if page.next_cursor is not None and page.next_cursor in seen_cursors:
@@ -114,12 +132,13 @@ class SkillsClient:
                 if skill.uri not in seen_uris:
                     seen_uris.add(skill.uri)
                     skills.append(skill)
+            pages.append(page)
             if page.next_cursor is None:
-                return skills
+                return _merge_pages(pages, skills=skills)
             seen_cursors.add(page.next_cursor)
             cursor = page.next_cursor
 
-    async def get_skill(self, uri: str) -> Skill:
+    async def get_skill(self, uri: str, *, meta: RequestParamsMeta | None = None) -> GetSkillResult:
         """Call `skills/get` for `uri` and validate the result.
 
         Unlike `list_skills`, this succeeds for a skill absent from any listing —
@@ -134,16 +153,20 @@ class SkillsClient:
         self._require_extension()
         # Parsing `GetSkillResult` validates the skill's own conformance; the requested-URI match
         # is the one rule the skill body can't carry, so it stays an explicit check here.
-        result = await self._session.send_request(GetSkillRequest(params=GetSkillParams(uri=uri)), GetSkillResult)
+        result = await self._session.send_request(
+            GetSkillRequest(params=GetSkillParams(uri=uri, _meta=meta)), GetSkillResult
+        )
         if result.skill.uri != uri:
             raise ValueError(f"server returned skill {result.skill.uri!r} for requested {uri!r}")
-        return result.skill
+        return result
 
-    async def read_directory(self, uri: str, params: ReadDirectoryParams | None = None) -> list[Resource]:
+    async def read_directory(
+        self, uri: str, *, cursor: str | None = None, meta: RequestParamsMeta | None = None
+    ) -> ReadDirectoryResult:
         """Call `resources/directory/read` for `uri`, following `nextCursor` to completion.
 
         A child a changing directory surfaces on more than one page is returned once, in the order
-        first seen.
+        first seen. The result has the first page's `meta` and the strictest cache hints of any page.
 
         Raises:
             ValueError: If the server doesn't advertise the `directoryRead` setting, its response
@@ -151,14 +174,13 @@ class SkillsClient:
             MCPError: If the server returns an error response.
         """
         self._require_extension(directory_read=True)
-        base = params if params is not None else ReadDirectoryParams(uri=uri)
-        cursor = base.cursor
+        pages: list[ReadDirectoryResult] = []
         resources: list[Resource] = []
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
         while True:
             page = await self._session.send_request(
-                ReadDirectoryRequest(params=base.model_copy(update={"uri": uri, "cursor": cursor})),
+                ReadDirectoryRequest(params=ReadDirectoryParams(uri=uri, cursor=cursor, _meta=meta)),
                 ReadDirectoryResult,
             )
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
@@ -170,7 +192,8 @@ class SkillsClient:
                 if resource.uri not in seen_uris:
                     seen_uris.add(resource.uri)
                     resources.append(resource)
+            pages.append(page)
             if page.next_cursor is None:
-                return resources
+                return _merge_pages(pages, resources=resources)
             seen_cursors.add(page.next_cursor)
             cursor = page.next_cursor

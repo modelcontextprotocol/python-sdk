@@ -58,15 +58,15 @@ On the client side, `Skills` is a [`ClientExtension`](extensions.md). You regist
 you register any other one — by passing it to `Client(extensions=[...])` — and then call `extension` to
 get the verbs tied to that connection:
 
-```python title="client.py" hl_lines="9-11"
+```python title="client.py" hl_lines="9-12"
 --8<-- "docs_src/skills/tutorial001_client.py"
 ```
 
 `client.extension(Skills)` hands you a `SkillsClient` with the SEP-2640 methods:
 
 * `list_skills` and `read_directory` follow `nextCursor` to completion, so a single call gives you
-  every page's skills or resources.
-* `get_skill` costs exactly one request.
+  every page's entries, in the result's `skills` or `resources`.
+* `get_skill` costs exactly one request. The entry is the result's `skill`.
 
 These three validate the server's response against the SEP-2640 conformance rules before returning
 it. A name that doesn't match its URI, a digest in the wrong shape, or an incomplete manifest raises
@@ -134,6 +134,8 @@ the same freshness hint `tools/list`, `resources/list`, and `resources/read` car
 `cacheScope` with `"private"` when your handler leaves it unset, and omits both fields entirely on an
 older connection. Set `cache_scope="public"` only when the result is the same for every user.
 You don't have to branch on protocol version yourself.
+
+`SkillsClient` doesn't cache. Each result has `ttl_ms` and `cache_scope` so that you can.
 
 ## What this SDK doesn't do
 

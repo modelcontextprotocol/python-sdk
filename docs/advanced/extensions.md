@@ -203,7 +203,8 @@ from mcp.extensions.skills.client import Skills
 
 async def main() -> None:
     async with Client("http://localhost:8000/mcp", extensions=[Skills()]) as client:
-        for skill in await client.extension(Skills).list_skills():
+        result = await client.extension(Skills).list_skills()
+        for skill in result.skills:
             print(skill.uri)
 
 
