@@ -1,3 +1,4 @@
+import base64
 import json
 import threading
 from typing import Any
@@ -7,13 +8,20 @@ import anyio.from_thread
 import anyio.to_thread
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import Annotations, ElicitRequest, ElicitRequestFormParams, InputRequiredResult, TextResourceContents
+from mcp_types import (
+    Annotations,
+    BlobResourceContents,
+    ElicitRequest,
+    ElicitRequestFormParams,
+    InputRequiredResult,
+    TextResourceContents,
+)
 from pydantic import BaseModel
 
 from mcp import Client
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError
-from mcp.server.mcpserver.resources import FunctionResource, ResourceTemplate
+from mcp.server.mcpserver.resources import BinaryResource, FunctionResource, ResourceTemplate, TextResource
 from mcp.server.mcpserver.resources.templates import (
     DEFAULT_RESOURCE_SECURITY,
     ResourceSecurity,
@@ -642,3 +650,76 @@ def test_template_return_annotation_is_not_run_through_tool_output_schema_deriva
 
     template = ResourceTemplate.from_function(charts, uri_template="charts://{year}")
     assert template.uri_template == "charts://{year}"
+
+
+@pytest.mark.anyio
+async def test_create_resource_returned_resource_keeps_explicit_fields() -> None:
+    """A template function returning a Resource keeps the fields it set explicitly
+    instead of the template's defaults (issue #3874)."""
+    payload = b"\x89PNG\r\n"
+
+    def handler(name: str) -> BinaryResource:
+        return BinaryResource(
+            uri=f"bin://{name}",
+            data=payload,
+            mime_type="image/png",
+            meta={"source": "camera"},
+        )
+
+    template = ResourceTemplate.from_function(fn=handler, uri_template="bin://{name}", name="bin")
+    resource = await template.create_resource("bin://cat.png", {"name": "cat.png"}, Context())
+
+    assert isinstance(resource, BinaryResource)
+    assert resource.mime_type == "image/png"
+    assert resource.meta == {"source": "camera"}
+    assert await resource.read() == payload
+
+
+@pytest.mark.anyio
+async def test_create_resource_returned_resource_falls_back_to_template_fields() -> None:
+    """Fields a returned Resource leaves unset — even where pydantic has a default —
+    fall back to the template declaration (a plain TextResource on a text/markdown
+    template still serves text/markdown)."""
+
+    def handler(name: str) -> TextResource:
+        return TextResource(uri=f"doc://{name}", text=f"# {name}")
+
+    template = ResourceTemplate.from_function(
+        fn=handler,
+        uri_template="doc://{name}",
+        name="doc",
+        title="Docs",
+        description="Markdown docs",
+        mime_type="text/markdown",
+        meta={"format": "md"},
+    )
+    resource = await template.create_resource("doc://readme", {"name": "readme"}, Context())
+
+    assert isinstance(resource, TextResource)
+    assert resource.name == "doc"
+    assert resource.title == "Docs"
+    assert resource.description == "Markdown docs"
+    assert resource.mime_type == "text/markdown"
+    assert resource.meta == {"format": "md"}
+    assert await resource.read() == "# readme"
+
+
+@pytest.mark.anyio
+async def test_read_resource_returned_resource_fields_reach_the_wire() -> None:
+    """End-to-end: mime_type and meta of a returned Resource reach ReadResourceResult."""
+    mcp = MCPServer()
+    payload = b"\x89PNG\r\n"
+
+    @mcp.resource("bin://{name}")
+    def get_bin(name: str) -> BinaryResource:
+        return BinaryResource(uri=f"bin://{name}", data=payload, mime_type="image/png", meta={"source": "camera"})
+
+    async with Client(mcp) as client:
+        result = await client.read_resource("bin://cat.png")
+
+    assert len(result.contents) == 1
+    content = result.contents[0]
+    assert isinstance(content, BlobResourceContents)
+    assert content.mime_type == "image/png"
+    assert content.meta == {"source": "camera"}
+    assert base64.b64decode(content.blob) == payload

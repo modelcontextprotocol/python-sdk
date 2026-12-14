@@ -214,6 +214,10 @@ class ResourceTemplate(BaseModel):
         answers arrive on `ctx.input_responses`, with `ctx.request_state`
         carrying the echoed opaque state.
 
+        A `Resource` returned by the template function is returned as-is,
+        except that fields the function did not set explicitly are filled
+        from the template declaration.
+
         Raises:
             ResourceError: If the template function raises `ResourceError`.
             UnexpectedResourceError: If the template function raises anything other
@@ -234,6 +238,25 @@ class ResourceTemplate(BaseModel):
 
             if isinstance(result, InputRequiredResult):
                 return result
+
+            if isinstance(result, Resource):
+                # The template function built the resource itself: keep every
+                # field it set explicitly and only fall back to the template
+                # declaration for what it left untouched (defaults do not
+                # count as explicit — `model_fields_set` carries that).
+                fields_set = result.model_fields_set
+                fallbacks: dict[str, Any] = {
+                    "uri": uri,
+                    "name": self.name,
+                    "title": self.title,
+                    "description": self.description,
+                    "mime_type": self.mime_type,
+                    "icons": self.icons,
+                    "annotations": self.annotations,
+                    "meta": self.meta,
+                }
+                updates = {name: value for name, value in fallbacks.items() if name not in fields_set}
+                return result.model_copy(update=updates) if updates else result
 
             # Async because `FunctionResource.read()` waits for a worker thread to call a sync function.
             async def get_result() -> Any:
