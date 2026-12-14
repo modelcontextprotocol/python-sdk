@@ -89,34 +89,53 @@ async def test_a_request_with_no_authorization_header_is_challenged_with_resourc
 ) -> None:
     """No `Authorization` header → 401 with a `WWW-Authenticate` carrying `resource_metadata`.
 
-    The snapshot pins current behaviour: the SDK collapses the no-header, unknown-token, and
-    expired-token cases into one challenge (`error="invalid_token"`, no `scope` parameter). The
-    spec says the discovery-time challenge SHOULD include `scope` and RFC 6750 says the
-    no-credentials case SHOULD NOT carry an error code; both gaps are recorded as the divergence
-    on this requirement. Asserting the dict equals an exact key set also pins that no parameter
-    appears twice.
+    RFC 6750 §3.1 keeps error information out of this challenge; the JSON body is SDK-defined. The
+    missing `scope` parameter is the recorded divergence on this requirement.
     """
     response = await post_mcp(protected)
 
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == snapshot(
-        'Bearer error="invalid_token", error_description="Authentication required", '
-        'resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"'
+        'Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"'
     )
-    assert parse_www_authenticate(response.headers["www-authenticate"]) == {
-        "error": "invalid_token",
-        "error_description": "Authentication required",
-        "resource_metadata": RESOURCE_METADATA_URL,
-    }
     assert response.json() == snapshot({"error": "invalid_token", "error_description": "Authentication required"})
+
+
+@requirement("hosting:auth:missing-401")
+async def test_credentials_in_another_scheme_are_challenged_without_an_error(protected: httpx2.AsyncClient) -> None:
+    """RFC 6750 §3.1 counts an unsupported authentication method as no authentication."""
+    protected.auth = httpx2.BasicAuth("user", "password")
+
+    response = await post_mcp(protected)
+
+    assert response.status_code == 401
+    assert parse_www_authenticate(response.headers["www-authenticate"]) == {"resource_metadata": RESOURCE_METADATA_URL}
+
+
+@requirement("hosting:auth:missing-401")
+@pytest.mark.parametrize(
+    ("scopes_supported", "challenge"),
+    [(None, snapshot('Bearer realm="mcp"')), (["read"], snapshot('Bearer scope="read"'))],
+)
+async def test_a_server_without_resource_metadata_still_sends_a_challenge_parameter(
+    scopes_supported: list[str] | None, challenge: str
+) -> None:
+    """RFC 6750 §3 requires at least one parameter, so a realm stands in when there is nothing else to send."""
+    settings = auth_settings(scopes_supported=scopes_supported)
+    settings.resource_server_url = None
+
+    async with mounted_app(Server("rs"), auth=settings, token_verifier=StaticTokenVerifier({})) as (http, _):
+        response = await post_mcp(http)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == challenge
 
 
 @requirement("hosting:auth:invalid-401")
 async def test_an_unrecognized_bearer_token_is_answered_401_invalid_token(protected: httpx2.AsyncClient) -> None:
     """A token the verifier does not recognize is answered 401 `invalid_token`.
 
-    The challenge is identical to the no-header case (the backend returns `None` for both); the
-    missing `scope` parameter is the recorded divergence on this requirement.
+    The missing `scope` parameter is the recorded divergence on this requirement.
     """
     response = await post_mcp(protected, bearer="tok-unknown")
 
@@ -143,16 +162,10 @@ async def test_an_expired_token_is_answered_401(protected: httpx2.AsyncClient) -
 
 
 @requirement("hosting:auth:scope-403")
-async def test_a_token_missing_a_required_scope_is_answered_403_insufficient_scope_without_a_scope_param(
+async def test_a_token_missing_a_required_scope_is_answered_403_insufficient_scope(
     protected: httpx2.AsyncClient,
 ) -> None:
-    """A token lacking the required scope is answered 403 `insufficient_scope`, with no `scope` parameter.
-
-    The spec's runtime-insufficient-scope guidance says the challenge SHOULD include `scope`
-    naming the required scope; the SDK never emits it, recorded as the divergence on this
-    requirement. The SDK client reads `scope` from this header to drive step-up, so the gap is
-    a resource-server/client asymmetry.
-    """
+    """Spec-recommended: a token lacking the required scope is answered 403 with `scope` naming it."""
     response = await post_mcp(protected, bearer="tok-noscope")
 
     assert response.status_code == 403
@@ -161,8 +174,8 @@ async def test_a_token_missing_a_required_scope_is_answered_403_insufficient_sco
         "error": "insufficient_scope",
         "error_description": f"Required scope: {REQUIRED_SCOPE}",
         "resource_metadata": RESOURCE_METADATA_URL,
+        "scope": REQUIRED_SCOPE,
     }
-    assert "scope" not in parsed
 
 
 @requirement("hosting:auth:aud-validation")
@@ -229,4 +242,4 @@ async def test_an_access_token_in_the_query_string_is_not_accepted(protected: ht
     response = await post_mcp(protected, query={"access_token": "tok-valid"})
 
     assert response.status_code == 401
-    assert parse_www_authenticate(response.headers["www-authenticate"])["error"] == "invalid_token"
+    assert parse_www_authenticate(response.headers["www-authenticate"]) == {"resource_metadata": RESOURCE_METADATA_URL}

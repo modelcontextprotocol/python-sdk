@@ -62,18 +62,21 @@ async def test_a_request_without_a_token_never_reaches_the_protocol() -> None:
     assert response.status_code == 401
     assert response.json() == {"error": "invalid_token", "error_description": "Authentication required"}
     assert response.headers["www-authenticate"] == (
-        'Bearer error="invalid_token", error_description="Authentication required", '
-        'resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"'
+        'Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"'
     )
 
 
 async def test_a_token_the_verifier_rejects_gets_the_same_401() -> None:
-    """tutorial001: `verify_token` returning `None` and a missing header are indistinguishable to the caller."""
+    """tutorial001: `verify_token` returning `None` gets the same status and body, and an error in the header."""
     transport = httpx2.ASGITransport(app=tutorial001.mcp.streamable_http_app())
     async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as http_client:
         response = await http_client.post("/mcp", json={}, headers={"Authorization": "Bearer not-a-real-token"})
     assert response.status_code == 401
     assert response.json() == {"error": "invalid_token", "error_description": "Authentication required"}
+    assert response.headers["www-authenticate"] == snapshot(
+        'Bearer error="invalid_token", error_description="Authentication required", '
+        'resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"'
+    )
 
 
 async def test_get_access_token_is_none_outside_an_authenticated_request() -> None:
@@ -104,6 +107,17 @@ async def test_the_metadata_document_lists_the_optional_scope() -> None:
     async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as http_client:
         response = await http_client.get("/.well-known/oauth-protected-resource/mcp")
     assert response.json()["scopes_supported"] == ["notes:read", "notes:write"]
+
+
+async def test_the_challenge_lists_the_optional_scope() -> None:
+    """tutorial003: the `WWW-Authenticate` header names all of `scopes_supported`."""
+    transport = httpx2.ASGITransport(app=tutorial003.mcp.streamable_http_app())
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as http_client:
+        response = await http_client.post("/mcp", json={})
+    assert response.headers["www-authenticate"] == snapshot(
+        'Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp", '
+        'scope="notes:read notes:write"'
+    )
 
 
 @pytest.mark.parametrize(

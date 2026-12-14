@@ -1213,10 +1213,12 @@ class MCPServer(Generic[LifespanResultT]):
         routes: list[Route | Mount] = []
         middleware: list[Middleware] = []
         required_scopes: list[str] = []
+        scopes_supported: list[str] | None = None
 
         # Set up auth if configured
         if self.settings.auth:
             required_scopes = self.settings.auth.required_scopes or []
+            scopes_supported = self.settings.auth.scopes_supported
 
             # Add auth middleware if token verifier is available
             if self._token_verifier:  # pragma: no branch
@@ -1265,14 +1267,21 @@ class MCPServer(Generic[LifespanResultT]):
             routes.append(
                 Route(
                     sse_path,
-                    endpoint=RequireAuthMiddleware(handle_sse, required_scopes, resource_metadata_url),
+                    endpoint=RequireAuthMiddleware(
+                        handle_sse, required_scopes, resource_metadata_url, scopes_supported=scopes_supported
+                    ),
                     methods=["GET"],
                 )
             )
             routes.append(
                 Mount(
                     message_path,
-                    app=RequireAuthMiddleware(sse.handle_post_message, required_scopes, resource_metadata_url),
+                    app=RequireAuthMiddleware(
+                        sse.handle_post_message,
+                        required_scopes,
+                        resource_metadata_url,
+                        scopes_supported=scopes_supported,
+                    ),
                 )
             )
         else:

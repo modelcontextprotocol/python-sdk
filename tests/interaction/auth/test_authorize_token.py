@@ -28,7 +28,7 @@ from pydantic import AnyHttpUrl, AnyUrl
 
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
-from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata
+from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, ProtectedResourceMetadata
 from tests.interaction._connect import BASE_URL
 from tests.interaction._requirements import requirement
 from tests.interaction.auth._harness import (
@@ -398,8 +398,8 @@ async def test_the_registered_auth_method_is_used_regardless_of_as_metadata_adve
 async def test_scope_is_selected_from_the_www_authenticate_challenge_over_prm_metadata() -> None:
     """When the 401 challenge carries `scope=`, that value is requested instead of the PRM scopes.
 
-    The SDK's bearer middleware never emits `scope=` in WWW-Authenticate (see the divergence
-    on `hosting:auth:scope-403`), so the test supplies the first 401 itself via
+    The SDK's server never names different scopes in a 401 challenge and in its own PRM
+    document, so the test supplies the first 401 itself via
     `first_challenge_shim` and disables token verification so the post-auth retry succeeds
     regardless of the granted scope. PRM advertises `["from-prm"]` (it mirrors
     `required_scopes`); the challenge says `from-header`; the authorize URL must carry
@@ -444,6 +444,67 @@ async def test_the_client_requests_a_scope_the_server_advertises_but_does_not_re
 
     assert headless.authorize_url is not None
     assert authorize_params(headless.authorize_url)["scope"].split() == advertised
+
+
+@requirement("hosting:auth:prm:scopes-supported")
+async def test_the_401_does_not_narrow_sign_in_on_a_server_with_its_own_metadata_route() -> None:
+    """SDK-defined: the 401 leaves `required_scopes` out, so the client requests all that the metadata lists."""
+    advertised = ["read", "write"]
+    prm = ProtectedResourceMetadata(
+        resource=AnyHttpUrl(f"{BASE_URL}/mcp"),
+        authorization_servers=[AnyHttpUrl(BASE_URL)],
+        scopes_supported=advertised,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            Server("guarded", on_list_tools=list_tools),
+            provider=InMemoryAuthorizationServerProvider(),
+            settings=auth_settings(required_scopes=["read"], valid_scopes=[*advertised, "admin"]),
+            app_shim=shim(serve={PRM_PATH: metadata_body(prm)}),
+        ) as (client, headless):
+            await client.list_tools()
+
+    assert headless.authorize_url is not None
+    assert authorize_params(headless.authorize_url)["scope"].split() == advertised
+
+
+@requirement("hosting:auth:scope-403")
+async def test_the_client_steps_up_to_a_required_scope_that_only_the_403_names() -> None:
+    """Spec-recommended: the 403's `scope` lets a client recover when the metadata does not list what it lacks.
+
+    Steps:
+    1. The client signs in while only `read` is required.
+    2. The server starts requiring `write` too, while its own metadata route still lists only `read`.
+    3. The stored token gets a 403, and the client signs in again with both scopes.
+    """
+    required = ["read", "write"]
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    storage = InMemoryTokenStorage()
+    before = auth_settings(required_scopes=["read"])
+    prm = ProtectedResourceMetadata(
+        resource=AnyHttpUrl(f"{BASE_URL}/mcp"), authorization_servers=[AnyHttpUrl(BASE_URL)], scopes_supported=["read"]
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, settings=before, storage=storage) as (client, _):
+            await client.list_tools()
+
+    [registration] = provider.clients.values()
+    registration.scope = " ".join(required)
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server,
+            provider=provider,
+            settings=auth_settings(required_scopes=required),
+            storage=storage,
+            app_shim=shim(serve={PRM_PATH: metadata_body(prm)}),
+        ) as (client, headless):
+            await client.list_tools()
+
+    assert [authorize_params(url)["scope"].split() for url in headless.authorize_urls] == [required]
 
 
 @requirement("hosting:auth:as:advertised-scopes")

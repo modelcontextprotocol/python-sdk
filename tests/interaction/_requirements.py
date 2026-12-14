@@ -2887,7 +2887,7 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; 401 is an HTTP status code.",
         divergence=Divergence(
-            note="The challenge carries no `scope` parameter; see the note on hosting:auth:missing-401.",
+            note="The challenge carries no `scope` parameter by default; see the note on hosting:auth:missing-401.",
         ),
     ),
     "hosting:auth:invalid-401": Requirement(
@@ -2896,7 +2896,7 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; 401 is an HTTP status code.",
         divergence=Divergence(
-            note="The challenge carries no `scope` parameter; see the note on hosting:auth:missing-401.",
+            note="The challenge carries no `scope` parameter by default; see the note on hosting:auth:missing-401.",
         ),
     ),
     "hosting:auth:metadata-endpoints": Requirement(
@@ -2913,17 +2913,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         source=f"{SPEC_BASE_URL}/basic/authorization#protected-resource-metadata-discovery-requirements",
         behavior=(
             "A request without an Authorization header is rejected with 401; the WWW-Authenticate header "
-            "carries resource_metadata (one of the spec's two permitted discovery mechanisms)."
+            "carries resource_metadata (one of the spec's two permitted discovery mechanisms) and no error."
         ),
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; 401 is an HTTP status code.",
         divergence=Divergence(
             note=(
-                "The SDK never emits a `scope` parameter in any WWW-Authenticate challenge — neither the "
-                "discovery-time 401 (#protected-resource-metadata-discovery-requirements SHOULD) nor the "
-                "runtime 403 (#runtime-insufficient-scope-errors SHOULD); and for the no-credentials case "
-                'it emits error="invalid_token", which RFC 6750 Section 3.1 says SHOULD NOT appear when no '
-                "authentication information was presented."
+                "A 401 carries the `scope` parameter the spec SHOULD include only when "
+                "AuthSettings.scopes_supported is set. Clients prefer it to the metadata, so defaulting to "
+                "required_scopes would narrow sign-in on a server whose own metadata route advertises more."
             ),
         ),
     ),
@@ -2963,9 +2961,8 @@ REQUIREMENTS: dict[str, Requirement] = {
         note="Auth is enforced at the HTTP layer; 403 is an HTTP status code.",
         divergence=Divergence(
             note=(
-                'The SDK emits error="insufficient_scope" and error_description but never the `scope` '
-                "parameter the spec SHOULD include; the SDK client reads `scope` from this header to drive "
-                "step-up (utils.py extract_scope_from_www_auth) — a resource-server/client asymmetry."
+                "With AuthSettings.scopes_supported set, `scope` is that whole list rather than the minimum the "
+                "spec recommends, because required_scopes may not be names a client can request."
             ),
         ),
     ),
