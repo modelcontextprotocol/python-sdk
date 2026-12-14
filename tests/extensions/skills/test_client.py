@@ -1,4 +1,4 @@
-"""Tests for the client-side Skills extension (SEP-2640, `mcp.client.extensions.skills`)."""
+"""Tests for the client-side Skills extension (SEP-2640, `mcp.extensions.skills.client`)."""
 
 import hashlib
 from collections.abc import AsyncIterator
@@ -10,15 +10,10 @@ from mcp_types import INVALID_PARAMS, ErrorData, Resource
 from pydantic import ValidationError
 
 from mcp.client.client import Client
-from mcp.client.extensions.skills import Skills as ClientSkills
-from mcp.client.extensions.skills import SkillsClient
-from mcp.server.context import ServerRequestContext
-from mcp.server.extension import Extension, MethodBinding
-from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.resources import TextResource
-from mcp.server.skills import Skills
-from mcp.shared.exceptions import MCPError
-from mcp.shared.skills import (
+from mcp.extensions.skills.client import Skills as ClientSkills
+from mcp.extensions.skills.client import SkillsClient
+from mcp.extensions.skills.server import Skills
+from mcp.extensions.skills.types import (
     EXTENSION_ID,
     METHOD_GET,
     METHOD_READ_DIRECTORY,
@@ -31,6 +26,11 @@ from mcp.shared.skills import (
     Skill,
     SkillResource,
 )
+from mcp.server.context import ServerRequestContext
+from mcp.server.extension import Extension, MethodBinding
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.resources import TextResource
+from mcp.shared.exceptions import MCPError
 
 pytestmark = pytest.mark.anyio
 
@@ -84,7 +84,7 @@ def _repeating_cursor_list_handler() -> Any:
 class _NonConformantGetSkill(Extension):
     """A server that advertises the extension but answers `skills/get` with the wrong skill -
     the case the SDK's own `Skills` extension already rules out server-side, so this
-    exercises `mcp.client.extensions.skills.SkillsClient.get_skill`'s own defense-in-depth check."""
+    exercises `mcp.extensions.skills.client.SkillsClient.get_skill`'s own defense-in-depth check."""
 
     identifier = EXTENSION_ID
 

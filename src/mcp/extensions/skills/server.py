@@ -38,10 +38,7 @@ from mcp_types.jsonrpc import INTERNAL_ERROR, INVALID_PARAMS
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
-from mcp.server.context import HandlerResult, ServerRequestContext
-from mcp.server.extension import Extension, MethodBinding
-from mcp.shared.exceptions import MCPError
-from mcp.shared.skills import (
+from mcp.extensions.skills.types import (
     EXTENSION_ID,
     METHOD_GET,
     METHOD_LIST,
@@ -56,6 +53,9 @@ from mcp.shared.skills import (
     skill_name_from_uri,
     validate_directory_result,
 )
+from mcp.server.context import HandlerResult, ServerRequestContext
+from mcp.server.extension import Extension, MethodBinding
+from mcp.shared.exceptions import MCPError
 
 __all__ = ["Skills"]
 
