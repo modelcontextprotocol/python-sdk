@@ -44,6 +44,7 @@ from mcp_types import (
     JSONRPCResponse,
     ProgressToken,
     RequestId,
+    RequestParams,
 )
 from mcp_types import methods as _methods
 from pydantic import ValidationError
@@ -181,9 +182,10 @@ def _is_handler_error(msg: JSONRPCResponse | JSONRPCError, req: JSONRPCRequest, 
     if not isinstance(msg, JSONRPCError) or msg.error.code not in (PARSE_ERROR, INVALID_REQUEST, INVALID_PARAMS):
         return False
     try:
-        # A mis-shaped `_meta` value passes the classifier and fails in dispatch.
-        # `server/discover` has no other params, so this validates `_meta` alone.
+        # A mis-shaped `_meta` value passes the classifier, so repeat dispatch's two
+        # validations with models that have no other params.
         _methods.validate_client_request("server/discover", route.protocol_version, req.params)
+        RequestParams.model_validate(req.params, by_name=False)
     except ValidationError:
         return False
     return True

@@ -330,6 +330,7 @@ async def test_modern_envelope_missing_required_meta_key_is_invalid_params_at_ht
     ("params", "status"),
     [
         pytest.param({"_meta": _meta_envelope() | {CLIENT_CAPABILITIES_META_KEY: 42}}, 400, id="meta"),
+        pytest.param({"_meta": _meta_envelope() | {"progressToken": None}}, 400, id="null-progress-token"),
         pytest.param({"_meta": _meta_envelope(), "cursor": 42}, 200, id="method-param"),
     ],
 )
@@ -338,7 +339,7 @@ async def test_modern_wrongly_typed_value_is_http_400_only_inside_meta(
 ) -> None:
     """SDK-defined: a wrongly typed `_meta` value gets the 400 the spec gives a missing one; other params get 200.
 
-    Raw HTTP because the typed client cannot send either value and does not expose the status.
+    Raw HTTP because the typed client cannot send these values and does not expose the status.
     """
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params}
     async with mounted_app(_server(), json_response=json_response) as (http, _):
@@ -403,8 +404,8 @@ async def test_modern_handler_error_is_http_200_unless_the_spec_gives_its_code_a
 async def test_modern_handler_raised_missing_capability_error_is_http_400() -> None:
     """A handler raising `MISSING_REQUIRED_CLIENT_CAPABILITY` produces HTTP 400 with `error.data` preserved.
 
-    Spec-mandated: the status, the named code and its ``requiredCapabilities`` data shape are
-    the spec's capability-gating contract. Registered via the low-level ``add_request_handler`` so
+    Spec-mandated: the status, the named code and its `requiredCapabilities` data shape are
+    the spec's capability-gating contract. Registered via the low-level `add_request_handler` so
     the high-level tool wrapper's error-swallowing is not on the path.
     """
 
