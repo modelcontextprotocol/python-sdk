@@ -183,17 +183,28 @@ class FileResource(Resource):
 
 
 class HttpResource(Resource):
-    """A resource that reads from an HTTP endpoint."""
+    """A resource that reads from an HTTP endpoint.
+
+    The response is served as text when `mime_type` is textual (`text/*`, JSON,
+    XML, or anything with a `charset`). For any other `mime_type`, a response
+    that does not decode as text is served as a base64 blob.
+    """
 
     url: str = Field(description="URL to fetch content from")
     mime_type: str = Field(default="application/json", description="MIME type of the resource content")
 
     async def read(self) -> str | bytes:
         """Read the HTTP content."""
-        async with httpx2.AsyncClient() as client:  # pragma: no cover
+        async with httpx2.AsyncClient() as client:
             response = await client.get(self.url)
             response.raise_for_status()
-            return response.text
+            if _default_file_encoding(self.mime_type) is not None:
+                return response.text
+            # The remaining types include text formats such as YAML, so the body decides.
+            try:
+                return response.content.decode(response.encoding or "utf-8")
+            except UnicodeDecodeError:
+                return response.content
 
 
 class DirectoryResource(Resource):
