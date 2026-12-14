@@ -613,8 +613,16 @@ class OAuthClientProvider(RedirectAwareAuth):
         if not prm_resource:
             return  # pragma: no cover
         default_resource = resource_url_from_server_url(self.context.server_url)
-        if not check_resource_allowed(requested_resource=default_resource, configured_resource=prm_resource):
+        if check_resource_allowed(requested_resource=default_resource, configured_resource=prm_resource):
+            return
+
+        # Parsing the metadata dropped any default port, so try without ours. Use the parser that sends
+        # the request: `AnyHttpUrl` can read a different host from a URL with a backslash.
+        normalized_url = str(httpx2.URL(default_resource))
+        if not check_resource_allowed(requested_resource=normalized_url, configured_resource=prm_resource):
             raise OAuthFlowError(f"Protected resource {prm_resource} does not match expected {default_resource}")
+        # Keep the spelling that matched, so that `get_resource_url` selects the metadata's resource.
+        self.context.server_url = normalized_url
 
     def _select_authorization_server(self, advertised: list[str]) -> str:
         """Which of the servers listed in protected resource metadata to use: the first (the list is never empty)."""

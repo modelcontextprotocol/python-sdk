@@ -19,18 +19,20 @@ from inline_snapshot import snapshot
 from mcp_types import ListToolsResult, Tool
 from pydantic import AnyHttpUrl, AnyUrl
 
-from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
+from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, ProtectedResourceMetadata
 from tests.interaction._connect import BASE_URL, mounted_app
 from tests.interaction._requirements import requirement
 from tests.interaction.auth._harness import (
     REDIRECT_URI,
+    HeadlessOAuth,
     InMemoryTokenStorage,
     RecordedRequest,
     auth_settings,
     connect_with_oauth,
     metadata_body,
+    oauth_client_metadata,
     record_requests,
     shim,
 )
@@ -287,6 +289,88 @@ async def test_prm_with_a_mismatched_resource_aborts_the_flow_before_authorize()
             await connect_with_oauth(server, provider=provider, app_shim=app_shim, on_request=on_request).__aenter__()
 
     assert [r.path for r in recorded if r.path in ("/authorize", "/token")] == []
+
+
+@requirement("client-auth:prm-resource-default-port")
+@pytest.mark.parametrize(
+    ("url", "resource"),
+    [
+        pytest.param("https://mcp.example.com:443/mcp", "https://mcp.example.com/mcp", id="https"),
+        pytest.param("http://localhost:80/mcp", "http://localhost/mcp", id="http"),
+        pytest.param("https://mcp.example.com:443/mcp", "https://mcp.example.com/", id="parent-resource"),
+    ],
+)
+async def test_a_server_url_with_an_explicit_default_port_logs_in(url: str, resource: str) -> None:
+    """The server's metadata omits the default port, which names the same origin (RFC 3986 §6.2.3).
+
+    SDK-defined: the token is requested for the metadata's resource, which authorization servers may compare exactly.
+    """
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    settings = auth_settings(validate_token_resource=True)
+    settings.resource_server_url = AnyHttpUrl(resource)
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, server_url=url, settings=settings) as (client, _):
+            await client.list_tools()
+
+    assert [token.resource for token in provider.access_tokens.values()] == [resource]
+
+
+@requirement("client-auth:prm-resource-default-port")
+async def test_a_client_with_its_own_resource_validator_keeps_an_explicit_default_port() -> None:
+    """SDK-defined: `validate_resource_url` replaces the built-in check, so the URL stays as it was written."""
+    url = "https://mcp.example.com:443/mcp"
+    provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+    settings = auth_settings()
+    settings.resource_server_url = AnyHttpUrl("https://mcp.example.com/mcp")
+    headless = HeadlessOAuth()
+
+    async def validate(server_url: str, resource: str | None) -> None:
+        assert server_url == url
+
+    auth = OAuthClientProvider(
+        server_url=url,
+        client_metadata=oauth_client_metadata(),
+        storage=InMemoryTokenStorage(),
+        redirect_handler=headless.redirect_handler,
+        callback_handler=headless.callback_handler,
+        validate_resource_url=validate,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server, provider=provider, server_url=url, settings=settings, auth=auth, headless=headless
+        ) as (client, _):
+            await client.list_tools()
+
+    assert [token.resource for token in provider.access_tokens.values()] == [url]
+
+
+@requirement("client-auth:prm-resource-mismatch")
+@pytest.mark.parametrize(
+    "server_url",
+    [
+        pytest.param("https://mcp.example.com:8443/mcp", id="other-port"),
+        pytest.param("https://mcp.example.com:80/mcp", id="default-port-of-another-scheme"),
+        pytest.param(r"https://mcp.example.com\@evil.example/mcp", id="other-host-behind-a-backslash"),
+    ],
+)
+async def test_prm_for_another_origin_aborts_the_flow(server_url: str) -> None:
+    """Spec-mandated (RFC 9728 §3.3): metadata for a host or port the client did not contact is not used."""
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider()
+    settings = auth_settings()
+    settings.resource_server_url = AnyHttpUrl("https://mcp.example.com")
+
+    with anyio.fail_after(5), pytest.RaisesGroup(OAuthFlowError, flatten_subgroups=True):
+        async with connect_with_oauth(
+            Server("guarded"), provider=provider, server_url=server_url, settings=settings, on_request=on_request
+        ):
+            raise NotImplementedError
+
+    assert [r.path for r in recorded] == ["/mcp", PRM_ROOT]
 
 
 @requirement("client-auth:as-metadata-discovery:priority-order")
