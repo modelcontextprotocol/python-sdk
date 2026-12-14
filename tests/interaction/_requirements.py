@@ -2845,6 +2845,12 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Stateless mode is a streamable-HTTP hosting option.",
     ),
+    "hosting:stateless:get-405": Requirement(
+        source=f"{SPEC_BASE_URL}/basic/transports#listening-for-messages-from-the-server",
+        behavior="A stateless server offers no standalone SSE stream, so it answers GET with 405.",
+        transports=("streamable-http",),
+        note="Stateless mode is a streamable-HTTP hosting option; 405 is an HTTP status code.",
+    ),
     "hosting:stateless:no-reuse": Requirement(
         source="sdk",
         behavior="A stateless per-request transport cannot be reused for a second request.",
