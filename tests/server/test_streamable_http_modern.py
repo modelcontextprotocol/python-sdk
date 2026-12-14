@@ -1413,7 +1413,7 @@ async def _abandon_search(client: Client, started: anyio.Event) -> None:
 
     async def call() -> None:
         with scope:
-            await client.call_tool("search", {"query": "Dune"})
+            await client.call_tool("search", {"query": "Dune"}, meta={"progress_token": "tok"})
             raise NotImplementedError  # unreachable: the call never resolves
 
     async with anyio.create_task_group() as tg:
@@ -1493,6 +1493,33 @@ async def test_call_abandoned_before_its_response_starts_is_answered_400(
             await log.handled.wait()
 
     assert log.statuses == [400]
+
+
+async def test_progress_reported_after_a_disconnect_does_not_block_the_handler() -> None:
+    """SDK-defined: a notification that nobody is left to read is dropped, so shielded work gets past it."""
+    started = anyio.Event()
+    resume = anyio.Event()
+    finished = anyio.Event()
+    server = MCPServer("test")
+
+    @server.tool()
+    async def search(query: str, ctx: Context) -> str:
+        started.set()
+        with anyio.fail_after(5, shield=True):
+            await resume.wait()
+            await ctx.report_progress(1)
+        finished.set()
+        return query
+
+    log = _AccessLog(server.streamable_http_app())
+
+    with anyio.fail_after(5):
+        async with _connect(server, log) as client:
+            await _abandon_search(client, started)
+            resume.set()
+            await log.handled.wait()
+
+    assert finished.is_set()
 
 
 async def test_closing_a_listen_stream_ends_the_request_in_json_mode_without_opting_in() -> None:

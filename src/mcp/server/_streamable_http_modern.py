@@ -535,7 +535,8 @@ async def _serve_request(
                 )
             )
 
-    async with recv_ch, anyio.create_task_group() as tg:
+    # `recv_ch` closes before the handler is joined, so a notification sent after a disconnect cannot block it.
+    async with anyio.create_task_group() as tg, recv_ch:
         tg.start_soon(run_handler)
 
         event: bytes | None = None

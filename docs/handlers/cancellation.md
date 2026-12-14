@@ -56,6 +56,6 @@ mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconne
 * When the client gives up on a call, the SDK cancels the handler: tool, prompt or resource.
 * `async def`: clean up in a `finally`, and put cleanup that awaits inside `anyio.move_on_after(seconds, shield=True)`.
 * Plain `def`: call `anyio.from_thread.check_cancelled()` between units of work, or the tool runs to the end. A plain `finally` cleans up.
-* `json_response=True` (modern connections) and `stateless_http=True` (legacy ones) switch cancellation off. For JSON responses, `json_cancel_on_disconnect=True` switches it back on.
+* `json_response=True` (modern connections) and `stateless_http=True` (legacy ones) switch cancellation off. On modern connections, `json_cancel_on_disconnect=True` switches it back on.
 
 Progress and cancellation are between a running tool and its *caller*. The lines it logs for *you*, the person operating the server, are a different channel: **[Logging](logging.md)**.
