@@ -67,18 +67,20 @@ You registered one tool. The second route is the SDK's.
 This document is how a client that has never heard of your server finds its way in: it reads `authorization_servers` and goes there for a token. You wrote none of it.
 
 !!! check
-    Call `/mcp` with no token (or with one your verifier returned `None` for) and the request is
-    stopped at the door:
+    Call `/mcp` with no token and the request is stopped at the door:
 
     ```text
     HTTP/1.1 401 Unauthorized
-    WWW-Authenticate: Bearer error="invalid_token", error_description="Authentication required", resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
+    WWW-Authenticate: Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
 
     {"error": "invalid_token", "error_description": "Authentication required"}
     ```
 
     Nothing was parsed and no tool ran. And that `resource_metadata` pointer in `WWW-Authenticate` is
     what makes discovery automatic: 401 -> metadata document -> authorization server -> token -> retry.
+
+    A token your verifier returned `None` for gets the same 401, with `error="invalid_token"` in the header
+    too. A valid token without `notes:read` gets a 403, and `scope="notes:read"` tells the client what to ask for.
 
 !!! warning
     None of this protects `stdio`. A pipe has no `Authorization` header, so `token_verifier` is never
@@ -115,6 +117,8 @@ To advertise a scope without requiring it on every request, set **`scopes_suppor
 ```
 
 Clients now ask for both scopes, and a token with only `notes:read` still gets in. The SDK checks only `required_scopes`, so `add_note` checks for `notes:write` itself.
+
+The list goes in the discovery document, and in the `WWW-Authenticate` header of a 401 or 403 as `scope="notes:read notes:write"`.
 
 Your list replaces the default, so include the scopes a client needs to get in. And keep it short: clients ask for **all** of it.
 

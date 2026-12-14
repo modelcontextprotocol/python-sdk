@@ -777,10 +777,12 @@ class Server(Generic[LifespanResultT]):
         routes: list[Route | Mount] = []
         middleware: list[Middleware] = []
         required_scopes: list[str] = []
+        scopes_supported: list[str] | None = None
 
         # Set up auth if configured
         if auth:
             required_scopes = auth.required_scopes or []
+            scopes_supported = auth.scopes_supported
 
             # Add auth middleware if token verifier is available
             if token_verifier:
@@ -819,7 +821,9 @@ class Server(Generic[LifespanResultT]):
             routes.append(
                 Route(
                     streamable_http_path,
-                    endpoint=RequireAuthMiddleware(streamable_http_app, required_scopes, resource_metadata_url),
+                    endpoint=RequireAuthMiddleware(
+                        streamable_http_app, required_scopes, resource_metadata_url, scopes_supported=scopes_supported
+                    ),
                 )
             )
         else:
