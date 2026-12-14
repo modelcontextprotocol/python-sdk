@@ -3065,6 +3065,25 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
     ),
+    "hosting:auth:as:basic-challenge": Requirement(
+        source="issue:#3723",
+        behavior=(
+            "The bundled token and revocation endpoints answer failed Basic authentication with a 401 "
+            "carrying a Basic WWW-Authenticate challenge (RFC 6749 §5.2)."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:grant-type-errors": Requirement(
+        source="issue:#3723",
+        behavior=(
+            "The bundled token endpoint answers a grant the server does not support with unsupported_grant_type, "
+            "one the client did not register with unauthorized_client, and a request naming no grant with "
+            "invalid_request (RFC 6749 §5.2)."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
     "hosting:auth:as:revoke-public-client": Requirement(
         source="issue:#3508",
         behavior=(
