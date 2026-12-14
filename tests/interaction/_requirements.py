@@ -2999,6 +2999,18 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
     ),
+    "hosting:auth:as:authorize-empty-scope": Requirement(
+        source="issue:#977",
+        behavior="The bundled authorization endpoint treats an empty `scope` parameter as omitted (RFC 6749 §3.1).",
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
+    "hosting:auth:as:provider-sets-scope": Requirement(
+        source="sdk",
+        behavior="The scope a provider sets in `register_client` decides which scopes the client may later request.",
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
     "hosting:auth:as:verifier-mismatch": Requirement(
         source=f"{SPEC_BASE_URL}/basic/authorization#authorization-code-protection",
         behavior=(

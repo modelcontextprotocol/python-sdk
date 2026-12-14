@@ -160,6 +160,9 @@ class OAuthAuthorizationServerProvider(Protocol, Generic[AuthorizationCodeT, Ref
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         """Saves client information as part of registering it.
 
+        `client_info.scope` decides which scopes the client may later request at `/authorize`, and
+        `None` allows none. To allow more or fewer than it registered with, set it before saving.
+
         Implementors MAY raise NotImplementedError if dynamic client registration is
         disabled in ClientRegistrationOptions.
 
