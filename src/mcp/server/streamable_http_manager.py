@@ -81,6 +81,9 @@ class StreamableHTTPSessionManager:
             request that would open another one receives a 503 response; existing sessions are unaffected and
             room frees up as they end or expire. Defaults to 10 000; None removes the limit. Unused in stateless
             mode.
+        json_cancel_on_disconnect: With `json_response`, whether to cancel a 2026-07-28 request when its client
+            disconnects. Defaults to False, so the handler runs to the end. Without `json_response`, such a
+            request is always cancelled. Unused on legacy connections.
     """
 
     def __init__(
@@ -94,6 +97,8 @@ class StreamableHTTPSessionManager:
         session_idle_timeout: float | None = DEFAULT_SESSION_IDLE_TIMEOUT,
         max_request_body_size: int = DEFAULT_MAX_REQUEST_BODY_SIZE,
         max_sessions: int | None = DEFAULT_MAX_SESSIONS,
+        *,
+        json_cancel_on_disconnect: bool = False,
     ):
         if session_idle_timeout is not None and not (math.isfinite(session_idle_timeout) and session_idle_timeout > 0):
             raise ValueError("session_idle_timeout must be a positive, finite number of seconds")
@@ -105,6 +110,7 @@ class StreamableHTTPSessionManager:
         self.app = app
         self.event_store = event_store
         self.json_response = json_response
+        self.json_cancel_on_disconnect = json_cancel_on_disconnect
         self.stateless = stateless
         self.security_settings = security_settings
         self.retry_interval = retry_interval
@@ -193,7 +199,14 @@ class StreamableHTTPSessionManager:
         pv = next((v.decode("latin-1") for k, v in scope["headers"] if k == header), None)
         if pv is not None and pv not in HANDSHAKE_PROTOCOL_VERSIONS:
             await handle_modern_request(
-                self.app, self.security_settings, self.json_response, self._lifespan_state, scope, receive, send
+                self.app,
+                self.security_settings,
+                self.json_response,
+                self._lifespan_state,
+                scope,
+                receive,
+                send,
+                json_cancel_on_disconnect=self.json_cancel_on_disconnect,
             )
             return
 
