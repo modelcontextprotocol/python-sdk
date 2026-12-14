@@ -1,9 +1,17 @@
 """Tests for OAuth 2.0 shared code."""
 
+import pickle
+
 import pytest
 from pydantic import AnyUrl, ValidationError
 
-from mcp.shared.auth import InvalidRedirectUriError, OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata
+from mcp.shared.auth import (
+    InvalidRedirectUriError,
+    OAuthClientInformationFull,
+    OAuthClientMetadata,
+    OAuthMetadata,
+    OAuthToken,
+)
 
 
 def test_oauth():
@@ -239,3 +247,13 @@ def test_invalid_non_empty_url_still_rejected():
     }
     with pytest.raises(ValidationError):
         OAuthClientMetadata.model_validate(data)
+
+
+def test_a_pickled_token_keeps_its_binding_and_one_from_an_earlier_version_loads_unbound() -> None:
+    """SDK-defined: storage that pickles tokens, such as `shelve`, keeps working across an upgrade."""
+    token = OAuthToken(access_token="a", refresh_token="r", bound_issuer="https://auth.example/", bound_client_id="c")
+    earlier = OAuthToken(access_token="a", refresh_token="r")
+    del earlier.bound_issuer, earlier.bound_client_id  # Leaves the state that 2.3.0 pickles.
+
+    assert pickle.loads(pickle.dumps(token)) == token
+    assert pickle.loads(pickle.dumps(earlier)) == OAuthToken(access_token="a", refresh_token="r")

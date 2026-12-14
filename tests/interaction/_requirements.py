@@ -4084,6 +4084,24 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="OAuth is HTTP-only.",
     ),
+    "client-auth:refresh:bound-to-issuer": Requirement(
+        source="sdk",
+        behavior=(
+            "Stored tokens record the authorization server that issued them and the client they were issued to, "
+            "and are refreshed only there, by that client (SEP-2352). The record never crosses the wire."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
+    "client-auth:refresh:on-401": Requirement(
+        source="issue:#1318",
+        behavior=(
+            "After a 401 the client runs discovery and tries its refresh token, and asks the user to log in only "
+            "if that does not get the request accepted."
+        ),
+        transports=("streamable-http",),
+        note="OAuth is HTTP-only.",
+    ),
     "client-auth:refresh:transparent": Requirement(
         source="sdk",
         behavior=(
