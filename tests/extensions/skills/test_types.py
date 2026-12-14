@@ -1,7 +1,7 @@
-"""SEP-2640 conformance checks in `mcp.shared.skills`: types and validation.
+"""SEP-2640 conformance checks in `mcp.extensions.skills.types`: types and validation.
 
-Server- and client-side end-to-end wiring live in `tests/server/test_skills.py` and
-`tests/client/extensions/test_skills.py`; this file pins the pure functions both depend on.
+Server- and client-side end-to-end wiring live in `test_server.py` and
+`test_client.py`; this file pins the pure functions both depend on.
 """
 
 from typing import Any
@@ -11,7 +11,7 @@ from inline_snapshot import snapshot
 from mcp_types import Resource
 from pydantic import ValidationError
 
-from mcp.shared.skills import (
+from mcp.extensions.skills.types import (
     ListSkillsParams,
     ListSkillsResult,
     ReadDirectoryParams,

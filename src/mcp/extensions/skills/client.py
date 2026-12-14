@@ -24,7 +24,7 @@ from mcp_types import Resource
 from mcp.client.client import Client
 from mcp.client.extension import ClientExtension
 from mcp.client.session import ClientSession
-from mcp.shared.skills import (
+from mcp.extensions.skills.types import (
     EXTENSION_ID,
     GetSkillParams,
     GetSkillRequest,

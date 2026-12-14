@@ -1,12 +1,8 @@
 import hashlib
 from typing import Any
 
-from mcp.server.context import ServerRequestContext
-from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.resources import TextResource
-from mcp.server.skills import Skills
-from mcp.shared.exceptions import MCPError
-from mcp.shared.skills import (
+from mcp.extensions.skills.server import Skills
+from mcp.extensions.skills.types import (
     GetSkillParams,
     GetSkillResult,
     ListSkillsParams,
@@ -14,6 +10,10 @@ from mcp.shared.skills import (
     Skill,
     SkillResource,
 )
+from mcp.server.context import ServerRequestContext
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.resources import TextResource
+from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS
 
 SKILL_URI = "skill://git-workflow/SKILL.md"

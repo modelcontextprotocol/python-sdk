@@ -2,7 +2,7 @@
 
 Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
 
-Shared by the server (`mcp.server.skills`) and client (`mcp.client.extensions.skills`)
+Shared by the server (`mcp.extensions.skills.server`) and client (`mcp.extensions.skills.client`)
 surfaces, mirroring how `mcp.shared.extension` hosts the identifier grammar
 both tiers need. See https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640.
 """
@@ -151,7 +151,7 @@ class ListSkillsResult(PaginatedResult, CacheableResult):
 
     `ttl_ms`/`cache_scope` are SEP-2549 fields inherited from `CacheableResult`;
     unlike a core spec method, nothing sieves them off the wire for a
-    pre-2026-07-28 connection automatically (see `mcp.server.skills`), so
+    pre-2026-07-28 connection automatically (see `mcp.extensions.skills.server`), so
     callers constructing this directly for such a connection must omit them.
     """
 
@@ -181,7 +181,7 @@ class GetSkillResult(CacheableResult):
     makes `GetSkillResult` carry SEP-2549's `ttl_ms`/`cache_scope`, the same
     freshness hint `resources/read` gives. As on `skills/list`, nothing sieves
     these fields off the wire for a pre-2026-07-28 connection automatically (see
-    `mcp.server.skills`), so a caller constructing this directly for such a
+    `mcp.extensions.skills.server`), so a caller constructing this directly for such a
     connection must omit them.
     """
 
@@ -199,7 +199,7 @@ class ReadDirectoryResult(PaginatedResult, CacheableResult):
     """Result of `resources/directory/read`.
 
     Like `ListSkillsResult`, this carries SEP-2549's `ttl_ms`/`cache_scope`, which
-    `mcp.server.skills` strips for a pre-2026-07-28 connection.
+    `mcp.extensions.skills.server` strips for a pre-2026-07-28 connection.
     """
 
     resources: list[Resource]

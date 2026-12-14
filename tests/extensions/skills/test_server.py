@@ -1,6 +1,6 @@
 """Tests for the Skills extension (`io.modelcontextprotocol/skills`, SEP-2640).
 
-`mcp.shared.skills`'s validators are unit-tested in `tests/shared/test_skills.py`; this
+`mcp.extensions.skills.types`'s validators are unit-tested in `test_types.py`; this
 file covers this module's own wiring: request dispatch, capability advertisement, the
 `skills/get`/`resources/directory/read` URI checks the extension performs itself before
 calling the handler, and — the one piece of SEP-2549 behavior a hand-rolled extension
@@ -15,12 +15,9 @@ from mcp_types import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, Resource
 from pydantic import BaseModel, ConfigDict
 
 from mcp.client.client import Client
-from mcp.client.extensions.skills import Skills as ClientSkills
-from mcp.server.context import ServerRequestContext
-from mcp.server.mcpserver import MCPServer
-from mcp.server.skills import Skills
-from mcp.shared.exceptions import MCPError
-from mcp.shared.skills import (
+from mcp.extensions.skills.client import Skills as ClientSkills
+from mcp.extensions.skills.server import Skills
+from mcp.extensions.skills.types import (
     GetSkillParams,
     GetSkillRequest,
     GetSkillResult,
@@ -33,6 +30,9 @@ from mcp.shared.skills import (
     Skill,
     SkillResource,
 )
+from mcp.server.context import ServerRequestContext
+from mcp.server.mcpserver import MCPServer
+from mcp.shared.exceptions import MCPError
 
 pytestmark = pytest.mark.anyio
 
