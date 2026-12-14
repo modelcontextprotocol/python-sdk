@@ -1853,6 +1853,50 @@ async def test_completion_decorator() -> None:
         assert result.completion.values == ["bold", "italic", "underline"]
 
 
+@pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])
+@pytest.mark.parametrize(
+    ("total", "has_more", "expected_total"),
+    [
+        pytest.param(None, None, 101, id="total-is-counted"),
+        pytest.param(None, False, 101, id="has-more-is-corrected"),
+        pytest.param(500, None, 500, id="supplied-total-is-kept"),
+        pytest.param(None, True, None, id="unknown-total-stays-unknown"),
+    ],
+)
+async def test_completion_over_100_values_sends_the_first_100(
+    mode: str, total: int | None, has_more: bool | None, expected_total: int | None
+) -> None:
+    """The limit of 100 is spec-mandated. Truncating to it, and how `total` is filled in, is SDK-defined."""
+    mcp = MCPServer()
+    titles = [f"Book {n}" for n in range(101)]
+
+    @mcp.completion()
+    async def complete(ref: PromptReference, argument: CompletionArgument, context: CompletionContext | None):
+        assert argument.name == "title"
+        return Completion(values=titles, total=total, has_more=has_more)
+
+    async with Client(mcp, mode=mode) as client:
+        result = await client.complete(ref=PromptReference(name="review"), argument={"name": "title", "value": ""})
+
+    assert result.completion == Completion(values=titles[:100], total=expected_total, has_more=True)
+
+
+async def test_completion_of_exactly_100_values_is_sent_unchanged() -> None:
+    """SDK-defined: a completion within the limit gains no `total` or `has_more`."""
+    mcp = MCPServer()
+    titles = [f"Book {n}" for n in range(100)]
+
+    @mcp.completion()
+    async def complete(ref: PromptReference, argument: CompletionArgument, context: CompletionContext | None):
+        assert argument.name == "title"
+        return Completion(values=titles)
+
+    async with Client(mcp) as client:
+        result = await client.complete(ref=PromptReference(name="review"), argument={"name": "title", "value": ""})
+
+    assert result.completion == Completion(values=titles)
+
+
 async def test_custom_resource_returning_the_wrong_type_is_a_crash(caplog: pytest.LogCaptureFixture) -> None:
     """SDK-defined: a Resource subclass whose read() returns something other than str or bytes is the
     server's bug, so it is logged as a crash and answered with the generic -32603, not with

@@ -107,6 +107,8 @@ logger = get_logger(__name__)
 
 _CallableT = TypeVar("_CallableT", bound=Callable[..., Any])
 
+_MAX_COMPLETION_VALUES = 100
+
 
 class Settings(BaseModel, Generic[LifespanResultT]):
     """MCPServer settings, as passed to the `MCPServer` constructor."""
@@ -152,6 +154,17 @@ def lifespan_wrapper(
             yield context
 
     return wrap
+
+
+def _truncate_completion(completion: Completion) -> Completion:
+    """Fit a completion within the spec's limit on values per response."""
+    if len(completion.values) <= _MAX_COMPLETION_VALUES:
+        return completion
+    total = completion.total
+    # With `has_more` set the list was already partial, so its length isn't the total.
+    if total is None and not completion.has_more:
+        total = len(completion.values)
+    return Completion(values=completion.values[:_MAX_COMPLETION_VALUES], total=total, has_more=True)
 
 
 class MCPServer(Generic[LifespanResultT]):
@@ -758,6 +771,8 @@ class MCPServer(Generic[LifespanResultT]):
         - argument: CompletionArgument with name and partial value
         - context: Optional CompletionContext with previously resolved arguments
 
+        If the handler returns more than 100 values, the client gets the first 100 and `has_more=True`.
+
         Example:
             ```python
             @mcp.completion()
@@ -775,9 +790,8 @@ class MCPServer(Generic[LifespanResultT]):
             ) -> CompleteResult:
                 try:
                     result = await func(params.ref, params.argument, params.context)
-                    return CompleteResult(
-                        completion=result if result is not None else Completion(values=[], total=None, has_more=None),
-                    )
+                    completion = Completion(values=[]) if result is None else Completion.model_validate(result)
+                    return CompleteResult(completion=_truncate_completion(completion))
                 except MCPError:
                     raise
                 except Exception as exc:
