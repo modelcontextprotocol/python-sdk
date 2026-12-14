@@ -116,7 +116,7 @@ def _parse_file_path(file_spec: str) -> tuple[Path, str | None]:
     return file_path, server_object
 
 
-def _import_server(file: Path, server_object: str | None = None):  # pragma: no cover
+def _import_server(file: Path, server_object: str | None = None):
     """Import an MCP server from a file.
 
     Args:
@@ -227,7 +227,7 @@ def dev(
             help="Additional packages to install",
         ),
     ] = [],
-) -> None:  # pragma: no cover
+) -> None:
     """Run an MCP server with the MCP Inspector."""
     file, server_object = _parse_file_path(file_spec)
 
@@ -243,15 +243,20 @@ def dev(
 
     try:
         # Import server to get dependencies
-        server = _import_server(file, server_object)
-        if hasattr(server, "dependencies"):
+        try:
+            server = _import_server(file, server_object)
+        except ImportError:
+            # `--with` and `--with-editable` install into the environment uv builds, not this one.
+            if not (with_packages or with_editable):
+                raise
+        else:
             with_packages = list(set(with_packages + server.dependencies))
 
         uv_cmd = _build_uv_command(file_spec, with_editable, with_packages)
 
         # Get the correct npx command
         npx_cmd = _get_npx_command()
-        if not npx_cmd:
+        if not npx_cmd:  # pragma: no cover
             logger.error(
                 "npx not found. Please ensure Node.js and npm are properly installed and added to your system PATH."
             )
@@ -266,7 +271,7 @@ def dev(
             env=dict(os.environ.items()),  # Copy the environment for subprocess launch
         )
         sys.exit(process.returncode)
-    except subprocess.CalledProcessError as e:
+    except subprocess.CalledProcessError as e:  # pragma: lax no cover
         logger.error(
             "Dev server failed",
             extra={
@@ -276,7 +281,7 @@ def dev(
             },
         )
         sys.exit(e.returncode)
-    except FileNotFoundError:
+    except FileNotFoundError:  # pragma: lax no cover
         logger.error(
             "npx not found. Please ensure Node.js and npm are properly installed "
             "and added to your system PATH. You may need to restart your terminal "

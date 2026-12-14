@@ -12,6 +12,7 @@ import logging
 import warnings
 
 import pytest
+from inline_snapshot import snapshot
 from mcp_types import CreateMessageRequestParams, CreateMessageResult, SamplingMessage, TextContent
 
 from mcp import Client, MCPDeprecationWarning, MCPError
@@ -105,6 +106,19 @@ async def test_send_ping_still_carries_the_deprecation_warning() -> None:
             pytest.raises(MCPError, match="^Method not found$"),
         ):
             await client.send_ping()  # pyright: ignore[reportDeprecated]
+
+
+@pytest.mark.parametrize("dependencies", [["pandas"], []])
+def test_passing_dependencies_warns_at_the_call_site(dependencies: list[str]) -> None:
+    """SDK-defined: `MCPServer(dependencies=...)` warns even for an empty list, since 3.0 removes the keyword."""
+    with pytest.warns(MCPDeprecationWarning) as caught:
+        MCPServer("Bookshop", dependencies=dependencies)
+    (warning,) = caught
+    assert warning.filename == __file__
+    assert str(warning.message) == snapshot(
+        "`MCPServer(dependencies=...)` is deprecated and will be removed in 3.0. Distribute your server "
+        "as a package, or pass its dependencies to `mcp dev` or `mcp install` using `--with`."
+    )
 
 
 def test_mcp_deprecation_warning_is_a_user_warning() -> None:
