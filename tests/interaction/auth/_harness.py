@@ -365,7 +365,7 @@ def m2m_token_shim(provider: InMemoryAuthorizationServerProvider, *, scopes: lis
     """Build an `app_shim` that handles `grant_type=client_credentials` at `/token`.
 
     The SDK server's `TokenHandler` only routes `authorization_code` and `refresh_token`, so a
-    `client_credentials` request would fail discriminator validation. This shim mints a token via
+    `client_credentials` request would get `unsupported_grant_type`. This shim mints a token via
     `provider.mint_access_token` so the M2M client providers can complete e2e against the real
     bearer middleware. The shim is harness; the SDK-under-test is the client provider, whose
     outbound `/token` body the test asserts. The shim does not authenticate the client (no

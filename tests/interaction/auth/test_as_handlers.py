@@ -449,6 +449,97 @@ async def test_a_basic_header_with_the_wrong_secret_is_rejected_with_invalid_cli
     assert response.json() == snapshot({"error": "invalid_client", "error_description": "Invalid client_secret"})
 
 
+@requirement("hosting:auth:as:basic-challenge")
+@pytest.mark.parametrize("path", ["/token", "/revoke"])
+@pytest.mark.parametrize("scheme", ["Basic", "basic"])
+async def test_failed_basic_authentication_is_answered_with_a_basic_challenge(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider], path: str, scheme: str
+) -> None:
+    """The 401 names the scheme the client tried (RFC 6749 §5.2), with the realm RFC 7617 §2 requires."""
+    http, _ = as_app
+    client_info = await _register_client(http, "client_secret_basic")
+    credentials = base64.b64encode(f"{client_info.client_id}:wrong".encode()).decode()
+
+    response = await http.post(path, headers={"authorization": f"{scheme} {credentials}"})
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == snapshot('Basic realm="mcp"')
+
+
+@requirement("hosting:auth:as:basic-challenge")
+@pytest.mark.parametrize("path", ["/token", "/revoke"])
+async def test_a_wrong_secret_in_the_body_gets_no_basic_challenge(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider], path: str
+) -> None:
+    """SDK-defined: a client that did not try Basic authentication is not invited to."""
+    http, _ = as_app
+    client_info = await _register_client(http, "client_secret_post")
+
+    response = await http.post(path, data={"client_id": client_info.client_id, "client_secret": "wrong"})
+
+    assert response.status_code == 401
+    assert "www-authenticate" not in response.headers
+
+
+@requirement("hosting:auth:as:grant-type-errors")
+@pytest.mark.parametrize(
+    "grant",
+    [
+        pytest.param({"grant_type": "client_credentials"}, id="unknown"),
+        pytest.param({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": "a"}, id="disabled"),
+    ],
+)
+async def test_a_grant_the_server_does_not_support_is_rejected_with_unsupported_grant_type(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider], grant: dict[str, str]
+) -> None:
+    """The server's lack of support is reported (RFC 6749 §5.2), though the client did not register the grant either."""
+    http, _ = as_app
+    client_info = await _register_client(http)
+
+    response = await http.post("/token", data=_token_form(client_info, **grant))
+
+    assert response.status_code == 400
+    assert response.json() == snapshot(
+        {
+            "error": "unsupported_grant_type",
+            "error_description": "The grant type is not supported by this authorization server",
+        }
+    )
+
+
+@requirement("hosting:auth:as:grant-type-errors")
+async def test_a_supported_grant_the_client_did_not_register_is_rejected_with_unauthorized_client(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+) -> None:
+    """A client registered only for `authorization_code` is not authorized to refresh (RFC 6749 §5.2)."""
+    http, _ = as_app
+    metadata = {"redirect_uris": [REDIRECT_URI], "grant_types": ["authorization_code"]}
+    registered = await http.post("/register", json=metadata)
+    client_info = OAuthClientInformationFull.model_validate_json(registered.content)
+
+    response = await http.post("/token", data=_token_form(client_info, grant_type="refresh_token", refresh_token="r"))
+
+    assert response.status_code == 400
+    assert response.json() == snapshot(
+        {"error": "unauthorized_client", "error_description": "Client was not registered with grant type refresh_token"}
+    )
+
+
+@requirement("hosting:auth:as:grant-type-errors")
+@pytest.mark.parametrize("grant", [{}, {"grant_type": ""}], ids=["missing", "empty"])
+async def test_a_token_request_naming_no_grant_is_rejected_with_invalid_request(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider], grant: dict[str, str]
+) -> None:
+    """A missing parameter is `invalid_request` (RFC 6749 §5.2), and an empty one counts as missing (§3.2)."""
+    http, _ = as_app
+    client_info = await _register_client(http, "none")
+
+    response = await http.post("/token", data={"client_id": client_info.client_id, **grant})
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_request"
+
+
 @requirement("hosting:auth:as:revoke-public-client")
 @pytest.mark.parametrize(
     ("auth_method", "status", "body", "still_valid"),

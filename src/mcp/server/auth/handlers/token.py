@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AnyHttpUrl, AnyUrl, BaseModel, Field, TypeAdapter, ValidationError
 from starlette.requests import Request
 
+from mcp.server.auth._challenge import basic_challenge_headers
 from mcp.server.auth.errors import stringify_pydantic_error
 from mcp.server.auth.json_response import PydanticJSONResponse
 from mcp.server.auth.middleware.client_auth import AuthenticationError, ClientAuthenticator
@@ -16,7 +17,7 @@ from mcp.server.auth.provider import (
     TokenError,
     TokenErrorCode,
 )
-from mcp.shared.auth import OAuthToken
+from mcp.shared.auth import JWT_BEARER_GRANT_TYPE, OAuthToken
 
 
 class AuthorizationCodeRequest(BaseModel):
@@ -119,11 +120,26 @@ class TokenHandler:
                 headers={
                     "Cache-Control": "no-store",
                     "Pragma": "no-cache",
+                    **basic_challenge_headers(request),
                 },
             )
 
+        supported_grant_types = ["authorization_code", "refresh_token"]
+        if self.identity_assertion_enabled:
+            supported_grant_types.append(JWT_BEARER_GRANT_TYPE)
+
+        form_data = await request.form()
+        grant_type = form_data.get("grant_type")
+        # A missing or empty grant_type fails validation below, as invalid_request.
+        if grant_type and grant_type not in supported_grant_types:
+            return self.response(
+                TokenErrorResponse(
+                    error="unsupported_grant_type",
+                    error_description="The grant type is not supported by this authorization server",
+                )
+            )
+
         try:
-            form_data = await request.form()
             # The client may have sent its id only in the Basic header.
             token_request = token_request_adapter.validate_python({**form_data, "client_id": client_info.client_id})
         except ValidationError as validation_error:
@@ -137,8 +153,8 @@ class TokenHandler:
         if token_request.grant_type not in client_info.grant_types:
             return self.response(
                 TokenErrorResponse(
-                    error="unsupported_grant_type",
-                    error_description=(f"Unsupported grant type (supported grant types are {client_info.grant_types})"),
+                    error="unauthorized_client",
+                    error_description=f"Client was not registered with grant type {token_request.grant_type}",
                 )
             )
 
@@ -245,14 +261,6 @@ class TokenHandler:
                     return self.response(TokenErrorResponse(error=e.error, error_description=e.error_description))
 
             case JwtBearerRequest():  # pragma: no branch
-                if not self.identity_assertion_enabled:
-                    return self.response(
-                        TokenErrorResponse(
-                            error="unsupported_grant_type",
-                            error_description="The JWT bearer grant is not supported by this authorization server",
-                        )
-                    )
-
                 # SDK policy, adopting the SHOULD in draft-ietf-oauth-identity-assertion-authz-grant-04
                 # §9.1: only confidential clients may present an ID-JAG. ClientAuthenticator already
                 # rejects a secret-based method with no stored secret; this additionally rejects the
