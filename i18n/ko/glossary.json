@@ -228,7 +228,13 @@
     {
       "source": "envelope (the `_meta` envelope, the whole envelope)",
       "target": "블록",
-      "note": "Where the English names `_meta`: \"the `_meta` envelope\" / \"the per-request `_meta` envelope\" → `_meta` 블록 / 요청별 `_meta` 블록, matching \"the `_meta` block\" elsewhere in the source. Without `_meta` in the English, do not add the code span: \"the whole envelope is yours\" → 결과 메시지 전체를 직접 다룹니다; \"per-request-envelope versions\" → 요청별 메타데이터 방식의 버전. Not 봉투 or 래퍼 here. The cryptography senses are different terms: \"envelope encryption\" stays 봉투 암호화, and a \"sealed envelope\" (the multi-round-trip request-state token) follows whatever rendering \"seal\" uses. Native review (#3995)."
+      "note": "Where the English names `_meta`: \"the `_meta` envelope\" / \"the per-request `_meta` envelope\" → `_meta` 블록 / 요청별 `_meta` 블록, matching \"the `_meta` block\" elsewhere in the source. Without `_meta` in the English, do not add the code span: \"the whole envelope is yours\" → 결과 메시지 전체를 직접 다룹니다; \"per-request-envelope versions\" → 요청별 메타데이터 방식의 버전. Not 봉투 or 래퍼 here. The cryptography senses are different terms: \"envelope encryption\" stays 봉투 암호화, and a \"sealed envelope\" (the multi-round-trip request-state token) is 암호화된 토큰 (see \"seal\"). Native review (#3995)."
+    },
+    {
+      "source": "seal / unseal (`requestState`)",
+      "target": "암호화하다",
+      "note": "How the SDK protects multi-round-trip `requestState`: \"seals it on the way out\" → 나가는 길에 암호화합니다; \"unseal\" → 복호화하다; \"a sealed token\" / \"its sealed `request_state`\" → 암호화된 토큰 / 암호화된 `request_state`; \"the sealing key\" → 암호화 키; \"sealed under a key\" → 어떤 키로 암호화된; the noun \"the seal\" → 암호화 (\"What the seal carries\" → 암호화된 토큰에 담기는 것; \"the seal's `ttl`\" → 암호화 토큰의 `ttl`); \"the sealed envelope\" → 암호화된 토큰. The codec methods `seal()` / `unseal()` stay Latin in code font. The default codec (AES-GCM) encrypts and authenticates, and Korean developer docs describe sealing (Sealed Secrets, AEAD `Seal`/`Open`) as encryption. Not 봉인 or 봉인 해제. Decided in #4065.",
+      "avoid": ["봉인"]
     },
     {
       "source": "Completions (the MCP primitive)",
