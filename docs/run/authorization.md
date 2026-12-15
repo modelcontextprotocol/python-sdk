@@ -29,7 +29,7 @@ The SDK has no opinion about what a valid token looks like. You tell it, by impl
 `AuthSettings` is the public face of your resource server:
 
 * `issuer_url`: the authorization server that issues your tokens.
-* `resource_server_url`: the public URL of this MCP endpoint. It names *which* resource a token is for, and it's where the discovery document lives.
+* `resource_server_url`: the public URL of this MCP endpoint. It identifies *which* resource a token is for, and the SDK builds the [Protected Resource Metadata](#discovery) URL from it.
 * `required_scopes`: every token must carry all of them.
 * `validate_token_resource`: refuse any token whose `AccessToken.resource` is not `resource_server_url`. Leaving it unset while `resource_server_url` is set warns (`MCPDeprecationWarning`) and behaves as `False`; 3.0 makes `True` the default for resource servers.
   * Turn it on when your authorization server binds tokens to the `resource` the client requested, which MCP clients always send. Keep `resource_server_url` the exact URL clients connect to.
@@ -120,7 +120,7 @@ Clients now ask for both scopes, and the server still accepts a token with only 
 
 The SDK puts `scopes_supported` in the Protected Resource Metadata, and in the `WWW-Authenticate` header of a 401 or 403 as `scope="notes:read notes:write"`.
 
-The SDK doesn't add `required_scopes` to your list, so include them yourself. And keep the list short: clients ask for **every** scope in it.
+The SDK doesn't add `required_scopes` to your list, so include the scopes a client must request to get a token that your server accepts. And keep the list short: clients ask for **every** scope in it.
 
 !!! tip
     The same scope can have a different name in each list. With Microsoft Entra, a client asks for
