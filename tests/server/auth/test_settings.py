@@ -3,11 +3,12 @@ from collections.abc import Callable
 
 import httpx2
 import pytest
+from inline_snapshot import snapshot
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.applications import Starlette
 
 from mcp.client.auth.utils import extract_scope_from_www_auth
-from mcp.server import MCPServer
+from mcp.server import MCPServer, Server
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.shared.exceptions import MCPDeprecationWarning
@@ -136,3 +137,13 @@ async def test_challenges_name_scopes_supported_and_only_a_403_falls_back_to_the
     assert (missing.status_code, extract_scope_from_www_auth(missing)) == (401, on_401)
     assert (rejected.status_code, extract_scope_from_www_auth(rejected)) == (401, on_401)
     assert (insufficient.status_code, extract_scope_from_www_auth(insufficient)) == (403, on_403)
+
+
+def test_the_low_level_app_requires_a_verifier_or_a_provider_with_auth_settings():
+    """SDK-defined: as with `MCPServer`, auth settings need a verifier or a provider."""
+    auth = AuthSettings(issuer_url=ISSUER, resource_server_url=None)
+    with pytest.raises(ValueError) as exc_info:
+        Server("rs").streamable_http_app(auth=auth)
+    assert str(exc_info.value) == snapshot(
+        "Must specify either auth_server_provider or token_verifier when auth is enabled"
+    )

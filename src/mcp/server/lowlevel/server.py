@@ -57,7 +57,7 @@ from typing_extensions import TypeVar, deprecated
 from mcp.server._otel import OpenTelemetryMiddleware
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAuthMiddleware
-from mcp.server.auth.provider import OAuthAuthorizationServerProvider, TokenVerifier
+from mcp.server.auth.provider import OAuthAuthorizationServerProvider, ProviderTokenVerifier, TokenVerifier
 from mcp.server.auth.routes import build_resource_metadata_url, create_auth_routes, create_protected_resource_routes
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint, validate_cache_hints
@@ -749,7 +749,11 @@ class Server(Generic[LifespanResultT]):
         custom_starlette_routes: list[Route] | None = None,
         debug: bool = False,
     ) -> Starlette:
-        """Return an instance of the StreamableHTTP server app."""
+        """Return an instance of the StreamableHTTP server app.
+
+        `auth` requires a `token_verifier` or an `auth_server_provider`. Without a verifier,
+        the provider verifies tokens.
+        """
         # Auto-enable DNS rebinding protection for localhost (IPv4 and IPv6)
         if transport_security is None and host in ("127.0.0.1", "localhost", "::1"):
             transport_security = TransportSecuritySettings(
@@ -785,19 +789,21 @@ class Server(Generic[LifespanResultT]):
         if auth:
             required_scopes = auth.required_scopes or []
             scopes_supported = auth.scopes_supported
+            if token_verifier is None and auth_server_provider is not None:
+                token_verifier = ProviderTokenVerifier(auth_server_provider)
+            if token_verifier is None:
+                raise ValueError("Must specify either auth_server_provider or token_verifier when auth is enabled")
 
-            # Add auth middleware if token verifier is available
-            if token_verifier:
-                middleware = [
-                    Middleware(
-                        AuthenticationMiddleware,
-                        backend=BearerAuthBackend(
-                            token_verifier,
-                            resource_server_url=auth.resource_server_url if auth.validate_token_resource else None,
-                        ),
+            middleware = [
+                Middleware(
+                    AuthenticationMiddleware,
+                    backend=BearerAuthBackend(
+                        token_verifier,
+                        resource_server_url=auth.resource_server_url if auth.validate_token_resource else None,
                     ),
-                    Middleware(AuthContextMiddleware),
-                ]
+                ),
+                Middleware(AuthContextMiddleware),
+            ]
 
             # Add auth endpoints if auth server provider is configured
             if auth_server_provider:
@@ -813,7 +819,7 @@ class Server(Generic[LifespanResultT]):
                 )
 
         # Set up routes with or without auth
-        if token_verifier:
+        if token_verifier is not None:
             # Determine resource metadata URL
             resource_metadata_url = None
             if auth and auth.resource_server_url:  # pragma: no branch

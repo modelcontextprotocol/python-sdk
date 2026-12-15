@@ -2,7 +2,7 @@
 
 Co-hosts the SDK's authorization-server routes, protected-resource metadata route, and the
 bearer-gated MCP endpoint on one Starlette app via `Server.streamable_http_app(auth=...,
-token_verifier=..., auth_server_provider=...)`, drives that app through the streaming bridge
+auth_server_provider=...)`, drives that app through the streaming bridge
 on a single `httpx2.AsyncClient` carrying `auth=OAuthClientProvider(...)`, and completes the
 authorize redirect headlessly by GETing the URL through the same bridge and parsing the code
 from the 302 `Location`. The whole authorization-code flow runs in one event loop with no
@@ -24,7 +24,8 @@ from mcp.client.auth import OAuthClientProvider
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
-from mcp.server.auth.provider import AccessToken, ProviderTokenVerifier
+from mcp.server.auth.provider import AccessToken
+from mcp.server.auth.routes import create_auth_routes, create_protected_resource_routes
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 from tests.interaction._connect import BASE_URL, NO_DNS_REBINDING_PROTECTION
@@ -463,13 +464,30 @@ async def connect_with_oauth(
         )
     )
 
-    app: ASGIApp = server.streamable_http_app(
-        json_response=json_response,
-        auth=settings,
-        token_verifier=ProviderTokenVerifier(provider) if verify_tokens else None,
-        auth_server_provider=provider,
-        transport_security=NO_DNS_REBINDING_PROTECTION,
-    )
+    if verify_tokens:
+        app: ASGIApp = server.streamable_http_app(
+            json_response=json_response,
+            auth=settings,
+            auth_server_provider=provider,
+            transport_security=NO_DNS_REBINDING_PROTECTION,
+        )
+    else:
+        assert settings.resource_server_url is not None
+        app = server.streamable_http_app(
+            json_response=json_response,
+            transport_security=NO_DNS_REBINDING_PROTECTION,
+            custom_starlette_routes=[
+                *create_auth_routes(
+                    provider,
+                    settings.issuer_url,
+                    client_registration_options=settings.client_registration_options,
+                    revocation_options=settings.revocation_options,
+                ),
+                *create_protected_resource_routes(
+                    settings.resource_server_url, [settings.issuer_url], settings.required_scopes
+                ),
+            ],
+        )
     if app_shim is not None:
         app = app_shim(app)
 
