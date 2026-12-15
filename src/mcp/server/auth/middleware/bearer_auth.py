@@ -113,7 +113,7 @@ class RequireAuthMiddleware:
             required_scopes: List of scopes that the token must have
             resource_metadata_url: Optional protected resource metadata URL for WWW-Authenticate header
             scopes_supported: Scopes that the WWW-Authenticate header tells clients to request.
-                With `None`, a 403 names `required_scopes` and a 401 names no scopes.
+                With `None`, the header lists `required_scopes` on a 403 and no scopes on a 401.
         """
         self.app = app
         self.required_scopes = required_scopes
@@ -151,8 +151,8 @@ class RequireAuthMiddleware:
         self, send: Send, status_code: int, error: str, description: str, *, error_in_header: bool
     ) -> None:
         """Send an authentication error response with WWW-Authenticate header."""
-        # Clients prefer the challenge's scopes to the metadata's, so naming `required_scopes` on a 401
-        # would narrow sign-in on a server whose own metadata route advertises more.
+        # Clients prefer the challenge's scopes to the metadata's, so sending `required_scopes` on a 401
+        # would make them request fewer scopes than a server's own metadata route may advertise.
         scopes = self.scopes_supported
         if scopes is None and status_code == 403:
             scopes = self.required_scopes

@@ -42,7 +42,7 @@ Everything else on this page is identical across all four. Headers, subprocesses
 Four read-only properties, populated the moment you enter the block:
 
 * `client.server_info`: the server's identity, or `None` for a 2026-era server that does not report one (python-sdk servers do by default). `server_info.name` here is `"Bookshop"`, `server_info.version` is whatever the server reports.
-* `client.server_capabilities`: what the server can do (`tools`, `resources`, `prompts`, `completions`, ...). A capability the server doesn't have is `None`. Capabilities the SDK doesn't model, such as MCP Events' `events`, are in `client.server_capabilities.model_extra`.
+* `client.server_capabilities`: what the server can do (`tools`, `resources`, `prompts`, `completions`, ...). A capability the server doesn't have is `None`. Capabilities that `ServerCapabilities` has no field for, such as `events` from MCP Events, are in `client.server_capabilities.model_extra`.
 * `client.protocol_version`: the protocol version the two sides agreed on. Here it is `"2026-07-28"`.
 * `client.instructions`: the server's `instructions=` string, or `None` if it didn't set one (see **[Server instructions](../servers/tools.md#server-instructions)**).
 
@@ -220,39 +220,39 @@ Set one with `read_timeout_seconds`:
 --8<-- "docs_src/client/tutorial008.py"
 ```
 
-* On the `Client`, it is how long each request waits for its answer. Here, `30` seconds.
+* On the `Client`, it is how long each request waits for its response. Here, `30` seconds.
 * On `call_tool`, it replaces that limit for one call. The search gets `120`.
 * When time runs out, the call raises `RequestTimeoutError` with a message like `Request 'tools/call' timed out`. The client is still usable.
 
-Progress updates don't restart the clock, so allow for the whole job.
+Progress notifications don't reset the timeout, so set it long enough for the whole call.
 
-The client also cancels the request, but the tool may finish anyway, so be careful about retrying one that changes something. **[Cancellation](../handlers/cancellation.md)** has the server's side.
+On a timeout the client also cancels the request, but the tool may finish anyway, so be careful about retrying one that changes something. **[Cancellation](../handlers/cancellation.md)** explains what happens on the server.
 
 !!! info
-    The HTTP client has a read timeout of its own, 300 seconds when you pass a URL. It measures
-    **silence**, so a server's keep-alives restart it. If your server can stay silent for longer,
+    The HTTP client has a read timeout of its own, 300 seconds when you pass a URL. It resets
+    whenever the server sends data, including keep-alives. If your server can go longer without sending anything,
     also raise `timeout=` on **[your own `httpx2.AsyncClient`](transports.md#bring-your-own-httpx2asyncclient)**.
 
-## Lost requests
+## Timeout, connection and session errors
 
 `RequestTimeoutError` is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
 
 * `RequestTimeoutError`: `read_timeout_seconds` ran out. You can keep using the client.
-* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the answer arrived. It can cover [network errors](#network-errors) too.
+* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the response arrived. You can opt in to getting it for other [network errors](#network-errors) too.
 * `SessionNotFoundError`: the server no longer has your session (only 2025-era HTTP connections have one), usually because it restarted or the session expired. Leave the `async with` block and connect with a new `Client`.
 
 All three are subclasses of `MCPError`, so catch them first.
 
-Go by the **class**, not by `error.code`. A server can use the same codes for its own errors, and those arrive as a plain `MCPError`.
+Check the exception's **class**, not `error.code`. A server can use the same codes for its own errors, and those arrive as a plain `MCPError`.
 
 !!! warning
-    No answer doesn't mean the tool didn't run. Only retry a call that is safe to repeat.
+    The tool may have run even if you got no response. Only retry a call that is safe to repeat.
 
 ### Network errors
 
 Over Streamable HTTP, a dropped or refused connection closes the **whole client**, unless the server had started streaming its response. `httpx2`'s own error comes out of the `async with` block in an `ExceptionGroup`, so catch it around the block with `except* httpx2.TransportError`.
 
-To fail only the call it hit, pass `survive_network_errors=True`:
+To make a network error fail only the affected call, pass `survive_network_errors=True`:
 
 ```python title="client.py" hl_lines="10 15"
 --8<-- "docs_src/client/tutorial009.py"
@@ -260,7 +260,7 @@ To fail only the call it hit, pass `survive_network_errors=True`:
 
 * The call raises `ConnectionClosedError`, with the `httpx2` error as its `__cause__`.
 * The client stays open. Other calls carry on, and you can make new ones.
-* Nothing is retried. If a callback's answer is lost, the server keeps waiting for it, so set a [timeout](#timeouts) too.
+* Nothing is retried. If the client fails to send the result of a [callback](callbacks.md), the server keeps waiting for it, so set a [timeout](#timeouts) too.
 * Failing to connect still raises from `async with`. Catch that with `except* ConnectionClosedError`.
 
 If you [build the transport yourself](transports.md#bring-your-own-httpx2asyncclient), pass the keyword to `streamable_http_client` instead.
@@ -281,7 +281,7 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt`, and `complete` round out the verbs.
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
 * A call has no time limit until you set `read_timeout_seconds`, on the `Client` or on one `call_tool`.
-* `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` tell a lost request from a server's own `MCPError`.
+* `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` are subclasses of `MCPError`, so catch them before `MCPError`.
 * `survive_network_errors=True` makes a network error fail one call instead of closing the client.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.

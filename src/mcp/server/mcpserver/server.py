@@ -132,7 +132,7 @@ class Settings(BaseModel, Generic[LifespanResultT]):
     warn_on_duplicate_prompts: bool
 
     dependencies: list[str]
-    """Packages that `mcp dev` and `mcp install` add to the server's environment. Deprecated, and removed in 3.0."""
+    """Packages that `mcp dev` and `mcp install` add to the server's environment. Deprecated: will be removed in 3.0."""
 
     lifespan: Callable[[MCPServer[LifespanResultT]], AbstractAsyncContextManager[LifespanResultT]] | None
     """An async context manager that will be called when the server is started."""
@@ -407,7 +407,7 @@ class MCPServer(Generic[LifespanResultT]):
         handler: RequestHandler = self._handle_call_tool
         if any(type(e).intercept_tool_call is not Extension.intercept_tool_call for e in self._extensions):
             handler = compose_tool_call_handler(self._extensions, handler)
-        # Outside the interceptors, so they see and return the tool's own shape on every protocol version.
+        # Outside the interceptors, so they see and return unwrapped results on every protocol version.
         handler = partial(self._call_and_wrap_for_legacy, handler)
         self._lowlevel_server.add_request_handler("tools/call", CallToolRequestParams, handler)
 

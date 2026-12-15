@@ -106,7 +106,7 @@ async def main() -> None:
         await second.call_tool("forecast", {"city": "Cairo"})
 ```
 
-If your clients need to come and go independently, give each one a task of its own:
+If you need to open and close clients independently, give each one a task of its own:
 
 ```python title="client.py" hl_lines="14-17 31-32 35"
 --8<-- "docs_src/troubleshooting/tutorial009.py"
@@ -313,7 +313,7 @@ There is no server bug to find. The HTTP response is a `404` whose body *is* JSO
 
 The fix is to reconnect: leave the `async with Client(...)` block and enter a new one, which negotiates a fresh session. For a long-lived client, that means catching `SessionNotFoundError` (imported from `mcp`) around your calls and reconnecting rather than retrying inside a dead session.
 
-The class is the same however the server words its `404`, so you may also see `SessionNotFoundError: Session terminated`.
+The message depends on the body of the server's `404` response, so you may also see `SessionNotFoundError: Session terminated`.
 
 If it happens *without* a restart and without the client having gone quiet that long, you are running more than one worker without sticky sessions: each worker holds its own session table, so a request routed to the wrong one lands here. **[Deploy & scale](run/deploy.md)** and **[Serving legacy clients](run/legacy-clients.md)** own that story and its two fixes (sticky routing, or `stateless_http=True`).
 
@@ -353,7 +353,7 @@ Serve it in place of the Weather server and call `book_table` from a client that
 }
 ```
 
-Pass `elicitation_callback=` to `Client(...)`. Registering the callback *is* the capability declaration, and it covers forms unless your `elicitation_capabilities=` says URLs only:
+Pass `elicitation_callback=` to `Client(...)`. Registering the callback *is* the capability declaration, and it includes form mode unless your `elicitation_capabilities=` declares only URL mode:
 
 ```python
 async def main() -> None:
@@ -380,7 +380,7 @@ You see this one from `ctx.elicit()` on a legacy connection, and on any connecti
 
 ## `MCPError: Elicitation mode 'url' not supported`
 
-The server asked in a mode that the client's `elicitation_capabilities=` leaves out. For a form, the message is `MCPError: Elicitation mode 'form' not supported`.
+The server sent an elicitation request in a mode that the client didn't declare in `elicitation_capabilities=`. For form mode, the message is `MCPError: Elicitation mode 'form' not supported`.
 
 If your callback can handle both modes, remove that argument. **[Client callbacks](client/callbacks.md#declare-only-one-elicitation-mode)** shows what it declares.
 

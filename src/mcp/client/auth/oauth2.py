@@ -441,7 +441,7 @@ class OAuthClientProvider(RedirectAwareAuth):
     async def _read_registration(
         self, response: httpx2.Response, asm_attempts: list[str]
     ) -> OAuthClientInformationFull:
-        """Parse a registration response, naming failed metadata discovery when that is the likelier fault."""
+        """Parse a registration response. If no metadata was found, add the discovery attempts to any error."""
         try:
             return await handle_registration_response(response)
         except OAuthRegistrationError as e:
@@ -531,7 +531,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         return token_url
 
     def _token_issuer(self) -> str:
-        """Who token requests go to right now. Without metadata, the default endpoint's URL is all that names it."""
+        """Return the authorization server's issuer, or the default token endpoint URL if there is no metadata."""
         metadata = self.context.oauth_metadata
         return str(metadata.issuer) if metadata else self._get_token_endpoint()
 
@@ -591,12 +591,13 @@ class OAuthClientProvider(RedirectAwareAuth):
         await self.context.storage.set_tokens(tokens)
 
     def _may_refresh(self) -> bool:
-        """Whether a refresh token is held and a refresh would take it back to its issuer, as the same client."""
+        """Whether there is a refresh token, and a refresh would send it to its issuer with the same client ID."""
         tokens, client_info = self.context.current_tokens, self.context.client_info
         if tokens is None or client_info is None or not self.context.can_refresh_token():
             return False
         if tokens.bound_issuer is None:
-            # Discovery drops an unbound refresh token; this serves applications that supply the metadata.
+            # Discovery discards refresh tokens without `bound_issuer`, so this case is for applications
+            # that set `oauth_metadata` themselves.
             return self.context.oauth_metadata is not None
         return tokens.bound_client_id == client_info.client_id and issuers_match(
             tokens.bound_issuer, self._token_issuer()
@@ -677,7 +678,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             # rediscovery cannot leak the old registration/token endpoints into the flow.
             self.context.oauth_metadata = None
 
-        # Nothing shows that an unbound refresh token came from the server being discovered.
+        # Without `bound_issuer`, the refresh token could be from a different authorization server.
         if (tokens := self.context.current_tokens) and tokens.bound_issuer is None:
             self.context.current_tokens = tokens.model_copy(update={"refresh_token": None})
 
@@ -736,19 +737,19 @@ class OAuthClientProvider(RedirectAwareAuth):
         if mcp_server_scope is None and self.context.oauth_metadata and self.context.oauth_metadata.scopes_supported:
             host = urlparse(self.context.server_url).hostname  # the rest of the URL may hold credentials
             warnings.warn(
-                f"The MCP server at {host} names no scopes, so the OAuth client is falling back to every scope the "
+                f"The MCP server at {host} lists no scopes, so the OAuth client is falling back to every scope the "
                 "authorization server lists. This fallback is deprecated and will be removed in 3.0; pass a "
                 "`select_scopes` callback that returns the scopes you need.",
                 MCPDeprecationWarning,
             )
 
     async def _apply_select_scopes(self, scope: str | None) -> str | None:
-        """Give the `select_scopes` callback, if there is one, the last word on `scope`."""
+        """Return the scopes that the `select_scopes` callback chooses, or `scope` if there is no callback."""
         if self._select_scopes_callback is None:
             return scope
         with waiting_on_a_person():
             selected = await self._select_scopes_callback(scope.split() if scope else [])
-        # Deduplicated: a step-up offers the callback its own earlier additions, which it may add again.
+        # Remove duplicates: on a step-up the callback receives the scopes it added earlier and may add them again.
         return " ".join(dict.fromkeys(selected)) or None
 
     def _step_up_declined(self, offered_scope: str | None) -> bool:
@@ -878,7 +879,8 @@ class OAuthClientProvider(RedirectAwareAuth):
                             self._initialized = False
 
                     # Step 3: Apply scope selection strategy
-                    # Checked first: leaving the flow below would keep a refused server's metadata for a refresh.
+                    # Check the issuer first. The check discards another issuer's metadata, which a later
+                    # refresh would use if the code below returned or raised before the check ran.
                     self._check_authorization_server()
                     self._warn_on_scope_fallback(response)
                     challenged_scope = get_client_metadata_scopes(
@@ -950,7 +952,7 @@ class OAuthClientProvider(RedirectAwareAuth):
                         await raise_if_retry_failed(token_response, retry_response)
                         token_response = retry_response
                     await self._handle_token_response(token_response)
-                    # Cancel any reload a failed refresh asked for: storage may not return the new tokens.
+                    # A failed refresh sets this to False, but reloading from storage now could lose the new tokens.
                     self._initialized = True
                 except Exception:
                     logger.exception("OAuth flow error")

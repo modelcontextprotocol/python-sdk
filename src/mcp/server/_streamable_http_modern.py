@@ -525,7 +525,7 @@ async def _serve_request(
     if mcp_param_rejection is not None:
         await _write_rejection(mcp_param_rejection, req.id, scope, receive, send)
         return
-    # A listing that was shielded or waiting on a thread returns normally even when cancelled.
+    # A `tools/list` handler that was shielded or waiting on a thread returns normally even when cancelled.
     await anyio.lowlevel.checkpoint_if_cancelled()
 
     connection = Connection.from_envelope(

@@ -49,7 +49,7 @@ The default is `"INFO"`.
 
 `logging.basicConfig()` never replaces handlers that already exist. If you configure logging yourself before creating the server, your configuration wins.
 
-To have the server leave logging alone, pass `log_level=None`. It skips `logging.basicConfig()`, and over HTTP `run()` skips uvicorn's logging setup too. The SDK's lines and uvicorn's then go to the handlers you configure, whether you do that before or after creating the server.
+To stop the server from configuring logging, pass `log_level=None`. It skips `logging.basicConfig()`, and over HTTP `run()` skips uvicorn's logging setup too. Log messages from the SDK and uvicorn then go to the handlers you configure, whether you do that before or after creating the server.
 
 You also don't need a `try`/`except` in every handler just to record failures. When a tool or resource function raises, the SDK logs it for you. **[Handling errors](../servers/handling-errors.md#any-other-exception)** explains what gets logged and at which level.
 

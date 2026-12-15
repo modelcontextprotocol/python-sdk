@@ -119,9 +119,9 @@ Maybe your client can show a form but has no way to open a URL. Say so with `eli
 --8<-- "docs_src/client_callbacks/tutorial005.py"
 ```
 
-Now the client declares `"elicitation": {"form": {}}`. For URLs only, use `url=UrlElicitationCapability()` in place of `form=`.
+Now the client declares `"elicitation": {"form": {}}`. To declare only URL mode, use `url=UrlElicitationCapability()` in place of `form=`.
 
-If a server asks in the other mode anyway, your callback doesn't run. The SDK refuses the request for you, with `-32602` (*invalid params*):
+If a server sends an elicitation request in a mode you didn't declare, your callback doesn't run. The SDK refuses the request for you, with `-32602` (*invalid params*):
 
 ```text
 MCPError: Elicitation mode 'url' not supported

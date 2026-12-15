@@ -365,7 +365,7 @@ params = CallToolRequestParams(
 
 If you relied on extra fields round-tripping through MCP types, move that data into `_meta`.
 
-`ClientCapabilities` and `ServerCapabilities` are exceptions: the spec defines them as an open set, so unknown top-level keys are kept in `model_extra` and sent on the wire.
+`ClientCapabilities` and `ServerCapabilities` are exceptions: the spec lets clients and servers define their own capabilities, so unknown top-level keys are kept in `model_extra` and sent on the wire.
 
 ### Resource URI type changed from `AnyUrl` to `str`
 
@@ -2651,7 +2651,7 @@ Validation runs when the result is serialized onto the wire, not when the model 
 
 ### Client validates inbound traffic against the protocol schema
 
-`ClientSession` now validates server requests, notifications, and results against the negotiated protocol version's schema before parsing them into `mcp.types` models. Spec-invalid server output that the previous monolith parse tolerated may now raise `pydantic.ValidationError` from `list_tools()`, `call_tool()`, and similar calls. `_meta` remains the sanctioned place for result extras. Capabilities are an open set, so unknown capability keys are kept.
+`ClientSession` now validates server requests, notifications, and results against the negotiated protocol version's schema before parsing them into `mcp.types` models. Spec-invalid server output that the previous monolith parse tolerated may now raise `pydantic.ValidationError` from `list_tools()`, `call_tool()`, and similar calls. `_meta` remains the sanctioned place for result extras. The spec allows custom capabilities, so unknown capability keys are kept.
 
 ### Unknown request methods now return `-32601` (Method not found)
 

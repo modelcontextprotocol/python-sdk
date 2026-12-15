@@ -36,7 +36,7 @@ class TransportSecuritySettings(BaseModel):
     """List of allowed Origin header values, compared case-insensitively.
 
     An entry such as `moz-extension://*` allows every origin with that scheme. `http://*` and `https://*`
-    are not wildcards: list websites by name.
+    are not wildcards: list each HTTP or HTTPS origin.
 
     Only applies when `enable_dns_rebinding_protection` and `validate_origin` are `True`.
     """

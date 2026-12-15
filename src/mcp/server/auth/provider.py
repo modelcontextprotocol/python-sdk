@@ -161,7 +161,7 @@ class OAuthAuthorizationServerProvider(Protocol, Generic[AuthorizationCodeT, Ref
         """Saves client information as part of registering it.
 
         `client_info.scope` decides which scopes the client may later request at `/authorize`, and
-        `None` allows none. To allow more or fewer than it registered with, set it before saving.
+        `None` allows none. To allow more or fewer scopes, change `client_info.scope` before saving.
 
         Implementors MAY raise NotImplementedError if dynamic client registration is
         disabled in ClientRegistrationOptions.

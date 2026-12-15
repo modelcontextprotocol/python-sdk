@@ -251,7 +251,7 @@ class FuncMetadata(BaseModel):
             return CallToolResult(content=unstructured_content)
 
         if not unstructured_content and result in ([], ()):
-            # One block per item would leave the model, which reads only `content`, with no answer.
+            # An empty list produces no content blocks, and the model reads only `content`.
             unstructured_content.append(TextContent(type="text", text="[]"))
 
         if self.wrap_output:

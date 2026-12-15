@@ -67,7 +67,7 @@ class StreamableHttpParameters(BaseModel):
     # Maximum bytes in one server-sent event. None disables the limit.
     max_sse_event_size: int | None = Field(default=DEFAULT_MAX_SSE_EVENT_SIZE, gt=0)
 
-    # Let a network error fail only the call it hit, with ConnectionClosedError.
+    # Keep the session open after a network error. The call that failed raises ConnectionClosedError.
     survive_network_errors: bool = False
 
 

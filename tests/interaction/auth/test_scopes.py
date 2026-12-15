@@ -345,7 +345,7 @@ async def test_falling_back_to_the_authorization_servers_scopes_warns_and_still_
 
     assert [str(warning.message) for warning in caught] == snapshot(
         [
-            "The MCP server at 127.0.0.1 names no scopes, so the OAuth client is falling back to every scope the "
+            "The MCP server at 127.0.0.1 lists no scopes, so the OAuth client is falling back to every scope the "
             "authorization server lists. This fallback is deprecated and will be removed in 3.0; pass a "
             "`select_scopes` callback that returns the scopes you need."
         ]

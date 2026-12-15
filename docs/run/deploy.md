@@ -23,9 +23,9 @@ Deployed behind a real hostname, that same default rejects **every request** unt
 
 * `allowed_hosts` entries must match exactly, apart from case: `"mcp.example.com"` matches a bare `Host` header and `"mcp.example.com:*"` matches any port. List both.
 * `allowed_origins` only matters for browsers, because nothing else sends `Origin`. It is the server-side twin of the CORS configuration in **[Add to an existing app](asgi.md)**.
-* A browser extension's origin can differ on every install, so `allowed_origins` also takes a whole scheme: `"moz-extension://*"` lets in every Firefox extension. This doesn't work for `http` or `https`. List websites by name.
-* Behind a reverse proxy that already controls the `Host` header, switching that check off is the honest configuration: replace `allowed_hosts=` with `validate_host=False`. `Origin` is still checked.
-* `validate_origin=False` switches off only the `Origin` check. The spec requires one, so it becomes your job: without it, any website can drive a server that has permissive CORS and no authentication.
+* A browser extension's origin can differ on every install, so `allowed_origins` also takes a whole scheme: `"moz-extension://*"` allows every Firefox extension. This doesn't work for `http` or `https`. List each website's origin, such as `"https://app.example.com"`.
+* Behind a reverse proxy that already controls the `Host` header, switch that check off: replace `allowed_hosts=` with `validate_host=False`. `Origin` is still checked.
+* `validate_origin=False` switches off only the `Origin` check. The spec requires servers to validate `Origin`, so you must then do it yourself. Otherwise any website can call the tools of a server that has permissive CORS and no authentication.
 * If something else already checks both headers, `enable_dns_rebinding_protection=False` switches off both.
 * Passing a non-localhost `host=` (for example `host="mcp.example.com"`) does **not** allowlist that hostname. It only stops the localhost default from arming the protection, which leaves every Host and Origin accepted. Say what you mean with `transport_security=` instead.
 

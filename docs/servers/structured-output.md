@@ -145,7 +145,7 @@ A `list[...]` isn't a JSON object either, so it gets the `{"result": ...}` wrapp
 
 Ask for a two-day forecast and `structured_content` is `{"result": [{...}, {...}]}`. `content` becomes **two** `TextContent` blocks, one per item: a list is flattened for the model rather than dumped as one string. An empty list becomes a single `[]` block, so the model still gets an answer.
 
-`tuple[...]`, `set[...]`, `frozenset[...]`, unions, and `Optional[...]` are wrapped the same way. A bare `list`, `tuple`, `set` or `frozenset` is text-only unless you pass `structured_output=True`. For a `list` or `tuple`, read **[Content blocks and media](#content-blocks-and-media)** first.
+`tuple[...]`, `set[...]`, `frozenset[...]`, unions, and `Optional[...]` are wrapped the same way. A bare `list`, `tuple`, `set` or `frozenset` gets no structured output unless you pass `structured_output=True`. For a `list` or `tuple`, read **[Content blocks and media](#content-blocks-and-media)** first.
 
 ## Dictionaries
 
@@ -166,7 +166,7 @@ Ask for a two-day forecast and `structured_content` is `{"result": [{...}, {...}
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-The keys must be `str`. A `dict[int, float]` can't be a JSON object, so it falls back to the `{"result": ...}` wrapper. A bare `dict` says nothing about its keys or values, so it is text-only. To get a schema, write `dict[str, Any]`, or pass `structured_output=True` to have it read that way.
+The keys must be `str`. A `dict[int, float]` can't be a JSON object, so it falls back to the `{"result": ...}` wrapper. A bare `dict` says nothing about its keys or values, so it gets no structured output. To get a schema, write `dict[str, Any]`, or pass `structured_output=True`, which treats `dict` as `dict[str, Any]`.
 
 Dictionary results use Pydantic's `TypeAdapter` for validation and serialization. If you inspect a tool's `FuncMetadata.output_model`, it holds the dictionary type annotation itself.
 
@@ -238,7 +238,7 @@ The opposite, `structured_output=True`, turns the automatic detection into a req
 
 Content blocks and media (`TextContent`, `EmbeddedResource`, `Image`, `Audio` and friends, on their own, as the items of a `list`, `tuple` or `Sequence`, or as the arms of a union) are opted out for you: they are for the model to read, so auto-detection derives no schema from them (**[Images, audio & icons](media.md)** covers `Image` and `Audio`). `structured_output=True` still forces one for the content-block classes.
 
-A bare `list` or `tuple` is opted out too. Nothing in the annotation says its items aren't blocks, and a schema would send any image it holds twice: once as a block for the model, and again as base64 in `structured_content`. Write the item type (`list[str]`, `tuple[int, ...]`) to get a schema, or pass `structured_output=True` to wrap it as a list of anything. The forced wrapper still has to serialize every item as JSON, so an `Image` or `Audio` in it makes the call fail. Only a bare `list` or `tuple` as the whole annotation is opted out: `list | None` is wrapped like any other union.
+A bare `list` or `tuple` is opted out too, because its items could be content blocks. With an output schema, the SDK would send each image twice: once as a block for the model, and again as base64 in `structured_content`. Write the item type (`list[str]`, `tuple[int, ...]`) to get a schema, or pass `structured_output=True` to allow items of any type. The SDK then has to serialize every item as JSON, so an `Image` or `Audio` item makes the call fail. Only a bare `list` or `tuple` as the whole annotation is opted out: `list | None` is wrapped like any other union.
 
 ## A class without type hints
 
