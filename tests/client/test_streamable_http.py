@@ -1261,3 +1261,73 @@ Redirect to http://backend.lan:8000/mcp/ not followed: it would downgrade this H
 The server is likely behind a TLS-terminating proxy whose forwarded headers it does not trust,
 often combined with a trailing-slash difference. Try https://backend.lan:8000/mcp/ instead, or fix the proxy settings.\
 """)
+
+
+@pytest.mark.anyio
+async def test_reconnection_error_preserves_updated_last_event_id() -> None:
+    seen_ids: list[str | None] = []
+
+    class _FailingAfterEventStream(httpx2.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield (
+                b"id: evt-2\nretry: 0\n"
+                b'data: {"jsonrpc":"2.0","method":"notifications/progress",'
+                b'"params":{"progressToken":1,"progress":1}}\n\n'
+            )
+            raise httpx2.ReadError("simulated mid-stream disconnect")
+
+        async def aclose(self) -> None:
+            pass
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return httpx2.Response(
+                200, content=b"id: evt-1\nretry: 0\n\n", headers={"content-type": "text/event-stream"}
+            )
+        seen_ids.append(request.headers.get("last-event-id"))
+        if len(seen_ids) == 1:
+            return httpx2.Response(
+                200, stream=_FailingAfterEventStream(), headers={"content-type": "text/event-stream"}
+            )
+        return httpx2.Response(
+            200,
+            content=b'data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n',
+            headers={"content-type": "text/event-stream"},
+        )
+
+    with anyio.fail_after(5):
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
+            streamable_http_client("http://test/mcp", http_client=http) as (read, write),
+        ):
+            await write.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="tools/call", params={})))
+            await read.receive()
+            await read.receive()
+
+    assert seen_ids == ["evt-1", "evt-2"]
+
+
+@pytest.mark.anyio
+async def test_resumption_eof_without_response_resolves_request_with_error() -> None:
+    from mcp.shared.message import ClientMessageMetadata
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=b"", headers={"content-type": "text/event-stream"})
+
+    with anyio.fail_after(2):
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
+            streamable_http_client("http://test/mcp", http_client=http) as (read, write),
+        ):
+            await write.send(
+                SessionMessage(
+                    JSONRPCRequest(jsonrpc="2.0", id="resume-eof-1", method="tools/call", params={}),
+                    metadata=ClientMessageMetadata(resumption_token="evt-41"),
+                )
+            )
+            reply = await read.receive()
+
+    assert isinstance(reply, SessionMessage)
+    assert isinstance(reply.message, JSONRPCError)
+    assert reply.message.id == "resume-eof-1"
+    assert reply.message.error.code == CONNECTION_CLOSED
