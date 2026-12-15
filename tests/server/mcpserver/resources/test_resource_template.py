@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from mcp import Client
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError
-from mcp.server.mcpserver.resources import FunctionResource, ResourceTemplate
+from mcp.server.mcpserver.resources import BinaryResource, FunctionResource, ResourceTemplate, TextResource
 from mcp.server.mcpserver.resources.templates import (
     DEFAULT_RESOURCE_SECURITY,
     ResourceSecurity,
@@ -464,6 +464,42 @@ class TestResourceTemplateMetadata:
         assert resource.meta == metadata
         assert resource.meta["category"] == "inventory"
         assert resource.meta["cacheable"] is True
+
+
+@pytest.mark.anyio
+async def test_template_preserves_returned_resource_mime_type_and_meta() -> None:
+    """A template can supply a different MIME type and metadata for each URI (#3874)."""
+    mcp = MCPServer()
+    meta = {"source": "camera"}
+
+    @mcp.resource("bin://{name}", mime_type="application/octet-stream", meta={"source": "default"})
+    def image(name: str) -> BinaryResource:
+        return BinaryResource(uri=f"bin://{name}", data=b"\x89PNG", mime_type="image/png", meta=meta)
+
+    async with Client(mcp) as client:
+        result = await client.read_resource("bin://cat.png")
+
+    (item,) = result.contents
+    assert item.mime_type == "image/png"
+    assert item.meta == meta
+
+
+@pytest.mark.anyio
+async def test_returned_resource_inherits_omitted_mime_type_and_meta_from_template() -> None:
+    """Resource defaults must not override the SDK's template declarations."""
+    mcp = MCPServer()
+    meta = {"source": "docs"}
+
+    @mcp.resource("docs://{name}", mime_type="text/markdown", meta=meta)
+    def document(name: str) -> TextResource:
+        return TextResource(uri=f"docs://{name}", text=f"# {name}")
+
+    async with Client(mcp) as client:
+        result = await client.read_resource("docs://intro")
+
+    (item,) = result.contents
+    assert item.mime_type == "text/markdown"
+    assert item.meta == meta
 
 
 @pytest.mark.anyio

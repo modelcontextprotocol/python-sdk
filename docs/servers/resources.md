@@ -116,7 +116,9 @@ You're not limited to `str`. Give each resource a `mime_type` and return whateve
 
 * `placeholder_cover` returns `bytes`, so the client gets a `BlobResourceContents` instead of a `TextResourceContents`, with your bytes base64-encoded in its `blob` field.
 
-The same rule applies to anything else JSON-serialisable: a list, a Pydantic model, a dataclass. If it isn't a `str` and isn't `bytes`, it becomes JSON.
+A template function can also return a `Resource`, such as a `BinaryResource`. The SDK reads its content and uses the `mime_type` and `meta` you set on it. Omitted fields inherit the template's values.
+
+Other JSON-serialisable values, such as lists, Pydantic models and dataclasses, become JSON text.
 
 `mime_type` is yours to declare, and it defaults to `text/plain`. The SDK never inspects what you return to guess it, so a `dict` resource you don't label is still advertised as plain text.
 

@@ -59,7 +59,7 @@ class BinaryResource(Resource):
 
     async def read(self) -> bytes:
         """Read the binary content."""
-        return self.data  # pragma: no cover
+        return self.data
 
 
 class FunctionResource(Resource):
@@ -93,7 +93,7 @@ class FunctionResource(Resource):
                 "static resources cannot return InputRequiredResult; only resource "
                 "template functions participate in the multi-round-trip flow"
             )
-        if isinstance(result, Resource):  # pragma: no cover
+        if isinstance(result, Resource):
             return await result.read()
         elif isinstance(result, bytes):
             return result

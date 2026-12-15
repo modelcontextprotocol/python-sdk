@@ -235,6 +235,14 @@ class ResourceTemplate(BaseModel):
             if isinstance(result, InputRequiredResult):
                 return result
 
+            mime_type = self.mime_type
+            meta = self.meta
+            if isinstance(result, Resource):
+                if "mime_type" in result.model_fields_set:
+                    mime_type = result.mime_type
+                if result.meta is not None:
+                    meta = result.meta
+
             # Async because `FunctionResource.read()` waits for a worker thread to call a sync function.
             async def get_result() -> Any:
                 return result
@@ -244,10 +252,10 @@ class ResourceTemplate(BaseModel):
                 name=self.name,
                 title=self.title,
                 description=self.description,
-                mime_type=self.mime_type,
+                mime_type=mime_type,
                 icons=self.icons,
                 annotations=self.annotations,
-                meta=self.meta,
+                meta=meta,
                 fn=get_result,
             )
         except (ResourceError, MCPError):
