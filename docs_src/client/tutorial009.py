@@ -12,7 +12,7 @@ async def search(client: Client, query: str) -> None:
 
 
 async def main() -> None:
-    async with Client("http://localhost:8000/mcp", survive_network_errors=True) as client:
+    async with Client("http://localhost:8000/mcp", keep_open_on_network_error=True) as client:
         await search(client, "dune")
         await search(client, "emma")
 

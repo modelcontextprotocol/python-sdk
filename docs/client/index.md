@@ -252,7 +252,7 @@ Check the exception's **class**, not `error.code`. A server can use the same cod
 
 Over Streamable HTTP, a dropped or refused connection closes the **whole client**, unless the server had started streaming its response. `httpx2`'s own error comes out of the `async with` block in an `ExceptionGroup`, so catch it around the block with `except* httpx2.TransportError`.
 
-To make a network error fail only the affected call, pass `survive_network_errors=True`:
+To make a network error fail only the affected call, pass `keep_open_on_network_error=True`:
 
 ```python title="client.py" hl_lines="10 15"
 --8<-- "docs_src/client/tutorial009.py"
@@ -282,6 +282,6 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
 * A call has no time limit until you set `read_timeout_seconds`, on the `Client` or on one `call_tool`.
 * `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` are subclasses of `MCPError`, so catch them before `MCPError`.
-* `survive_network_errors=True` makes a network error fail one call instead of closing the client.
+* `keep_open_on_network_error=True` makes a network error fail one call instead of closing the client.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.
