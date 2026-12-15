@@ -3171,7 +3171,7 @@ REQUIREMENTS: dict[str, Requirement] = {
     ),
     "hosting:resume:event-ids": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#resumability-and-redelivery",
-        behavior="With an event store configured, every SSE event carries an id field.",
+        behavior="With an event store configured, every SSE event it stores carries an id field.",
         transports=("streamable-http",),
         removed_in="2026-07-28",
         note="removed in 2026-07-28 (SEP-2575); SSE event-id assignment for resumability dropped, no replacement.",
@@ -3203,6 +3203,16 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         removed_in="2026-07-28",
         note="removed in 2026-07-28 (SEP-2575); Last-Event-ID replay dropped, no replacement.",
+    ),
+    "hosting:resume:store-failure": Requirement(
+        source="sdk",
+        behavior=(
+            "A message the event store fails to store still reaches a connected client, without an event ID, "
+            "and the session keeps working."
+        ),
+        transports=("streamable-http",),
+        removed_in="2026-07-28",
+        note="removed in 2026-07-28 (SEP-2575); the event-store / resumability path is dropped, no replacement.",
     ),
     "hosting:resume:stream-scoped": Requirement(
         source=f"{SPEC_BASE_URL}/basic/transports#resumability-and-redelivery",
