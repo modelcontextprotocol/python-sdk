@@ -66,16 +66,18 @@ class ConnectionClosedError(MCPError):
     The peer may still have acted on the request. The code is `CONNECTION_CLOSED`;
     an error response from the peer with that code is a plain `MCPError`.
 
-    Over Streamable HTTP, by default, this only covers a response that had started streaming (SSE).
-    Any other network error raises `httpx2`'s own error out of the transport's context.
-    With `survive_network_errors=True` the request raises this instead, with that error as its `__cause__`.
+    Over Streamable HTTP, by default, a request only raises this if its response had started streaming (SSE).
+    For any other network error, the `async with` block raises the `httpx2` error in an `ExceptionGroup`.
+    With `survive_network_errors=True` the request raises `ConnectionClosedError` in both cases,
+    with any `httpx2` error as its `__cause__`.
     """
 
 
 class SessionNotFoundError(MCPError):
-    """Raised when a Streamable HTTP server answers a 2025-era request carrying a session ID with HTTP 404.
+    """Raised when a Streamable HTTP server returns HTTP 404 for a request that has a session ID.
 
     The server no longer has the session, so connect again to start a new one.
+    Only protocol versions before 2026-07-28 have sessions.
     The code and message vary from server to server.
     """
 

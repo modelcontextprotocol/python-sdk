@@ -155,7 +155,7 @@ async def stdio_client(
     async def stdout_reader() -> None:
         assert process.stdout, "Opened process is missing stdout"
 
-        # A strict decoder would end the stream at the first bad byte; escaped, it only fails its own line's parse.
+        # "strict" would end the stream at the first bad byte. With "surrogateescape", only that line fails to parse.
         errors = "surrogateescape" if server.encoding_error_handler == "strict" else server.encoding_error_handler
         stdout = TextReceiveStream(process.stdout, encoding=server.encoding, errors=errors)
         try:
@@ -247,7 +247,7 @@ def _parse_line(line: str) -> SessionMessage | Exception:
 
 
 def _undecodable_response_error(line: str) -> SessionMessage | None:
-    """Returns an error for the waiting request, if the rejected line is a valid response but for its text."""
+    """Returns an error for the waiting request, if `line` is a valid response apart from undecodable text."""
     # Only the id is needed, so discard what can make a string unparsable: JSON escapes and undecodable bytes.
     stripped = re.sub(r"\\.", "", line).encode(errors="replace")
     try:

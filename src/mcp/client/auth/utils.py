@@ -437,7 +437,7 @@ async def handle_token_response_scopes(
     try:
         content = await response.aread()
         token_response = OAuthToken.model_validate_json(content)
-        # The binding is the client's own record, never sourced from the wire.
+        # The client sets these fields itself, so ignore any values in the token response.
         token_response.bound_issuer = token_response.bound_client_id = None
         return token_response
     except ValidationError as e:  # pragma: no cover

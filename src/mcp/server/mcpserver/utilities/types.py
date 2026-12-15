@@ -75,7 +75,7 @@ class Audio:
         data: bytes | None = None,
         format: str | None = None,
     ):
-        # Empty bytes are a payload on their own, but yield to a path.
+        # `data=b""` is valid, but is ignored if `path` is also given.
         if not path and data is None:
             raise ValueError("Either path or data must be provided")
         if path and data:

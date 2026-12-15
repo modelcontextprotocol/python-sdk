@@ -200,7 +200,7 @@ class HttpResource(Resource):
             response.raise_for_status()
             if _default_file_encoding(self.mime_type) is not None:
                 return response.text
-            # The remaining types include text formats such as YAML, so the body decides.
+            # The remaining types include text formats such as YAML, so try decoding the body.
             try:
                 return response.content.decode(response.encoding or "utf-8")
             except UnicodeDecodeError:

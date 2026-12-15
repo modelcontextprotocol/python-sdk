@@ -130,7 +130,7 @@ class StreamableHTTPTransport:
         Args:
             url: The endpoint URL.
             max_sse_event_size: Maximum bytes in one SSE event. None disables the limit.
-            survive_network_errors: If True, a network error fails only the message it hit.
+            survive_network_errors: If True, the transport stays open after a network error.
         """
         if max_sse_event_size is not None and max_sse_event_size <= 0:
             raise ValueError("max_sse_event_size must be positive or None")
@@ -554,7 +554,7 @@ class StreamableHTTPTransport:
             )
 
     def _network_cause(self, exc: Exception) -> Exception | None:
-        """Return `exc` if a request whose stream it broke should raise from it.
+        """Return `exc` if it should be the `__cause__` of the request's `ConnectionClosedError`.
 
         Opt-in, because a cause also stops `mode="auto"` from falling back to `initialize`.
         """
@@ -793,7 +793,7 @@ class StreamableHTTPTransport:
         except Exception as exc:
             logger.warning(f"Session termination failed: {exc}")
 
-        # Raise what the shield held back: on asyncio, the rest of the transport's exit may not.
+        # Raise any pending cancellation now: on asyncio, the rest of the transport's cleanup may not raise it.
         await anyio.lowlevel.checkpoint_if_cancelled()
 
 
@@ -824,10 +824,10 @@ async def streamable_http_client(
             Inside an already cancelled scope the request is still sent, and is abandoned after 5 seconds.
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
             JSON responses are not affected.
-        survive_network_errors: If True, a network error (any `httpx2.RequestError`) fails only the
-            message it hit: a request raises `ConnectionClosedError` from it, and a notification or
-            response is logged and dropped. If False, it closes the transport, and a request's
-            error comes out of this context in an `ExceptionGroup`.
+        survive_network_errors: If True, the transport stays open after a network error (any
+            `httpx2.RequestError`). A failed request raises `ConnectionClosedError`, and a failed
+            notification or response is logged and dropped. If False, the transport closes, and the
+            `async with` block raises a failed request's error in an `ExceptionGroup`.
 
     Yields:
         Tuple containing:

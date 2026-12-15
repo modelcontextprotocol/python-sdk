@@ -29,7 +29,7 @@ The SDK has no opinion about what a valid token looks like. You tell it, by impl
 `AuthSettings` is the public face of your resource server:
 
 * `issuer_url`: the authorization server that issues your tokens.
-* `resource_server_url`: the public URL of this MCP endpoint. It names *which* resource a token is for, and it's where the discovery document lives.
+* `resource_server_url`: the public URL of this MCP endpoint. It identifies *which* resource a token is for, and the SDK builds the [Protected Resource Metadata](#discovery) URL from it.
 * `required_scopes`: every token must carry all of them.
 * `validate_token_resource`: refuse any token whose `AccessToken.resource` is not `resource_server_url`. Leaving it unset while `resource_server_url` is set warns (`MCPDeprecationWarning`) and behaves as `False`; 3.0 makes `True` the default for resource servers.
   * Turn it on when your authorization server binds tokens to the `resource` the client requested, which MCP clients always send. Keep `resource_server_url` the exact URL clients connect to.
@@ -67,7 +67,7 @@ You registered one tool. The second route is the SDK's.
 This document is how a client that has never heard of your server finds its way in: it reads `authorization_servers` and goes there for a token. You wrote none of it.
 
 !!! check
-    Call `/mcp` with no token and the request is stopped at the door:
+    Call `/mcp` with no token and the server rejects the request:
 
     ```text
     HTTP/1.1 401 Unauthorized
@@ -108,7 +108,7 @@ alice (scopes: notes:read)
 
 ## Optional scopes
 
-When a client signs in, it asks for the scopes in your discovery document. By default, those are your `required_scopes`.
+When a client signs in, it asks for the scopes in your Protected Resource Metadata. By default, those are your `required_scopes`.
 
 To advertise a scope without requiring it on every request, set **`scopes_supported`**:
 
@@ -116,16 +116,16 @@ To advertise a scope without requiring it on every request, set **`scopes_suppor
 --8<-- "docs_src/authorization/tutorial003.py"
 ```
 
-Clients now ask for both scopes, and a token with only `notes:read` still gets in. The SDK checks only `required_scopes`, so `add_note` checks for `notes:write` itself.
+Clients now ask for both scopes, and the server still accepts a token with only `notes:read`. The SDK checks only `required_scopes`, so `add_note` checks for `notes:write` itself.
 
-The list goes in the discovery document, and in the `WWW-Authenticate` header of a 401 or 403 as `scope="notes:read notes:write"`.
+The SDK puts `scopes_supported` in the Protected Resource Metadata, and in the `WWW-Authenticate` header of a 401 or 403 as `scope="notes:read notes:write"`.
 
-Your list replaces the default, so include the scopes a client needs to get in. And keep it short: clients ask for **all** of it.
+The SDK doesn't add `required_scopes` to your list, so include the scopes a client must request to get a token that your server accepts. And keep the list short: clients ask for **every** scope in it.
 
 !!! tip
-    The two lists don't have to overlap. With Microsoft Entra, a client asks for `api://<app-id>/read`
-    and gets a token that says `read`. Put the long name in `scopes_supported` and the short one in
-    `required_scopes`.
+    The same scope can have a different name in each list. With Microsoft Entra, a client asks for
+    `api://<app-id>/read` and gets a token with the scope `read`. Put the long name in
+    `scopes_supported` and the short one in `required_scopes`.
 
 ## The half the SDK doesn't do
 
@@ -142,8 +142,8 @@ To watch all three parties move, run `examples/servers/simple-auth/` from the SD
     **public client** and gets no secret. A client that leaves the method out gets
     `client_secret_post`, and a secret it has to send.
 
-    If you already use it and advertise a new scope, add it to the `scope` of each client your provider
-    has stored, or their sign-ins fail with `invalid_scope`. If you set
+    If you already use `auth_server_provider=` and advertise a new scope, add that scope to the `scope`
+    field of each client your provider has stored, or their sign-ins fail with `invalid_scope`. If you set
     `ClientRegistrationOptions.valid_scopes`, add it there too, or registration fails.
 
 An authorization server can also accept an enterprise identity provider's signed assertion in place of a user clicking through a consent screen, and the SDK supports both sides of that exchange. The grant, and the client that presents it, is **[Identity assertion](../client/identity-assertion.md)**.

@@ -90,7 +90,7 @@ class TokenHandler:
 
     def response(self, obj: TokenSuccessResponse | TokenErrorResponse):
         if isinstance(obj, TokenSuccessResponse):
-            # A provider may pass on tokens it obtained as a client; their binding is not for the wire.
+            # A provider may return tokens it obtained as an OAuth client. Don't send their client-only fields.
             obj = obj.model_copy(update={"bound_issuer": None, "bound_client_id": None})
 
         status_code = 200

@@ -25,8 +25,8 @@ Done. The server now advertises `io.modelcontextprotocol/ui` under
     Extensions are fixed at construction. There is no `add_extension` to call later:
     a server's capability map should not change while clients are connected to it.
 
-The capability map rides `server/discover` on **2026-07-28** connections and the
-`initialize` result on legacy ones. A client that doesn't know an extension ignores
+The server sends `capabilities.extensions` in the `server/discover` result on **2026-07-28**
+connections and in the `initialize` result on legacy ones. A client that doesn't know an extension ignores
 it. Design for that: an extension *augments* a server, it must not be the only way
 the server is usable.
 
@@ -211,9 +211,9 @@ if __name__ == "__main__":
     anyio.run(main)
 ```
 
-`client.extension(Skills)` returns the type produced by `Skills.bind(session)`. Your own
-extension can define the same hook. The client raises `ValueError` when the type was not
-registered and `RuntimeError` when it is not connected.
+`client.extension(Skills)` calls the extension's `bind(session)` method and returns the result.
+Your own extension can define `bind` too. You get a `ValueError` if you didn't pass the
+extension in `extensions=`, and a `RuntimeError` if the client isn't connected.
 
 To advertise an identifier with **no** client-side behaviour (the server gates on
 the capability, the client does nothing, as in the search client above), use

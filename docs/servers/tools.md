@@ -31,7 +31,7 @@ From those type hints the SDK generates a JSON Schema and sends it to the client
 }
 ```
 
-Both arguments are in `required` because neither has a default. You'll fix that in a moment. There are no `title` keys: the ones Pydantic would derive from the class and field names only repeat them. A title you set yourself with `Field(title=...)` is kept.
+Both arguments are in `required` because neither has a default. You'll fix that in a moment. There are no `title` keys: the SDK removes the titles Pydantic generates, because they only repeat the class and field names. A title you set yourself with `Field(title=...)` is kept.
 
 There is no `$schema` key either: MCP treats a schema without one as **JSON Schema 2020-12**, which is what Pydantic generates, so there is nothing to choose until you write schemas by hand on the **[low-level Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)**.
 
@@ -180,13 +180,13 @@ A docstring describes one tool. To tell the model how your tools work **together
 --8<-- "docs_src/tools/tutorial006.py"
 ```
 
-The client receives that string when it connects, as `client.instructions`. The **host** (the application the user is talking to) can then put it in front of the model, usually in the system prompt.
+The client receives that string when it connects, as `client.instructions`. The **host** (the application the user is talking to) can then give it to the model, usually in the system prompt.
 
-Write what no single description can say: which tool comes first, when to pick one over another, a limit they all share. Keep it short, and don't repeat your docstrings.
+Use `instructions` for guidance that involves several tools: which to call first, when to pick one over another, a limit they all share. Keep it short, and don't repeat your docstrings.
 
 !!! warning
     Instructions are advice. A host can leave them out, a model can ignore them, and nothing stops
-    a client from calling `reserve_book` first. If a rule has to hold, check it in the tool.
+    a client from calling `reserve_book` first. To enforce a rule, check it in the tool.
 
 ## Recap
 

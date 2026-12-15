@@ -298,7 +298,7 @@ class Client:
     _: KW_ONLY
 
     raise_exceptions: bool = False
-    """Surface the real error when an in-process server's request handler fails. Meant for tests.
+    """Show the original exception when an in-process server's request handler fails. Meant for tests.
 
     Has no effect unless `server` is a `Server` or `MCPServer` instance. With `True`, an unexpected
     exception that escapes a request handler is chained as the `__cause__` of the `MCPError` the
@@ -391,10 +391,10 @@ class Client:
     derived)."""
 
     survive_network_errors: bool = False
-    """When `server` is a URL, let a network error fail only the call it hit.
+    """When `server` is a URL, keep the client open after a network error.
 
-    That call raises `ConnectionClosedError` and the client stays open. By default the error
-    closes the client and comes out of the `async with` block in an `ExceptionGroup`.
+    The call that failed raises `ConnectionClosedError`. By default the client closes instead,
+    and the `async with` block raises an `ExceptionGroup` that contains the network error.
 
     Setting this with a `Transport` raises `ValueError`: pass it to `streamable_http_client` instead."""
 

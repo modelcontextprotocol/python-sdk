@@ -274,8 +274,8 @@ class DirectDispatcher:
                 try:
                     return await self._on_request(dctx, method, params)
                 except (ConnectionClosedError, RequestTimeoutError, SessionNotFoundError) as e:
-                    # These describe a request the handler made. To our caller
-                    # they are the peer's answer, as they would be over a wire.
+                    # These come from a request the handler made, not from our caller's request,
+                    # so the caller gets a plain `MCPError`, as it would over a transport.
                     raise MCPError.from_error_data(e.error) from e
                 except MCPError:
                     raise

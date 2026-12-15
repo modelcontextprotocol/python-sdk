@@ -91,9 +91,9 @@ When your application calls a server on behalf of many users, give each user the
 
 Alice's requests carry her token and Bob's carry his. Each new `Client` costs a few extra requests, so keep it open while that user has calls to make.
 
-* Here `async with` goes on the **pool**, not on each `httpx2.AsyncClient`. Exiting one of those closes everyone's connections, including calls in progress.
+* Here `async with` goes on the **pool**, not on each `httpx2.AsyncClient`. Closing any `httpx2.AsyncClient` closes the shared pool, which interrupts every user's calls.
 * `verify=`, `proxy=` and `limits=` go on the pool. With `transport=`, `httpx2` ignores `HTTP_PROXY` and `HTTPS_PROXY`, so pass `proxy=` yourself if you need one.
-* A pre-2026 server can hold a connection open for every connected `Client`, so the example lifts the default limit of 100.
+* A pre-2026 server can hold a connection open for every connected `Client`, so the example removes the pool's default limit of 100 connections.
 
 !!! warning
     Don't swap tokens on one shared `Client`. It has one **[cache](caching.md)**, and the cache
@@ -101,7 +101,7 @@ Alice's requests carry her token and Bob's carry his. Each new `Client` costs a 
 
 ### Per-request headers
 
-For a header that follows the work you're doing, like a correlation ID, keep the value in a `ContextVar` and add it from a **request hook**:
+For a header whose value changes between calls, like a correlation ID, keep the value in a `ContextVar` and add it from a **request hook**:
 
 ```python title="client.py" hl_lines="9 12-14 18 24"
 --8<-- "docs_src/client_transports/tutorial007.py"
@@ -167,7 +167,7 @@ If a result contains bytes that aren't valid UTF-8, you get the replacement char
     A server that needs an API key won't find it there. Pass it explicitly with `env=`; those
     variables are merged on top of the allow-list. That is what `BOOKSHOP_API_KEY` is doing above.
 
-On Windows, the allow-list holds system variables such as `PATH`, `SYSTEMROOT` and `PROGRAMDATA`. Names ignore case there, so a `Path` in `env=` replaces the whole inherited `PATH`.
+On Windows, the allow-list holds system variables such as `PATH`, `SYSTEMROOT` and `PROGRAMDATA`. Windows variable names are case-insensitive, so a `Path` in `env=` replaces the whole inherited `PATH`.
 
 ## In memory
 
@@ -202,7 +202,7 @@ A **transport** is any async context manager that yields a `(read, write)` pair 
 * `Client("http://.../mcp")` (a URL) connects over Streamable HTTP, the production transport.
 * Headers, auth, proxies and timeouts belong on an `httpx2.AsyncClient` you pass to `streamable_http_client(url, http_client=...)`. There is no `headers=` keyword.
 * Use `streamable_http_client(url, max_sse_event_size=...)` to change the byte limit for each SSE event.
-* Each user gets their own `Client`, and they can share a connection pool. A header like a correlation ID comes from a request hook.
+* Each user gets their own `Client`, and they can share a connection pool. Use an `httpx2` request hook to set per-request headers.
 * Redirects are followed only within the URL's own origin (a trailing-slash `307`/`308`), plus `http`→`https` on the same host. Anything else fails with `Redirect to … not followed`; configure the final URL.
 * stdio is `Client(StdioServerParameters(...))`. Wrap it in `stdio_client(...)` yourself only to redirect the child's stderr.
 * The subprocess gets an allow-listed environment, not yours; `env=` adds to it.
