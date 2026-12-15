@@ -3639,7 +3639,7 @@ REQUIREMENTS: dict[str, Requirement] = {
     "client-transport:http:network-error": Requirement(
         source="issue:#915",
         behavior=(
-            "A network error closes the client by default. With survive_network_errors it fails only the "
+            "A network error closes the client by default. With keep_open_on_network_error it fails only the "
             "message it hit, which is not sent again, and a request raises ConnectionClosedError from it."
         ),
         transports=("streamable-http",),

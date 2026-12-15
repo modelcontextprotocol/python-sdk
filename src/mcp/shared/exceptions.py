@@ -68,7 +68,7 @@ class ConnectionClosedError(MCPError):
 
     Over Streamable HTTP, by default, a request only raises this if its response had started streaming (SSE).
     For any other network error, the `async with` block raises the `httpx2` error in an `ExceptionGroup`.
-    With `survive_network_errors=True` the request raises `ConnectionClosedError` in both cases,
+    With `keep_open_on_network_error=True` the request raises `ConnectionClosedError` in both cases,
     with any `httpx2` error as its `__cause__`.
     """
 

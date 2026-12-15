@@ -408,8 +408,10 @@ async def test_a_response_stream_that_cannot_be_resumed_raises_connection_closed
             )
 
 
-def _surviving_client(http: httpx2.AsyncClient, mode: str) -> Client:
-    return Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http, survive_network_errors=True), mode=mode)
+def _keep_open_client(http: httpx2.AsyncClient, mode: str) -> Client:
+    return Client(
+        streamable_http_client(f"{BASE_URL}/mcp", http_client=http, keep_open_on_network_error=True), mode=mode
+    )
 
 
 @requirement("client-transport:http:network-error")
@@ -430,7 +432,7 @@ async def test_by_default_a_network_error_comes_out_of_the_client_block() -> Non
 
 @requirement("client-transport:http:network-error")
 @pytest.mark.parametrize("mode", ["legacy", "auto"])
-async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) -> None:
+async def test_keep_open_on_network_error_fails_one_call_and_leaves_the_others_running(mode: str) -> None:
     """SDK-defined: that call raises from the `httpx2` error with no retry, and another call in flight completes."""
     dropped: list[httpx2.Request] = []
     started = anyio.Event()
@@ -463,7 +465,7 @@ async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) ->
     with anyio.fail_after(5):
         async with (
             mounted_app(server, on_request=drop) as (http, _),
-            _surviving_client(http, mode) as client,
+            _keep_open_client(http, mode) as client,
             anyio.create_task_group() as tg,
         ):
             tg.start_soon(lose_a_call, client)
@@ -472,7 +474,7 @@ async def test_a_survived_network_error_fails_only_the_call_it_hit(mode: str) ->
 
 
 @requirement("client-transport:http:network-error")
-async def test_a_response_body_that_cannot_be_decoded_is_survived() -> None:
+async def test_a_response_body_that_cannot_be_decoded_leaves_the_client_open() -> None:
     """SDK-defined: `DecodingError` counts as a network error, though it is not a `TransportError`."""
 
     async def mislabel(response: httpx2.Response) -> None:
@@ -482,7 +484,7 @@ async def test_a_response_body_that_cannot_be_decoded_is_survived() -> None:
     with anyio.fail_after(5):
         async with (
             mounted_app(_tooled_server(), json_response=True, on_response=mislabel) as (http, _),
-            _surviving_client(http, "auto") as client,
+            _keep_open_client(http, "auto") as client,
         ):
             with pytest.raises(ConnectionClosedError) as exc_info:
                 await client.call_tool("echo", {"text": "hi"})
@@ -491,7 +493,7 @@ async def test_a_response_body_that_cannot_be_decoded_is_survived() -> None:
 
 
 @requirement("client-transport:http:network-error")
-async def test_a_network_error_while_resuming_a_request_is_survived() -> None:
+async def test_a_network_error_while_resuming_a_request_leaves_the_client_open() -> None:
     """SDK-defined: a resumed request is a GET, and fails like a POST. Only the session takes a resumption token."""
     reset = httpx2.ReadError("reset")
 
@@ -502,7 +504,7 @@ async def test_a_network_error_while_resuming_a_request_is_survived() -> None:
     with anyio.fail_after(5):
         async with (
             mounted_app(_tooled_server(), on_request=drop) as (http, _),
-            _surviving_client(http, "legacy") as client,
+            _keep_open_client(http, "legacy") as client,
         ):
             with pytest.raises(ConnectionClosedError) as exc_info:
                 await client.session.send_request(
@@ -513,7 +515,7 @@ async def test_a_network_error_while_resuming_a_request_is_survived() -> None:
 
 
 @requirement("client-transport:http:network-error")
-async def test_network_errors_that_no_caller_is_waiting_for_are_survived() -> None:
+async def test_network_errors_that_no_caller_is_waiting_for_leave_the_client_open() -> None:
     """SDK-defined: the caller gives up, then its cancellation notification and its POST both fail."""
     caller = anyio.CancelScope()
     notification_failed = anyio.Event()
@@ -536,7 +538,7 @@ async def test_network_errors_that_no_caller_is_waiting_for_are_survived() -> No
     with anyio.fail_after(5):
         async with (
             mounted_app(_tooled_server(), on_request=black_hole) as (http, _),
-            _surviving_client(http, "legacy") as client,
+            _keep_open_client(http, "legacy") as client,
             anyio.create_task_group() as tg,
         ):
             tg.start_soon(abandoned_call, client)
@@ -545,7 +547,7 @@ async def test_network_errors_that_no_caller_is_waiting_for_are_survived() -> No
 
 
 @requirement("client-transport:http:network-error")
-async def test_a_survived_network_error_on_the_discover_probe_does_not_fall_back_to_initialize() -> None:
+async def test_a_network_error_on_the_discover_probe_does_not_fall_back_to_initialize() -> None:
     """SDK-defined: connecting fails, where falling back would downgrade a 2026 server over one lost request."""
     methods: list[str] = []
 
@@ -556,7 +558,7 @@ async def test_a_survived_network_error_on_the_discover_probe_does_not_fall_back
     with anyio.fail_after(5):
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(refuse)) as http:
             with pytest.RaisesGroup(ConnectionClosedError, flatten_subgroups=True):  # pragma: no branch
-                async with _surviving_client(http, "auto"):
+                async with _keep_open_client(http, "auto"):
                     raise NotImplementedError
 
     assert methods == ["server/discover"]
@@ -599,14 +601,14 @@ async def test_a_call_whose_response_stream_is_lost_raises_from_the_last_network
     store = None if resumption == "unsupported" else SequencedEventStore()
     app = mounted_app(_tooled_server(), event_store=store, retry_interval=0, on_request=fail_resume, on_response=cut)
     with anyio.fail_after(5):
-        async with app as (http, _), _surviving_client(http, "legacy") as client:
+        async with app as (http, _), _keep_open_client(http, "legacy") as client:
             with pytest.raises(ConnectionClosedError) as exc_info:
                 await client.list_tools()
             assert exc_info.value.__cause__ is (refused if resumption == "unreachable" else reset)
 
 
 @requirement("client-transport:http:network-error")
-async def test_a_lost_discover_stream_fails_the_connect_only_with_survive_network_errors() -> None:
+async def test_a_lost_discover_stream_fails_the_connect_only_with_keep_open_on_network_error() -> None:
     """SDK-defined: the setting treats it like any lost probe, and the default falls back to `initialize`."""
 
     async def cut(response: httpx2.Response) -> None:
@@ -620,7 +622,7 @@ async def test_a_lost_discover_stream_fails_the_connect_only_with_survive_networ
             async with Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http)) as client:
                 assert client.protocol_version == "2025-11-25"
             with pytest.RaisesGroup(ConnectionClosedError, flatten_subgroups=True):  # pragma: no branch
-                async with _surviving_client(http, "auto"):
+                async with _keep_open_client(http, "auto"):
                     raise NotImplementedError
 
 

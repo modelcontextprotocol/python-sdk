@@ -390,7 +390,7 @@ class Client:
     `store` requires `target_id` when the server is not a URL (no identity can be
     derived)."""
 
-    survive_network_errors: bool = False
+    keep_open_on_network_error: bool = False
     """When `server` is a URL, keep the client open after a network error.
 
     The call that failed raises `ConnectionClosedError`. By default the client closes instead,
@@ -426,14 +426,14 @@ class Client:
         if isinstance(srv, Server):
             self._connect = _connect_inproc(srv)
         elif isinstance(srv, str):
-            transport = streamable_http_client(srv, survive_network_errors=self.survive_network_errors)
+            transport = streamable_http_client(srv, keep_open_on_network_error=self.keep_open_on_network_error)
             self._connect = _connect_transport(transport)
         elif isinstance(srv, StdioServerParameters):
             self._connect = _connect_transport(stdio_client(srv))
         else:
-            if self.survive_network_errors:
+            if self.keep_open_on_network_error:
                 raise ValueError(
-                    "survive_network_errors cannot be applied to an existing transport; "
+                    "keep_open_on_network_error cannot be applied to an existing transport; "
                     "pass it to streamable_http_client() instead"
                 )
             self._connect = _connect_transport(srv)

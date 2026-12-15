@@ -123,20 +123,20 @@ class StreamableHTTPTransport:
         url: str,
         *,
         max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
-        survive_network_errors: bool = False,
+        keep_open_on_network_error: bool = False,
     ) -> None:
         """Initialize the StreamableHTTP transport.
 
         Args:
             url: The endpoint URL.
             max_sse_event_size: Maximum bytes in one SSE event. None disables the limit.
-            survive_network_errors: If True, the transport stays open after a network error.
+            keep_open_on_network_error: If True, the transport stays open after a network error.
         """
         if max_sse_event_size is not None and max_sse_event_size <= 0:
             raise ValueError("max_sse_event_size must be positive or None")
         self.url = url
         self.max_sse_event_size = max_sse_event_size
-        self._survive_network_errors = survive_network_errors
+        self._keep_open_on_network_error = keep_open_on_network_error
         self.session_id: str | None = None
         # Captured from each stamped message's metadata, synchronously in the
         # post_writer loop so the cache always reflects wire order (a POST task's
@@ -558,7 +558,7 @@ class StreamableHTTPTransport:
 
         Opt-in, because a cause also stops `mode="auto"` from falling back to `initialize`.
         """
-        return exc if self._survive_network_errors and isinstance(exc, httpx2.RequestError) else None
+        return exc if self._keep_open_on_network_error and isinstance(exc, httpx2.RequestError) else None
 
     async def _report_network_error(self, ctx: RequestContext, exc: httpx2.RequestError) -> None:
         """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
@@ -732,7 +732,7 @@ class StreamableHTTPTransport:
                             else:
                                 await self._handle_post_request(ctx)
                         except httpx2.RequestError as exc:
-                            if not self._survive_network_errors:
+                            if not self._keep_open_on_network_error:
                                 raise
                             await self._report_network_error(ctx, exc)
 
@@ -804,7 +804,7 @@ async def streamable_http_client(
     http_client: httpx2.AsyncClient | None = None,
     terminate_on_close: bool = True,
     max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
-    survive_network_errors: bool = False,
+    keep_open_on_network_error: bool = False,
 ) -> AsyncGenerator[TransportStreams, None]:
     """Client transport for StreamableHTTP.
 
@@ -824,7 +824,7 @@ async def streamable_http_client(
             Inside an already cancelled scope the request is still sent, and is abandoned after 5 seconds.
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
             JSON responses are not affected.
-        survive_network_errors: If True, the transport stays open after a network error (any
+        keep_open_on_network_error: If True, the transport stays open after a network error (any
             `httpx2.RequestError`). A failed request raises `ConnectionClosedError`, and a failed
             notification or response is logged and dropped. If False, the transport closes, and the
             `async with` block raises a failed request's error in an `ExceptionGroup`.
@@ -846,7 +846,7 @@ async def streamable_http_client(
         client = create_mcp_http_client()
 
     transport = StreamableHTTPTransport(
-        url, max_sse_event_size=max_sse_event_size, survive_network_errors=survive_network_errors
+        url, max_sse_event_size=max_sse_event_size, keep_open_on_network_error=keep_open_on_network_error
     )
 
     logger.debug(f"Connecting to StreamableHTTP endpoint: {url}")

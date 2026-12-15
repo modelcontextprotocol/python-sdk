@@ -225,12 +225,13 @@ async def test_the_second_search_succeeds_after_a_network_error_fails_the_first(
     )
 
 
-def test_survive_network_errors_is_refused_on_a_client_given_a_transport() -> None:
+def test_keep_open_on_network_error_is_refused_on_a_client_given_a_transport() -> None:
     """The `### Network errors` section: with your own transport, the keyword goes on the transport."""
     with pytest.raises(ValueError) as exc_info:
-        Client(streamable_http_client("http://localhost:8000/mcp"), survive_network_errors=True)
+        Client(streamable_http_client("http://localhost:8000/mcp"), keep_open_on_network_error=True)
     assert str(exc_info.value) == snapshot(
-        "survive_network_errors cannot be applied to an existing transport; pass it to streamable_http_client() instead"
+        "keep_open_on_network_error cannot be applied to an existing transport; "
+        "pass it to streamable_http_client() instead"
     )
 
 

@@ -68,7 +68,7 @@ class StreamableHttpParameters(BaseModel):
     max_sse_event_size: int | None = Field(default=DEFAULT_MAX_SSE_EVENT_SIZE, gt=0)
 
     # Keep the session open after a network error. The call that failed raises ConnectionClosedError.
-    survive_network_errors: bool = False
+    keep_open_on_network_error: bool = False
 
 
 ServerParameters: TypeAlias = StdioServerParameters | SseServerParameters | StreamableHttpParameters
@@ -343,7 +343,7 @@ class ClientSessionGroup:
                     http_client=httpx_client,
                     terminate_on_close=server_params.terminate_on_close,
                     max_sse_event_size=server_params.max_sse_event_size,
-                    survive_network_errors=server_params.survive_network_errors,
+                    keep_open_on_network_error=server_params.keep_open_on_network_error,
                 )
                 read, write = await session_stack.enter_async_context(client)
 

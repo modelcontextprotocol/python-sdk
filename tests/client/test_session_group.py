@@ -477,11 +477,11 @@ async def test_timing_out_the_handshake_raises_timeout_error_and_leaves_the_grou
 
 
 @pytest.mark.anyio
-async def test_survive_network_errors_keeps_a_grouped_server_connected_after_a_lost_call() -> None:
+async def test_keep_open_on_network_error_keeps_a_grouped_server_connected_after_a_lost_call() -> None:
     """SDK-defined: the setting on `StreamableHttpParameters` reaches that server's transport."""
     with anyio.fail_after(5):
         async with http_group("tools/call", refuse) as group:
-            params = StreamableHttpParameters(url=FLAKY.url, survive_network_errors=True)
+            params = StreamableHttpParameters(url=FLAKY.url, keep_open_on_network_error=True)
             session = await group.connect_to_server(params)
             with pytest.raises(ConnectionClosedError):
                 await group.call_tool("echo", {"text": "hi"})
