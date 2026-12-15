@@ -3,52 +3,48 @@
 Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
 
 `Skills` is an opt-in `ClientExtension` for talking
-to a skills catalog server. Register it with `Client(extensions=[Skills()])`,
-then call `client.extension(Skills)` for the SEP-2640 verbs — `list_skills`, `get_skill`,
-and `read_directory` — tied to that connection:
+to a server that serves skills. Register it with `Client(extensions=[Skills()])`,
+then call `client.extension(Skills)` to get a `SkillsClient` for that connection:
 
     async with Client("http://localhost:8000/mcp", extensions=[Skills()]) as client:
         result = await client.extension(Skills).list_skills()
         for skill in result.skills:
             print(skill.uri, skill.frontmatter["description"])
-
-`client.extension(Skills)` returns a `SkillsClient`. Its catalog verbs — `list_skills`,
-`get_skill`, and `read_directory` — check that the server advertises the
-extension and validate its response; `list_skills` and `read_directory` follow
-`nextCursor` to completion, so one call returns every page's results.
 """
 
 from __future__ import annotations
 
+import base64
+from dataclasses import dataclass, field
 from typing import TypeVar
 
-from mcp_types import RequestParamsMeta, Resource
+from mcp_types import ReadResourceResult, RequestParamsMeta, Resource, TextResourceContents
 
 from mcp.client.client import Client
 from mcp.client.extension import ClientExtension
-from mcp.client.session import ClientSession
+from mcp.extensions.skills._verification import SkillVerificationError, resolve_file, verify_file
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
-    GetSkillParams,
-    GetSkillRequest,
+    GET_SKILL,
+    LIST_SKILLS,
+    READ_RESOURCE_DIRECTORY,
+    GetSkillRequestParams,
     GetSkillResult,
-    ListSkillsParams,
-    ListSkillsRequest,
+    ListSkillsRequestParams,
     ListSkillsResult,
-    ReadDirectoryParams,
-    ReadDirectoryRequest,
-    ReadDirectoryResult,
+    ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult,
     Skill,
     validate_directory_result,
 )
 
-__all__ = ["Skills", "SkillsClient"]
+__all__ = ["SkillFile", "SkillVerificationError", "Skills", "SkillsClient", "verify_file"]
 
-_PageT = TypeVar("_PageT", ListSkillsResult, ReadDirectoryResult)
+_PageT = TypeVar("_PageT", ListSkillsResult, ReadResourceDirectoryResult)
 
 
 def _merge_pages(pages: list[_PageT], **entries: list[Skill] | list[Resource]) -> _PageT:
-    """The first page, holding `entries` and no more cacheable than any of `pages`."""
+    """Copy the first page with `entries`, the shortest `ttl_ms`, and a private `cache_scope` if any page has one."""
     merged = pages[0].model_copy(update={**entries, "next_cursor": None})
     # Assign a hint only where pages disagree, so one the server never sent stays out of `model_fields_set`.
     for page in pages[1:]:
@@ -59,42 +55,70 @@ def _merge_pages(pages: list[_PageT], **entries: list[Skill] | list[Resource]) -
     return merged
 
 
+@dataclass(frozen=True, kw_only=True)
+class SkillFile:
+    """One of a skill's files, as returned by `SkillsClient.read_file`."""
+
+    uri: str
+    """The file's resource URI."""
+    content: bytes = field(repr=False)
+    """The file's bytes, whether the server sent text or a blob."""
+    mime_type: str | None = None
+    """The MIME type the server sent. It is not verified."""
+
+    @property
+    def text(self) -> str:
+        """The content as UTF-8 text, without any byte order mark.
+
+        Raises:
+            UnicodeDecodeError: If the file is not UTF-8.
+        """
+        return self.content.decode("utf-8-sig")
+
+
+def _decode_file(uri: str, result: ReadResourceResult) -> SkillFile:
+    try:
+        [item] = [item for item in result.contents if item.uri == uri]
+        content = item.text.encode("utf-8") if isinstance(item, TextResourceContents) else base64.b64decode(item.blob)
+    except ValueError as exc:
+        raise SkillVerificationError(f"server did not return exactly one valid text or blob item for {uri!r}") from exc
+    return SkillFile(uri=uri, content=content, mime_type=item.mime_type)
+
+
 class Skills(ClientExtension):
-    """The client-side Skills extension: register, then access its typed verbs.
+    """The client-side Skills extension.
 
     Provisional: may change in a 2.x minor release.
 
     Pass an instance to `Client(extensions=[Skills()])` — this advertises
     `io.modelcontextprotocol/skills` under the client's capabilities — and call
-    `client.extension(Skills)` once connected for a `SkillsClient` handle.
+    `client.extension(Skills)` once connected to get a `SkillsClient`.
     """
 
     identifier = EXTENSION_ID
 
     def bind(self, client: Client) -> SkillsClient:
-        """Return the Skills API for `client`."""
-        return SkillsClient(client.session)
+        """Return a `SkillsClient` for `client`."""
+        return SkillsClient(client)
 
 
 class SkillsClient:
-    """The SEP-2640 verbs bound to one connected session.
+    """Lists a connected server's skills and reads their files.
 
     Provisional: may change in a 2.x minor release.
 
-    Obtain it from `client.extension(Skills)`. The catalog verbs — `list_skills`,
-    `get_skill`, and `read_directory` — check that the server advertises the
+    Obtain it from `client.extension(Skills)`. `list_skills`,
+    `get_skill`, and `read_directory` check that the server advertises the
     extension and validate its response against the SEP-2640 conformance rules
-    before returning; `list_skills` and `read_directory` also follow
-    `nextCursor` to completion. Read a skill's files with the ordinary
-    `Client.read_resource` method.
+    before returning; `list_skills` and `read_directory` also fetch every page.
+    `read_file` downloads one of a skill's files and verifies it.
     """
 
-    def __init__(self, session: ClientSession) -> None:
-        self._session = session
+    def __init__(self, client: Client) -> None:
+        self._client = client
 
     def _require_extension(self, *, directory_read: bool = False) -> None:
-        capabilities = self._session.server_capabilities
-        settings = (capabilities.extensions or {}).get(EXTENSION_ID) if capabilities else None
+        settings = (self._client.server_capabilities.extensions or {}).get(EXTENSION_ID)
         if settings is None:
             raise ValueError(f"server does not advertise the {EXTENSION_ID!r} extension")
         if directory_read and not settings.get("directoryRead"):
@@ -103,10 +127,10 @@ class SkillsClient:
     async def list_skills(
         self, *, cursor: str | None = None, meta: RequestParamsMeta | None = None
     ) -> ListSkillsResult:
-        """Call `skills/list`, following `nextCursor` to completion, and validate the result.
+        """Fetch and validate every page of `skills/list`.
 
-        A skill a changing catalog surfaces on more than one page is returned once, in the order
-        first seen. The result has the first page's `meta` and the strictest cache hints of any page.
+        If a skill appears on more than one page, only its first entry is kept. The result has the first
+        page's `meta` and the shortest `ttl_ms`. Its `cache_scope` is `"private"` if any page's is.
 
         Raises:
             ValueError: If the server doesn't advertise the Skills extension, its response is not
@@ -119,11 +143,7 @@ class SkillsClient:
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
         while True:
-            # `send_request` parses each page into `ListSkillsResult`, whose validators reject a
-            # non-conformant skill or a duplicate URI — no separate conformance call is needed.
-            page = await self._session.send_request(
-                ListSkillsRequest(params=ListSkillsParams(cursor=cursor, _meta=meta)), ListSkillsResult
-            )
+            page = await self._client.request(LIST_SKILLS, ListSkillsRequestParams(cursor=cursor, _meta=meta))
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
             if page.next_cursor is not None and page.next_cursor in seen_cursors:
                 raise ValueError(f"server repeated skills/list pagination cursor {page.next_cursor!r}")
@@ -152,22 +172,48 @@ class SkillsClient:
                 for a URI it does not serve.
         """
         self._require_extension()
-        # Parsing `GetSkillResult` validates the skill's own conformance; the requested-URI match
-        # is the one rule the skill body can't carry, so it stays an explicit check here.
-        result = await self._session.send_request(
-            GetSkillRequest(params=GetSkillParams(uri=uri, _meta=meta)), GetSkillResult
-        )
+        # Parsing `GetSkillResult` validates the skill, but can't check that it is the one requested.
+        result = await self._client.request(GET_SKILL, GetSkillRequestParams(uri=uri, _meta=meta))
         if result.skill.uri != uri:
             raise ValueError(f"server returned skill {result.skill.uri!r} for requested {uri!r}")
         return result
 
+    async def read_file(
+        self,
+        skill: Skill,
+        path: str = "SKILL.md",
+        *,
+        allow_dynamic: bool = False,
+        meta: RequestParamsMeta | None = None,
+    ) -> SkillFile:
+        """Download one of a skill's files and verify it against the skill's entry.
+
+        Reading `SKILL.md` needs the `mcp[skills]` extra.
+
+        Args:
+            skill: The entry this server returned from `list_skills` or `get_skill`.
+            path: The file's path within the skill, a link to it from `SKILL.md`, or its full URI.
+            allow_dynamic: Accept a `"dynamic"` skill, whose files have no size or digest to check.
+            meta: Additional metadata for the request.
+
+        Raises:
+            SkillVerificationError: If the entry doesn't list the file, or the file doesn't match it.
+            MCPError: If the server returns an error response.
+        """
+        uri = resolve_file(skill, path, allow_dynamic=allow_dynamic)
+        # A cached response could be older than the entry, and would then fail verification.
+        result = await self._client.read_resource(uri, meta=meta, cache_mode="bypass")
+        file = _decode_file(uri, result)
+        verify_file(skill, path, file.content, allow_dynamic=allow_dynamic)
+        return file
+
     async def read_directory(
         self, uri: str, *, cursor: str | None = None, meta: RequestParamsMeta | None = None
-    ) -> ReadDirectoryResult:
-        """Call `resources/directory/read` for `uri`, following `nextCursor` to completion.
+    ) -> ReadResourceDirectoryResult:
+        """Fetch every page of `resources/directory/read` for `uri`.
 
-        A child a changing directory surfaces on more than one page is returned once, in the order
-        first seen. The result has the first page's `meta` and the strictest cache hints of any page.
+        If a resource appears on more than one page, only the first is kept. The result has the first
+        page's `meta` and the shortest `ttl_ms`. Its `cache_scope` is `"private"` if any page's is.
 
         Raises:
             ValueError: If the server doesn't advertise the `directoryRead` setting, its response
@@ -175,15 +221,13 @@ class SkillsClient:
             MCPError: If the server returns an error response.
         """
         self._require_extension(directory_read=True)
-        pages: list[ReadDirectoryResult] = []
+        pages: list[ReadResourceDirectoryResult] = []
         resources: list[Resource] = []
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
         while True:
-            page = await self._session.send_request(
-                ReadDirectoryRequest(params=ReadDirectoryParams(uri=uri, cursor=cursor, _meta=meta)),
-                ReadDirectoryResult,
-            )
+            params = ReadResourceDirectoryRequestParams(uri=uri, cursor=cursor, _meta=meta)
+            page = await self._client.request(READ_RESOURCE_DIRECTORY, params)
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
             if page.next_cursor is not None and page.next_cursor in seen_cursors:
                 raise ValueError(f"server repeated resources/directory/read pagination cursor {page.next_cursor!r}")

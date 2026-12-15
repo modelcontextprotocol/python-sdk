@@ -9,90 +9,125 @@ methods (`skills/list`, `skills/get`) plus one optional one
 (`resources/directory/read`). See
 https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640.
 
-This module provides the protocol-level plumbing only: request/response
-handling, SEP-2640 conformance validation, and capability advertisement. It
-does not discover, read, or hash skills from a filesystem — a server author
-supplies handlers that answer `skills/list`/`skills/get`/`resources/directory/read`
-however their catalog is stored, and serves the underlying `skill://` file
-content through the server's ordinary resource-registration APIs
-(`MCPServer.add_resource`, or an `@mcp.resource(...)` template).
+To serve a directory of skills:
 
-    async def list_skills(ctx, params):
-        return ListSkillsResult(skills=[...])
-
-    async def get_skill(ctx, params):
-        if params.uri != "skill://git-workflow/SKILL.md":
-            raise MCPError(code=INVALID_PARAMS, message="unknown skill")
-        return GetSkillResult(skill=...)
-
-    mcp = MCPServer("catalog", extensions=[Skills(list_skills=list_skills, get_skill=get_skill)])
+    mcp = MCPServer("Bookshop", extensions=[Skills(Path(__file__).parent / "skills")])
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, TypeVar
+import base64
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, TypeVar, overload
+from urllib.parse import unquote
 
-from mcp_types import CacheableResult
+from mcp_types import (
+    BlobResourceContents,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    Resource,
+    TextResourceContents,
+)
 from mcp_types.jsonrpc import INTERNAL_ERROR, INVALID_PARAMS
-from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import ValidationError
 
+from mcp.extensions.skills.catalog import SkillCatalog, SkillSource
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
-    METHOD_GET,
-    METHOD_LIST,
-    METHOD_READ_DIRECTORY,
-    GetSkillParams,
+    GET_SKILL,
+    LIST_SKILLS,
+    READ_RESOURCE_DIRECTORY,
+    GetSkillRequestParams,
     GetSkillResult,
-    ListSkillsParams,
+    ListSkillsRequestParams,
     ListSkillsResult,
-    ReadDirectoryParams,
-    ReadDirectoryResult,
+    ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult,
     parse_directory_uri,
     skill_name_from_uri,
     validate_directory_result,
 )
-from mcp.server.context import HandlerResult, ServerRequestContext
-from mcp.server.extension import Extension, MethodBinding
+from mcp.server.context import ServerRequestContext
+from mcp.server.extension import MethodBinding, ResourceBinding, ResourceProvider
+from mcp.server.mcpserver.resources import BinaryResource, TextResource
 from mcp.shared.exceptions import MCPError
 
 __all__ = ["Skills"]
 
-ListSkillsHandler = Callable[[ServerRequestContext[Any, Any], ListSkillsParams], Awaitable[ListSkillsResult]]
-GetSkillHandler = Callable[[ServerRequestContext[Any, Any], GetSkillParams], Awaitable[GetSkillResult]]
-ReadDirectoryHandler = Callable[[ServerRequestContext[Any, Any], ReadDirectoryParams], Awaitable[ReadDirectoryResult]]
-_ParamsT = TypeVar("_ParamsT")
-_ResultT = TypeVar("_ResultT", bound=CacheableResult)
+ListSkillsHandler = Callable[[ServerRequestContext[Any, Any], ListSkillsRequestParams], Awaitable[ListSkillsResult]]
+GetSkillHandler = Callable[[ServerRequestContext[Any, Any], GetSkillRequestParams], Awaitable[GetSkillResult]]
+ReadDirectoryHandler = Callable[
+    [ServerRequestContext[Any, Any], ReadResourceDirectoryRequestParams], Awaitable[ReadResourceDirectoryResult]
+]
+GetCatalog = Callable[[ServerRequestContext[Any, Any]], Awaitable[SkillCatalog]]
+_T = TypeVar("_T")
 
 _INVALID_RESULT = "Handler returned an invalid result"
 
 
-class Skills(Extension):
+class Skills(ResourceProvider):
     """The Skills extension: serve `skills/list`, `skills/get`, and directory reads.
 
+    Pass one or more directories to serve their skills and files. `Skills(*sources)` is short
+    for `Skills(SkillCatalog(*sources))`, so it takes the same sources and raises the same errors.
+
+    To choose the skills for each request, pass `get_catalog`, an async function that takes the
+    request context and returns a `SkillCatalog`. The server calls it for the three methods above,
+    for `resources/list`, and for `resources/read` of a `skill://` URI.
+
+    Or pass handlers, and register the files as resources yourself. In that case
     `list_skills` and `get_skill` are required; a server MUST answer both per
     SEP-2640, whether or not a skill appears in the listing. `read_directory`
     is optional — supplying it advertises the `directoryRead` capability
     setting and serves `resources/directory/read`; omitting it advertises
-    neither. Handlers run per request, so a catalog that changes over time
-    (or is too large to enumerate) can return a partial or empty listing.
+    neither. Handlers run on every request. `list_skills` may return a partial or
+    empty list, for example when there are too many skills to list.
 
-    Handler error contract: raise `MCPError` to return a specific error to the
+    In a handler, raise `MCPError` to return a specific error to the
     caller (e.g. `INVALID_PARAMS` from `get_skill` for a URI it doesn't serve).
-    A result that isn't SEP-2640 conformant is caught here and reported as
-    `INTERNAL_ERROR` — a server fault, not the caller's bad params.
+    If a handler's result doesn't conform to SEP-2640, the caller gets `INTERNAL_ERROR`.
     """
 
     identifier = EXTENSION_ID
 
+    @overload
+    def __init__(self, source: SkillSource, /, *sources: SkillSource) -> None: ...
+
+    @overload
+    def __init__(self, *, get_catalog: GetCatalog) -> None: ...
+
+    @overload
     def __init__(
         self,
         *,
         list_skills: ListSkillsHandler,
         get_skill: GetSkillHandler,
         read_directory: ReadDirectoryHandler | None = None,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *sources: SkillSource,
+        get_catalog: GetCatalog | None = None,
+        list_skills: ListSkillsHandler | None = None,
+        get_skill: GetSkillHandler | None = None,
+        read_directory: ReadDirectoryHandler | None = None,
     ) -> None:
+        if sum(map(bool, (sources, get_catalog, list_skills or get_skill or read_directory))) != 1:
+            raise TypeError("Skills() takes exactly one of: sources (such as a directory), get_catalog, or handlers")
+        # With `sources`, `resources()` registers the files.
+        # With `get_catalog`, `list_resources` and `read_resource` serve them.
+        self._get_catalog = get_catalog
+        self._resources: list[ResourceBinding] = []
+        if sources:
+            first, *rest = sources
+            catalog = first if isinstance(first, SkillCatalog) and not rest else SkillCatalog(*sources)
+            self._resources = [_resource_binding(catalog, uri) for uri in catalog.resources]
+            get_catalog = _always(catalog)
+        if get_catalog is not None:
+            handlers = _CatalogHandlers(get_catalog)
+            list_skills, get_skill, read_directory = handlers.list_skills, handlers.get_skill, handlers.read_directory
+        elif list_skills is None or get_skill is None:
+            raise TypeError("Skills() needs both list_skills and get_skill")
         self._list_skills = list_skills
         self._get_skill = get_skill
         self._read_directory = read_directory
@@ -100,57 +135,103 @@ class Skills(Extension):
     def settings(self) -> dict[str, Any]:
         return {"directoryRead": True} if self._read_directory is not None else {}
 
+    def resources(self) -> Sequence[ResourceBinding]:
+        return self._resources
+
     def methods(self) -> Sequence[MethodBinding]:
-        bindings = [
-            MethodBinding(METHOD_LIST, ListSkillsParams, self._handle_list),
-            MethodBinding(METHOD_GET, GetSkillParams, self._handle_get),
-        ]
+        bindings = [LIST_SKILLS.server_binding(self._list_skills), GET_SKILL.server_binding(self._handle_get)]
         if self._read_directory is not None:
-            bindings.append(MethodBinding(METHOD_READ_DIRECTORY, ReadDirectoryParams, self._handle_read_directory))
+            bindings.append(READ_RESOURCE_DIRECTORY.server_binding(self._handle_read_directory))
         return bindings
 
-    async def _handle_list(self, ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> HandlerResult:
-        result = await _checked(ListSkillsResult, self._list_skills, ctx, params)
-        return _finalize_cacheable(result, ctx.protocol_version)
+    async def list_resources(self, ctx: ServerRequestContext[Any, Any]) -> Sequence[Resource] | None:
+        if self._get_catalog is None:
+            return None
+        catalog = await self._get_catalog(ctx)
+        return list(catalog.resources.values())
 
-    async def _handle_get(self, ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> HandlerResult:
+    async def read_resource(
+        self, ctx: ServerRequestContext[Any, Any], params: ReadResourceRequestParams
+    ) -> ReadResourceResult | None:
+        if self._get_catalog is None or not params.uri.startswith("skill://"):
+            return None
+        catalog = await self._get_catalog(ctx)
+        if params.uri not in catalog.resources:
+            return None
+        return ReadResourceResult(contents=[_resource_contents(catalog, params.uri)])
+
+    async def _handle_get(self, ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
         _require_skill_md_uri(params.uri)
-        result = await _checked(GetSkillResult, self._get_skill, ctx, params)
+        result = await self._get_skill(ctx, params)
         if result.skill.uri != params.uri:
             raise MCPError(code=INTERNAL_ERROR, message=_INVALID_RESULT)
-        return _finalize_cacheable(result, ctx.protocol_version)
+        return result
 
     async def _handle_read_directory(
-        self, ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams
-    ) -> HandlerResult:
+        self, ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         assert self._read_directory is not None
         _require_directory_uri(params.uri)
-        result = await _checked(ReadDirectoryResult, self._read_directory, ctx, params)
+        result = await self._read_directory(ctx, params)
         try:
             validate_directory_result(params.uri, result)
         except ValueError:
             raise MCPError(code=INTERNAL_ERROR, message=_INVALID_RESULT) from None
-        return _finalize_cacheable(result, ctx.protocol_version)
+        return result
 
 
-async def _checked(
-    result_type: type[_ResultT],
-    handler: Callable[[ServerRequestContext[Any, Any], _ParamsT], Awaitable[_ResultT]],
-    ctx: ServerRequestContext[Any, Any],
-    params: _ParamsT,
-) -> _ResultT:
-    """Call a handler and re-validate its result, reporting a non-conformant one as `INTERNAL_ERROR`.
+class _CatalogHandlers:
+    def __init__(self, get_catalog: GetCatalog) -> None:
+        self._get_catalog = get_catalog
 
-    The result models validate on construction, so a handler that builds a bad one raises
-    `ValidationError` here: a server fault, not the framework's default Invalid params for a bad
-    request body. They also stay mutable, so the outbound payload is re-validated too.
-    """
-    try:
-        result = await handler(ctx, params)
-        result_type.model_validate(result.model_dump())
-    except ValidationError:
-        raise MCPError(code=INTERNAL_ERROR, message=_INVALID_RESULT) from None
-    return result
+    async def list_skills(
+        self, ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams
+    ) -> ListSkillsResult:
+        catalog = await self._get_catalog(ctx)
+        return ListSkillsResult(skills=list(catalog.skills.values()))
+
+    async def get_skill(self, ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
+        catalog = await self._get_catalog(ctx)
+        return GetSkillResult(skill=_lookup(catalog.skills, "skill", params.uri))
+
+    async def read_directory(
+        self, ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
+        catalog = await self._get_catalog(ctx)
+        return ReadResourceDirectoryResult(resources=list(_lookup(catalog.directories, "directory", params.uri)))
+
+
+def _always(catalog: SkillCatalog) -> GetCatalog:
+    async def get_catalog(ctx: ServerRequestContext[Any, Any]) -> SkillCatalog:
+        return catalog
+
+    return get_catalog
+
+
+def _file_content(catalog: SkillCatalog, uri: str) -> str | bytes:
+    return catalog.files[unquote(uri.removeprefix("skill://"))]
+
+
+def _resource_binding(catalog: SkillCatalog, uri: str) -> ResourceBinding:
+    content = _file_content(catalog, uri)
+    fields = catalog.resources[uri].model_dump(include={"uri", "name", "description", "mime_type"})
+    if isinstance(content, str):
+        return ResourceBinding(TextResource(text=content, **fields))
+    return ResourceBinding(BinaryResource(data=content, **fields))
+
+
+def _resource_contents(catalog: SkillCatalog, uri: str) -> TextResourceContents | BlobResourceContents:
+    content = _file_content(catalog, uri)
+    mime_type = catalog.resources[uri].mime_type
+    if isinstance(content, str):
+        return TextResourceContents(uri=uri, mime_type=mime_type, text=content)
+    return BlobResourceContents(uri=uri, mime_type=mime_type, blob=base64.b64encode(content).decode())
+
+
+def _lookup(items: Mapping[str, _T], kind: str, uri: str) -> _T:
+    if uri not in items:
+        raise MCPError(code=INVALID_PARAMS, message=f"Unknown {kind}: {uri}", data={"uri": uri})
+    return items[uri]
 
 
 def _require_skill_md_uri(uri: str) -> None:
@@ -165,19 +246,3 @@ def _require_directory_uri(uri: str) -> None:
         parse_directory_uri(uri)
     except ValueError as exc:
         raise MCPError(code=INVALID_PARAMS, message=str(exc)) from exc
-
-
-def _finalize_cacheable(result: CacheableResult, protocol_version: str) -> HandlerResult:
-    """Gate SEP-2549's `ttlMs`/`cacheScope` to protocol version 2026-07-28+.
-
-    `skills/list`, `skills/get` and `resources/directory/read` are extension methods, so — unlike a core spec
-    method — the runner's per-version surface sieve never runs on their results;
-    nothing else strips these fields for a legacy connection. `CacheableResult`
-    defaults to `cache_scope="private"`, keeping user-specific entries out of shared caches.
-    """
-    if protocol_version in MODERN_PROTOCOL_VERSIONS:
-        return result
-    dumped = result.model_dump(by_alias=True, mode="json", exclude_none=True)
-    dumped.pop("ttlMs", None)
-    dumped.pop("cacheScope", None)
-    return dumped

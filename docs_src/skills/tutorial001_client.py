@@ -2,17 +2,19 @@ import anyio
 
 from mcp import Client
 from mcp.extensions.skills.client import Skills
+from mcp.extensions.skills.types import Skill
+
+
+def system_prompt(skills: list[Skill]) -> str:
+    lines = ["The Bookshop MCP server has these skills. To use one, call read_skill with its URI."]
+    lines += [f"- {skill.name} ({skill.uri}): {skill.description}" for skill in skills]
+    return "\n".join(lines)
 
 
 async def main() -> None:
     async with Client("http://localhost:8000/mcp", extensions=[Skills()]) as client:
-        catalog = client.extension(Skills)
-        listing = await catalog.list_skills()
-        for skill in listing.skills:
-            print(skill.uri, skill.frontmatter["description"])
-
-        result = await catalog.get_skill("skill://git-workflow/SKILL.md")
-        print(result.skill.resources)
+        result = await client.extension(Skills).list_skills()
+        print(system_prompt(result.skills))
 
 
 if __name__ == "__main__":

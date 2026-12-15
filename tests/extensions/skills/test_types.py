@@ -12,10 +12,10 @@ from mcp_types import Resource
 from pydantic import ValidationError
 
 from mcp.extensions.skills.types import (
-    ListSkillsParams,
+    ListSkillsRequestParams,
     ListSkillsResult,
-    ReadDirectoryParams,
-    ReadDirectoryResult,
+    ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult,
     Skill,
     SkillResource,
     parse_directory_uri,
@@ -286,12 +286,12 @@ def test_list_result_accepts_an_empty_listing() -> None:
 @pytest.mark.parametrize(
     ("params_type", "payload"),
     [
-        (ListSkillsParams, {"_meta": {"progressToken": "t"}}),
-        (ReadDirectoryParams, {"uri": "skill://pdf/templates", "_meta": {"progressToken": "t"}}),
+        (ListSkillsRequestParams, {"_meta": {"progressToken": "t"}}),
+        (ReadResourceDirectoryRequestParams, {"uri": "skill://pdf/templates", "_meta": {"progressToken": "t"}}),
     ],
 )
 def test_request_meta_is_camelcase_on_the_wire_but_snakecase_to_a_handler(
-    params_type: type[ListSkillsParams] | type[ReadDirectoryParams], payload: dict[str, Any]
+    params_type: type[ListSkillsRequestParams] | type[ReadResourceDirectoryRequestParams], payload: dict[str, Any]
 ) -> None:
     """A caller's `_meta.progressToken` rides the wire camelCase (its JSON alias) yet is read back
     snake_case as `progress_token` once deserialized - two spellings, one value. This is what lets
@@ -310,7 +310,7 @@ def test_parse_directory_uri_rejects_malformed_uris(uri: str) -> None:
 
 
 def test_validate_directory_result_rejects_a_child_with_a_query_component() -> None:
-    result = ReadDirectoryResult(resources=[Resource(uri="skill://pdf/templates/x.md?y=1", name="x.md")])
+    result = ReadResourceDirectoryResult(resources=[Resource(uri="skill://pdf/templates/x.md?y=1", name="x.md")])
     with pytest.raises(ValueError) as exc_info:
         validate_directory_result("skill://pdf/templates", result)
     assert str(exc_info.value) == snapshot(
@@ -319,7 +319,7 @@ def test_validate_directory_result_rejects_a_child_with_a_query_component() -> N
 
 
 def test_validate_directory_result_rejects_a_duplicate_child_uri() -> None:
-    result = ReadDirectoryResult(
+    result = ReadResourceDirectoryResult(
         resources=[
             Resource(uri="skill://pdf/templates/a.md", name="a"),
             Resource(uri="skill://pdf/templates/a.md", name="b"),
@@ -330,7 +330,7 @@ def test_validate_directory_result_rejects_a_duplicate_child_uri() -> None:
 
 
 def test_validate_directory_result_accepts_direct_children() -> None:
-    result = ReadDirectoryResult(
+    result = ReadResourceDirectoryResult(
         resources=[
             Resource(uri="skill://pdf/templates/invoice.md", name="invoice.md", mime_type="text/markdown"),
             Resource(uri="skill://pdf/templates/regional", name="regional", mime_type="inode/directory"),
@@ -341,7 +341,7 @@ def test_validate_directory_result_accepts_direct_children() -> None:
 
 def test_validate_directory_result_rejects_a_grandchild() -> None:
     """SEP-2640 Directory Listing: the listing is not recursive."""
-    result = ReadDirectoryResult(
+    result = ReadResourceDirectoryResult(
         resources=[Resource(uri="skill://pdf/templates/regional/eu.md", name="eu.md", mime_type="text/markdown")]
     )
     with pytest.raises(ValueError, match="direct child"):
@@ -351,13 +351,13 @@ def test_validate_directory_result_rejects_a_grandchild() -> None:
 @pytest.mark.parametrize("child_uri", ["skill://pdf/templates/.", "skill://pdf/templates/.."])
 def test_validate_directory_result_rejects_a_dot_segment_child(child_uri: str) -> None:
     """A `.`/`..` child is a traversal segment, not a real direct child of the directory."""
-    result = ReadDirectoryResult(resources=[Resource(uri=child_uri, name="x")])
+    result = ReadResourceDirectoryResult(resources=[Resource(uri=child_uri, name="x")])
     with pytest.raises(ValueError) as exc_info:
         validate_directory_result("skill://pdf/templates", result)
     assert str(exc_info.value) == f"directory 'skill://pdf/templates' child {child_uri!r} contains a traversal segment"
 
 
 def test_validate_directory_result_rejects_a_uri_outside_the_directory() -> None:
-    result = ReadDirectoryResult(resources=[Resource(uri="skill://other/file.md", name="file.md")])
+    result = ReadResourceDirectoryResult(resources=[Resource(uri="skill://other/file.md", name="file.md")])
     with pytest.raises(ValueError, match="not a child"):
         validate_directory_result("skill://pdf/templates", result)

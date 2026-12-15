@@ -3,35 +3,36 @@
 `mcp.extensions.skills.types`'s validators are unit-tested in `test_types.py`; this
 file covers this module's own wiring: request dispatch, capability advertisement, the
 `skills/get`/`resources/directory/read` URI checks the extension performs itself before
-calling the handler, and — the one piece of SEP-2549 behavior a hand-rolled extension
-method must implement itself — gating `ttlMs`/`cacheScope` to protocol version 2026-07-28+.
+calling the handler, and the cache fields on each protocol version.
 """
 
 from typing import Any
 
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, Resource
+from mcp_types import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, Request, Resource, TextResourceContents
 from pydantic import BaseModel, ConfigDict
 
+from mcp import Method
 from mcp.client.client import Client
 from mcp.extensions.skills.client import Skills as ClientSkills
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import (
-    GetSkillParams,
-    GetSkillRequest,
+    GET_SKILL,
+    LIST_SKILLS,
+    READ_RESOURCE_DIRECTORY,
+    GetSkillRequestParams,
     GetSkillResult,
-    ListSkillsParams,
-    ListSkillsRequest,
+    ListSkillsRequestParams,
     ListSkillsResult,
-    ReadDirectoryParams,
-    ReadDirectoryRequest,
-    ReadDirectoryResult,
+    ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult,
     Skill,
     SkillResource,
 )
 from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.resources import TextResource
 from mcp.shared.exceptions import MCPError
 from mcp.shared.uri_template import DEFAULT_MAX_URI_LENGTH
 
@@ -57,20 +58,26 @@ def _git_workflow_skill() -> Skill:
     )
 
 
-async def _list_skills(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+async def _list_skills(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
     return ListSkillsResult(skills=[_git_workflow_skill()])
 
 
-async def _get_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+async def _get_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
     if params.uri != _SKILL_URI:
         raise MCPError(code=INVALID_PARAMS, message="unknown skill")
     return GetSkillResult(skill=_git_workflow_skill())
 
 
-async def _read_directory(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
-    return ReadDirectoryResult(
+async def _read_directory(
+    ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+) -> ReadResourceDirectoryResult:
+    return ReadResourceDirectoryResult(
         resources=[Resource(uri="skill://git-workflow/references", name="references", mime_type="inode/directory")]
     )
+
+
+def _raw(method: Method[Any, Any]) -> Method[Any, _RawResult]:
+    return Method(method.name, method.params_type, _RawResult)
 
 
 def _server(*, with_directory_read: bool = False) -> MCPServer:
@@ -88,48 +95,47 @@ def _server(*, with_directory_read: bool = False) -> MCPServer:
 
 async def test_skills_list_returns_the_handlers_skills() -> None:
     async with Client(_server(), mode="2026-07-28") as client:
-        result = await client.session.send_request(ListSkillsRequest(), ListSkillsResult)
+        result = await client.request(LIST_SKILLS, ListSkillsRequestParams())
     assert [s.uri for s in result.skills] == [_SKILL_URI]
 
 
 async def test_skills_list_may_return_an_empty_result() -> None:
     """SEP-2640 Enumeration: the result MAY be empty."""
 
-    async def empty(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def empty(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(skills=[])
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=empty, get_skill=_get_skill)])
     async with Client(server, mode="2026-07-28") as client:
-        result = await client.session.send_request(ListSkillsRequest(), ListSkillsResult)
+        result = await client.request(LIST_SKILLS, ListSkillsRequestParams())
     assert result.skills == []
 
 
 async def test_skills_list_defaults_to_private_cache_scope_on_the_2026_07_28_wire() -> None:
     """SDK-defined: an unset cache scope stays private, as on core cacheable results."""
     async with Client(_server(), mode="2026-07-28") as client:
-        raw = await client.session.send_request(ListSkillsRequest(), _RawResult)
+        raw = await client.request(_raw(LIST_SKILLS), ListSkillsRequestParams())
     extra = raw.model_extra or {}
     assert extra["cacheScope"] == "private"
     assert extra["ttlMs"] == 0
 
 
 async def test_skills_list_omits_cache_fields_on_a_legacy_wire() -> None:
-    """The runner's per-version sieve only applies to core spec methods, so this extension
-    method must strip SEP-2549 fields itself for a pre-2026-07-28 connection."""
+    """SEP-2549: results have no `ttlMs` or `cacheScope` before 2026-07-28."""
     async with Client(_server(), mode="legacy") as client:
-        raw = await client.session.send_request(ListSkillsRequest(), _RawResult)
+        raw = await client.request(_raw(LIST_SKILLS), ListSkillsRequestParams())
     extra = raw.model_extra or {}
     assert "cacheScope" not in extra
     assert "ttlMs" not in extra
 
 
 async def test_skills_list_handler_setting_cache_scope_explicitly_is_not_overridden() -> None:
-    async def public_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def public_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(skills=[_git_workflow_skill()], cache_scope="public")
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=public_list, get_skill=_get_skill)])
     async with Client(server, mode="2026-07-28") as client:
-        raw = await client.session.send_request(ListSkillsRequest(), _RawResult)
+        raw = await client.request(_raw(LIST_SKILLS), ListSkillsRequestParams())
     extra = raw.model_extra or {}
     assert extra["cacheScope"] == "public"
 
@@ -137,12 +143,12 @@ async def test_skills_list_handler_setting_cache_scope_explicitly_is_not_overrid
 async def test_skills_list_with_a_ttl_stays_private_when_scope_is_unset() -> None:
     """SDK-defined: a fresh user-specific listing must not become shareable by default."""
 
-    async def private_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def private_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(skills=[_git_workflow_skill()], ttl_ms=60_000)
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=private_list, get_skill=_get_skill)])
     async with Client(server, mode="2026-07-28") as client:
-        raw = await client.session.send_request(ListSkillsRequest(), _RawResult)
+        raw = await client.request(_raw(LIST_SKILLS), ListSkillsRequestParams())
     extra = raw.model_extra or {}
     assert (extra["ttlMs"], extra["cacheScope"]) == (60_000, "private")
 
@@ -152,7 +158,7 @@ async def test_skills_list_rejects_a_handler_result_with_an_invalid_skill() -> N
     before it reaches the client, as an Internal error — the fault is the server's, not the
     caller's params — rather than a silently non-conformant listing."""
 
-    async def bad_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def bad_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(
             skills=[Skill(uri=_SKILL_URI, frontmatter={"name": "git-workflow", "description": "d"}, resources=[])]
         )
@@ -160,7 +166,7 @@ async def test_skills_list_rejects_a_handler_result_with_an_invalid_skill() -> N
     server = MCPServer("catalog", extensions=[Skills(list_skills=bad_list, get_skill=_get_skill)])
     async with Client(server) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(ListSkillsRequest(), ListSkillsResult)
+            await client.request(LIST_SKILLS, ListSkillsRequestParams())
     assert exc_info.value.code == INTERNAL_ERROR
 
 
@@ -169,7 +175,7 @@ async def test_skills_list_rejects_a_skill_mutated_after_the_result_is_built() -
     builds a valid result and then mutates a skill in place must not slip a non-conformant
     listing past the server — the outbound payload is re-validated, so this is an Internal error."""
 
-    async def mutating_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def mutating_list(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         result = ListSkillsResult(skills=[_git_workflow_skill()])
         result.skills[0].frontmatter["name"] = "not the uri name"
         return result
@@ -177,46 +183,43 @@ async def test_skills_list_rejects_a_skill_mutated_after_the_result_is_built() -
     server = MCPServer("catalog", extensions=[Skills(list_skills=mutating_list, get_skill=_get_skill)])
     async with Client(server) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(ListSkillsRequest(), ListSkillsResult)
+            await client.request(LIST_SKILLS, ListSkillsRequestParams())
     assert exc_info.value.code == INTERNAL_ERROR
 
 
 async def test_skills_list_sends_skill_meta_as_underscore_meta() -> None:
     """ext-skills#157: a skill's optional metadata crosses the wire as `_meta`, not `meta`."""
 
-    async def with_meta(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def with_meta(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         skill = _git_workflow_skill().model_copy(update={"meta": {"example.com/owner": "platform"}})
         return ListSkillsResult(skills=[skill])
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=with_meta, get_skill=_get_skill)])
     async with Client(server, mode="2026-07-28") as client:
-        raw = await client.session.send_request(ListSkillsRequest(), _RawResult)
+        raw = await client.request(_raw(LIST_SKILLS), ListSkillsRequestParams())
     extra = raw.model_extra or {}
     assert extra["skills"][0]["_meta"] == {"example.com/owner": "platform"}
 
 
 async def test_skills_get_returns_the_matching_skill() -> None:
     async with Client(_server()) as client:
-        result = await client.session.send_request(
-            GetSkillRequest(params=GetSkillParams(uri=_SKILL_URI)), GetSkillResult
-        )
+        result = await client.request(GET_SKILL, GetSkillRequestParams(uri=_SKILL_URI))
     assert result.skill.uri == _SKILL_URI
 
 
 async def test_skills_get_defaults_to_private_cache_scope_on_the_2026_07_28_wire() -> None:
     """SDK-defined: skills/get uses the same private cache default as skills/list."""
     async with Client(_server(), mode="2026-07-28") as client:
-        raw = await client.session.send_request(GetSkillRequest(params=GetSkillParams(uri=_SKILL_URI)), _RawResult)
+        raw = await client.request(_raw(GET_SKILL), GetSkillRequestParams(uri=_SKILL_URI))
     extra = raw.model_extra or {}
     assert extra["cacheScope"] == "private"
     assert extra["ttlMs"] == 0
 
 
 async def test_skills_get_omits_cache_fields_on_a_legacy_wire() -> None:
-    """As with `skills/list`, this extension method strips the SEP-2549 fields itself for a
-    pre-2026-07-28 connection, since the runner's per-version sieve only applies to core methods."""
+    """SEP-2549: results have no `ttlMs` or `cacheScope` before 2026-07-28."""
     async with Client(_server(), mode="legacy") as client:
-        raw = await client.session.send_request(GetSkillRequest(params=GetSkillParams(uri=_SKILL_URI)), _RawResult)
+        raw = await client.request(_raw(GET_SKILL), GetSkillRequestParams(uri=_SKILL_URI))
     extra = raw.model_extra or {}
     assert "cacheScope" not in extra
     assert "ttlMs" not in extra
@@ -226,15 +229,13 @@ async def test_skills_get_answers_for_a_skill_absent_from_the_listing() -> None:
     """SEP-2640 Retrieval: a server MUST answer for every skill it serves, whether or not
     that skill appears in `skills/list`."""
 
-    async def list_without_it(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def list_without_it(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(skills=[])
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=list_without_it, get_skill=_get_skill)])
     async with Client(server) as client:
-        listing = await client.session.send_request(ListSkillsRequest(), ListSkillsResult)
-        result = await client.session.send_request(
-            GetSkillRequest(params=GetSkillParams(uri=_SKILL_URI)), GetSkillResult
-        )
+        listing = await client.request(LIST_SKILLS, ListSkillsRequestParams())
+        result = await client.request(GET_SKILL, GetSkillRequestParams(uri=_SKILL_URI))
     assert listing.skills == []
     assert result.skill.uri == _SKILL_URI
 
@@ -243,18 +244,14 @@ async def test_skills_get_rejects_an_unknown_uri_with_invalid_params() -> None:
     """SEP-2640 Retrieval: an unknown skill URI MUST be rejected with -32602 (Invalid params)."""
     async with Client(_server()) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                GetSkillRequest(params=GetSkillParams(uri="skill://other/SKILL.md")), GetSkillResult
-            )
+            await client.request(GET_SKILL, GetSkillRequestParams(uri="skill://other/SKILL.md"))
     assert exc_info.value.code == INVALID_PARAMS
 
 
 async def test_skills_get_rejects_a_uri_that_does_not_end_in_skill_md() -> None:
     async with Client(_server()) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                GetSkillRequest(params=GetSkillParams(uri="skill://git-workflow/README.md")), GetSkillResult
-            )
+            await client.request(GET_SKILL, GetSkillRequestParams(uri="skill://git-workflow/README.md"))
     assert exc_info.value.code == INVALID_PARAMS
 
 
@@ -262,15 +259,13 @@ async def test_skills_get_rejects_a_handler_that_returns_a_mismatched_uri() -> N
     """SDK-defined: a `get_skill` handler bug (returning the wrong skill) is caught before
     it reaches the client, as an Internal error rather than a silently wrong answer."""
 
-    async def wrong_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+    async def wrong_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
         return GetSkillResult(skill=_git_workflow_skill())
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=_list_skills, get_skill=wrong_skill)])
     async with Client(server) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                GetSkillRequest(params=GetSkillParams(uri="skill://other/SKILL.md")), GetSkillResult
-            )
+            await client.request(GET_SKILL, GetSkillRequestParams(uri="skill://other/SKILL.md"))
     assert exc_info.value.code == INTERNAL_ERROR
 
 
@@ -278,7 +273,7 @@ async def test_skills_get_rejects_a_matching_but_non_conformant_skill() -> None:
     """SDK-defined: a `get_skill` handler bug (a non-conformant skill body, distinct from a
     URI mismatch) is caught the same way, as an Internal error."""
 
-    async def bad_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+    async def bad_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
         return GetSkillResult(
             skill=Skill(uri=params.uri, frontmatter={"name": "git-workflow", "description": "d"}, resources=[])
         )
@@ -286,7 +281,7 @@ async def test_skills_get_rejects_a_matching_but_non_conformant_skill() -> None:
     server = MCPServer("catalog", extensions=[Skills(list_skills=_list_skills, get_skill=bad_skill)])
     async with Client(server) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(GetSkillRequest(params=GetSkillParams(uri=_SKILL_URI)), GetSkillResult)
+            await client.request(GET_SKILL, GetSkillRequestParams(uri=_SKILL_URI))
     assert exc_info.value.code == INTERNAL_ERROR
 
 
@@ -295,7 +290,7 @@ async def test_skills_get_rejects_a_skill_mutated_after_the_result_is_built() ->
     the result can't ship a non-conformant body — the re-validated outbound payload fails it as an
     Internal error."""
 
-    async def mutating_get(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+    async def mutating_get(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
         result = GetSkillResult(skill=_git_workflow_skill())
         assert isinstance(result.skill.resources, list)
         result.skill.resources.clear()
@@ -304,16 +299,16 @@ async def test_skills_get_rejects_a_skill_mutated_after_the_result_is_built() ->
     server = MCPServer("catalog", extensions=[Skills(list_skills=_list_skills, get_skill=mutating_get)])
     async with Client(server) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(GetSkillRequest(params=GetSkillParams(uri=_SKILL_URI)), GetSkillResult)
+            await client.request(GET_SKILL, GetSkillRequestParams(uri=_SKILL_URI))
     assert exc_info.value.code == INTERNAL_ERROR
 
 
 async def test_missing_uri_param_is_rejected_before_the_handler_runs() -> None:
-    """SDK-defined: `uri` is a required field on `GetSkillParams`, so an omitted param is
+    """SDK-defined: `uri` is a required field on `GetSkillRequestParams`, so an omitted param is
     rejected by params validation - the handler never sees it."""
     async with Client(_server()) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(GetSkillRequest.model_construct(params=None), GetSkillResult)
+            await client.session.send_request(Request(method=GET_SKILL.name, params=None), GetSkillResult)
     assert exc_info.value.code == INVALID_PARAMS
 
 
@@ -331,8 +326,8 @@ async def test_directory_read_is_advertised_when_a_handler_is_supplied() -> None
 
 async def test_directory_read_returns_the_handlers_children() -> None:
     async with Client(_server(with_directory_read=True)) as client:
-        result = await client.session.send_request(
-            ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), ReadDirectoryResult
+        result = await client.request(
+            READ_RESOURCE_DIRECTORY, ReadResourceDirectoryRequestParams(uri="skill://git-workflow")
         )
     assert [r.uri for r in result.resources] == ["skill://git-workflow/references"]
 
@@ -340,19 +335,18 @@ async def test_directory_read_returns_the_handlers_children() -> None:
 async def test_directory_read_defaults_to_private_cache_scope_on_the_2026_07_28_wire() -> None:
     """ext-skills#157: `resources/directory/read` results carry SEP-2549's cache fields too."""
     async with Client(_server(with_directory_read=True), mode="2026-07-28") as client:
-        raw = await client.session.send_request(
-            ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), _RawResult
+        raw = await client.request(
+            _raw(READ_RESOURCE_DIRECTORY), ReadResourceDirectoryRequestParams(uri="skill://git-workflow")
         )
     extra = raw.model_extra or {}
     assert (extra["ttlMs"], extra["cacheScope"]) == (0, "private")
 
 
 async def test_directory_read_omits_cache_fields_on_a_legacy_wire() -> None:
-    """SEP-2549 fields are 2026-07-28+ only, and the runner's sieve skips extension methods,
-    so `Skills` strips them itself for an older connection."""
+    """SEP-2549: results have no `ttlMs` or `cacheScope` before 2026-07-28."""
     async with Client(_server(with_directory_read=True), mode="legacy") as client:
-        raw = await client.session.send_request(
-            ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), _RawResult
+        raw = await client.request(
+            _raw(READ_RESOURCE_DIRECTORY), ReadResourceDirectoryRequestParams(uri="skill://git-workflow")
         )
     extra = raw.model_extra or {}
     assert "cacheScope" not in extra
@@ -364,8 +358,8 @@ async def test_directory_read_is_not_registered_without_a_handler() -> None:
     method itself isn't registered, so calling it anyway is Method not found."""
     async with Client(_server(with_directory_read=False)) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), ReadDirectoryResult
+            await client.request(
+                READ_RESOURCE_DIRECTORY, ReadResourceDirectoryRequestParams(uri="skill://git-workflow")
             )
     assert exc_info.value.code == METHOD_NOT_FOUND
 
@@ -374,8 +368,8 @@ async def test_directory_read_rejects_a_trailing_slash_uri() -> None:
     """SEP-2640 Directory resources: directory URIs are written without a trailing slash."""
     async with Client(_server(with_directory_read=True)) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow/")), ReadDirectoryResult
+            await client.request(
+                READ_RESOURCE_DIRECTORY, ReadResourceDirectoryRequestParams(uri="skill://git-workflow/")
             )
     assert exc_info.value.code == INVALID_PARAMS
 
@@ -384,9 +378,11 @@ async def test_directory_read_reports_a_handler_that_fails_to_build_its_result_a
     """SDK-defined, as for `skills/list`: a `read_directory` handler whose result fails validation while
     it is built is a server fault, an Internal error, not the caller's Invalid params."""
 
-    async def bad_directory(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
+    async def bad_directory(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         assert params.uri == "skill://git-workflow"
-        return ReadDirectoryResult(resources=[], ttl_ms=-1)
+        return ReadResourceDirectoryResult(resources=[], ttl_ms=-1)
 
     server = MCPServer(
         "catalog", extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=bad_directory)]
@@ -403,10 +399,10 @@ async def test_directory_read_rejects_a_result_mutated_after_it_is_built() -> No
     its result into an invalid state is an Internal error rather than a non-conformant result on the wire."""
 
     async def mutating_directory(
-        ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams
-    ) -> ReadDirectoryResult:
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         assert params.uri == "skill://git-workflow"
-        result = ReadDirectoryResult(resources=[])
+        result = ReadResourceDirectoryResult(resources=[])
         result.ttl_ms = -1
         return result
 
@@ -425,16 +421,18 @@ async def test_directory_read_rejects_a_handler_result_with_a_grandchild() -> No
     """SDK-defined: a `read_directory` handler bug (a non-direct child) is a server fault,
     surfaced as an Internal error, not the caller's Invalid params."""
 
-    async def bad_directory(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
-        return ReadDirectoryResult(resources=[Resource(uri="skill://git-workflow/a/b/c.md", name="c.md")])
+    async def bad_directory(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
+        return ReadResourceDirectoryResult(resources=[Resource(uri="skill://git-workflow/a/b/c.md", name="c.md")])
 
     server = MCPServer(
         "catalog", extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=bad_directory)]
     )
     async with Client(server) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.session.send_request(
-                ReadDirectoryRequest(params=ReadDirectoryParams(uri="skill://git-workflow")), ReadDirectoryResult
+            await client.request(
+                READ_RESOURCE_DIRECTORY, ReadResourceDirectoryRequestParams(uri="skill://git-workflow")
             )
     assert exc_info.value.code == INTERNAL_ERROR
 
@@ -464,3 +462,16 @@ async def test_read_directory_rejects_a_uri_over_the_length_limit_without_repeat
             await client.extension(ClientSkills).read_directory(_uri_of_length(DEFAULT_MAX_URI_LENGTH + 1, suffix))
     assert exc_info.value.code == INVALID_PARAMS
     assert exc_info.value.message == snapshot("directory URI is longer than 65536 characters")
+
+
+async def test_with_handlers_the_application_serves_the_skill_files() -> None:
+    """SDK-defined: `Skills` adds no resources when it is given handlers."""
+    server = _server()
+    server.add_resource(TextResource(uri=_SKILL_URI, name="git-workflow", text="Instructions."))
+    async with Client(server) as client:
+        listing = await client.list_resources()
+        result = await client.read_resource(_SKILL_URI)
+    assert [resource.uri for resource in listing.resources] == [_SKILL_URI]
+    assert result.contents == snapshot(
+        [TextResourceContents(uri="skill://git-workflow/SKILL.md", mime_type="text/plain", text="Instructions.")]
+    )

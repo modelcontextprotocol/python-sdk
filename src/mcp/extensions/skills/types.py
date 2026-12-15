@@ -2,9 +2,8 @@
 
 Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
 
-Shared by the server (`mcp.extensions.skills.server`) and client (`mcp.extensions.skills.client`)
-surfaces, mirroring how `mcp.shared.extension` hosts the identifier grammar
-both tiers need. See https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640.
+Shared by the server (`mcp.extensions.skills.server`) and client (`mcp.extensions.skills.client`).
+See https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640.
 """
 
 from __future__ import annotations
@@ -13,10 +12,11 @@ import re
 from typing import Annotated, Any, Literal
 from urllib.parse import SplitResult, unquote, urlsplit
 
-from mcp_types import CacheableResult, PaginatedRequestParams, PaginatedResult, Request, RequestParams, Resource
+from mcp_types import CacheableResult, PaginatedRequestParams, PaginatedResult, RequestParams, Resource
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+from mcp import Method
 from mcp.shared.uri_template import DEFAULT_MAX_URI_LENGTH
 
 __all__ = [
@@ -24,33 +24,29 @@ __all__ = [
     "SkillResource",
     "SkillResources",
     "Skill",
-    "ListSkillsParams",
+    "ListSkillsRequestParams",
     "ListSkillsResult",
-    "GetSkillParams",
+    "GetSkillRequestParams",
     "GetSkillResult",
-    "ReadDirectoryParams",
-    "ReadDirectoryResult",
+    "ReadResourceDirectoryRequestParams",
+    "ReadResourceDirectoryResult",
+    "LIST_SKILLS",
+    "GET_SKILL",
+    "READ_RESOURCE_DIRECTORY",
 ]
 
 EXTENSION_ID = "io.modelcontextprotocol/skills"
 """The Skills extension identifier, advertised under `ServerCapabilities.extensions`."""
 
-METHOD_LIST = "skills/list"
-METHOD_GET = "skills/get"
-METHOD_READ_DIRECTORY = "resources/directory/read"
-
 MAX_RESOURCES_PER_SKILL = 512
-"""SEP-2640 per-skill resource-count threshold (`SKILL.md` included).
+"""SEP-2640's limit on the number of files in a skill (`SKILL.md` included).
 
-A SHOULD NOT limit, not a hard cap: the spec requires a host to support skills
-*up to and including* 512 entries and permits it to support larger ones, so a
-`Skill` does not reject an over-count manifest."""
+Servers SHOULD NOT exceed it, but hosts MAY support larger skills, so `Skill` does not enforce it."""
 
 MAX_TOTAL_SIZE = 16 * 1024 * 1024
-"""SEP-2640 per-skill total-byte-size threshold (16 MiB), summed over `resources[].size`.
+"""SEP-2640's limit on the total size of a skill's files (16 MiB).
 
-A SHOULD NOT limit, not a hard cap (see `MAX_RESOURCES_PER_SKILL`); an over-size
-manifest is not rejected."""
+As with `MAX_RESOURCES_PER_SKILL`, `Skill` does not enforce it."""
 
 _NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -75,8 +71,8 @@ class _SkillModel(BaseModel):
 class SkillResource(_SkillModel):
     """One file in a skill's manifest: `{uri, digest, size}`.
 
-    Shape rules are intrinsic: a `digest` that isn't `sha256:` + 64 lowercase
-    hex characters, or a negative `size`, is rejected at construction.
+    Validation fails if `digest` isn't `sha256:` + 64 lowercase hex characters,
+    or if `size` is negative.
     """
 
     uri: str
@@ -90,18 +86,16 @@ Frontmatter = dict[str, Any]
 """A skill's `SKILL.md` YAML frontmatter, rendered verbatim as JSON."""
 
 SkillResources = list[SkillResource] | Literal["dynamic"]
-"""A skill's complete resource manifest, or the `"dynamic"` marker (SEP-2640 Resources)."""
+"""Every file in a skill, or `"dynamic"` if the files have no stable digests."""
 
 
 class Skill(_SkillModel):
     """An entry returned by `skills/list` or `skills/get`.
 
-    SEP-2640 conformance is intrinsic: constructing (or parsing) a `Skill`
-    validates the frontmatter `name`/`description`, and — unless `resources` is
-    `"dynamic"` — that every entry names a file within the skill's own directory,
-    with no duplicates and `SKILL.md` present. The `MAX_RESOURCES_PER_SKILL`
-    (512-entry) and `MAX_TOTAL_SIZE` (16-MiB) limits are SHOULD NOT thresholds,
-    not MUST NOT, so an over-limit manifest is accepted.
+    Constructing or parsing a `Skill` validates the frontmatter's `name` and `description`.
+    Unless `resources` is `"dynamic"`, it must include `SKILL.md`, have no duplicates and
+    list only files in the skill's directory. `Skill` does not enforce SEP-2640's
+    recommended limits of 512 files and 16 MiB.
     """
 
     uri: str
@@ -110,6 +104,16 @@ class Skill(_SkillModel):
     resources: SkillResources
     meta: dict[str, Any] | None = Field(alias="_meta", default=None)
     """Opaque `_meta` the server attaches to this entry."""
+
+    @property
+    def name(self) -> str:
+        """The skill's name. Two skills can share one, so identify a skill by its server and `uri`."""
+        return self.frontmatter["name"]
+
+    @property
+    def description(self) -> str:
+        """What the skill does and when to use it."""
+        return self.frontmatter["description"]
 
     @model_validator(mode="after")
     def _check_conformance(self) -> Skill:
@@ -120,7 +124,7 @@ class Skill(_SkillModel):
             or not _NAME_RE.fullmatch(frontmatter_name)
             or len(frontmatter_name) > 64
         ):
-            raise ValueError(f"skill {self.uri!r} frontmatter name must be 1-64 lowercase, digits, or hyphens")
+            raise ValueError(f"skill {self.uri!r} frontmatter name must be 1-64 lowercase letters, digits, or hyphens")
         if frontmatter_name != name:
             raise ValueError(
                 f"skill {self.uri!r} frontmatter name {frontmatter_name!r} does not match URI name {name!r}"
@@ -141,20 +145,14 @@ class Skill(_SkillModel):
         return self
 
 
-class ListSkillsParams(PaginatedRequestParams):
+class ListSkillsRequestParams(PaginatedRequestParams):
     """Parameters for `skills/list`."""
 
 
 class ListSkillsResult(PaginatedResult, CacheableResult):
     """Result of `skills/list`.
 
-    Each skill self-validates; on top of that, constructing (or parsing) this
-    result rejects two entries that share a `uri`.
-
-    `ttl_ms`/`cache_scope` are SEP-2549 fields inherited from `CacheableResult`;
-    unlike a core spec method, nothing sieves them off the wire for a
-    pre-2026-07-28 connection automatically (see `mcp.extensions.skills.server`), so
-    callers constructing this directly for such a connection must omit them.
+    Validation fails if two skills have the same `uri`.
     """
 
     skills: list[Skill]
@@ -169,7 +167,7 @@ class ListSkillsResult(PaginatedResult, CacheableResult):
         return self
 
 
-class GetSkillParams(RequestParams):
+class GetSkillRequestParams(RequestParams):
     """Parameters for `skills/get`."""
 
     uri: str
@@ -177,49 +175,34 @@ class GetSkillParams(RequestParams):
 
 
 class GetSkillResult(CacheableResult):
-    """Result of `skills/get`.
-
-    Like `ListSkillsResult`, this extends `CacheableResult`: the stable spec page
-    makes `GetSkillResult` carry SEP-2549's `ttl_ms`/`cache_scope`, the same
-    freshness hint `resources/read` gives. As on `skills/list`, nothing sieves
-    these fields off the wire for a pre-2026-07-28 connection automatically (see
-    `mcp.extensions.skills.server`), so a caller constructing this directly for such a
-    connection must omit them.
-    """
+    """Result of `skills/get`."""
 
     skill: Skill
 
 
-class ReadDirectoryParams(PaginatedRequestParams):
+class ReadResourceDirectoryRequestParams(PaginatedRequestParams):
     """Parameters for `resources/directory/read`."""
 
     uri: str
     """URI of the directory resource whose direct children are listed."""
 
 
-class ReadDirectoryResult(PaginatedResult, CacheableResult):
-    """Result of `resources/directory/read`.
-
-    Like `ListSkillsResult`, this carries SEP-2549's `ttl_ms`/`cache_scope`, which
-    `mcp.extensions.skills.server` strips for a pre-2026-07-28 connection.
-    """
+class ReadResourceDirectoryResult(PaginatedResult, CacheableResult):
+    """Result of `resources/directory/read`."""
 
     resources: list[Resource]
 
 
-class ListSkillsRequest(Request[ListSkillsParams | None, Literal["skills/list"]]):
-    method: Literal["skills/list"] = "skills/list"
-    params: ListSkillsParams | None = None
+LIST_SKILLS = Method("skills/list", ListSkillsRequestParams, ListSkillsResult)
+"""The `skills/list` method. Pass it to `Client.request` to fetch a single page."""
 
+GET_SKILL = Method("skills/get", GetSkillRequestParams, GetSkillResult)
+"""The `skills/get` method."""
 
-class GetSkillRequest(Request[GetSkillParams, Literal["skills/get"]]):
-    method: Literal["skills/get"] = "skills/get"
-    params: GetSkillParams
-
-
-class ReadDirectoryRequest(Request[ReadDirectoryParams, Literal["resources/directory/read"]]):
-    method: Literal["resources/directory/read"] = "resources/directory/read"
-    params: ReadDirectoryParams
+READ_RESOURCE_DIRECTORY = Method(
+    "resources/directory/read", ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult
+)
+"""The `resources/directory/read` method."""
 
 
 def _check_length(role: str, uri: str) -> None:
@@ -303,12 +286,10 @@ def parse_directory_uri(uri: str) -> tuple[str, str, str]:
     return parts.scheme, parts.netloc, parts.path
 
 
-def validate_directory_result(uri: str, result: ReadDirectoryResult) -> None:
+def validate_directory_result(uri: str, result: ReadResourceDirectoryResult) -> None:
     """Validate that each entry in `result.resources` is a unique direct child of `uri`.
 
-    Checks containment and shape only — that every listed resource is a direct
-    child of `uri` with a unique `uri`. It cannot confirm the listing
-    is exhaustive, since it has no independent view of the directory's contents.
+    It cannot check that the server listed every child.
 
     Raises:
         ValueError: If `uri` is malformed, or any entry is not a direct child,

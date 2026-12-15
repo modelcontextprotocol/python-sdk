@@ -16,14 +16,14 @@ from mcp.extensions.skills.client import SkillsClient
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
-    METHOD_GET,
-    METHOD_READ_DIRECTORY,
-    GetSkillParams,
+    GET_SKILL,
+    READ_RESOURCE_DIRECTORY,
+    GetSkillRequestParams,
     GetSkillResult,
-    ListSkillsParams,
+    ListSkillsRequestParams,
     ListSkillsResult,
-    ReadDirectoryParams,
-    ReadDirectoryResult,
+    ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult,
     Skill,
     SkillResource,
 )
@@ -48,7 +48,7 @@ def _skill() -> Skill:
     )
 
 
-async def _get_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+async def _get_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
     if params.uri != _SKILL_URI:
         raise MCPError(code=INVALID_PARAMS, message="unknown skill")
     return GetSkillResult(skill=_skill())
@@ -68,7 +68,7 @@ def _paginated_list_handler() -> Any:
         ),
     }
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         skills, next_cursor = pages[params.cursor]
         return ListSkillsResult(skills=skills, next_cursor=next_cursor)
 
@@ -76,7 +76,7 @@ def _paginated_list_handler() -> Any:
 
 
 def _repeating_cursor_list_handler() -> Any:
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(skills=[_skill()], next_cursor="same-cursor-forever")
 
     return handler
@@ -90,15 +90,17 @@ class _NonConformantGetSkill(Extension):
     identifier = EXTENSION_ID
 
     def methods(self) -> Any:
-        async def handler(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+        async def handler(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
             return GetSkillResult(skill=_skill())
 
-        return [MethodBinding(METHOD_GET, GetSkillParams, handler)]
+        return [MethodBinding(GET_SKILL.name, GetSkillRequestParams, handler)]
 
 
 def _repeating_cursor_directory_handler() -> Any:
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
-        return ReadDirectoryResult(
+    async def handler(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
+        return ReadResourceDirectoryResult(
             resources=[Resource(uri="skill://git-workflow/references/A.md", name="A.md")],
             next_cursor="same-cursor-forever",
         )
@@ -118,9 +120,11 @@ def _paginated_directory_handler() -> Any:
         ),
     }
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
+    async def handler(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         resources, next_cursor = pages[params.cursor]
-        return ReadDirectoryResult(resources=resources, next_cursor=next_cursor)
+        return ReadResourceDirectoryResult(resources=resources, next_cursor=next_cursor)
 
     return handler
 
@@ -167,7 +171,7 @@ async def test_list_skills_collapses_a_skill_repeated_across_pages() -> None:
     """A catalog that changes between page fetches can surface the same skill on two pages; the
     client returns it once (first occurrence) rather than failing or duplicating it."""
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         if params.cursor is None:
             return ListSkillsResult(skills=[_skill()], next_cursor="page-2")
         return ListSkillsResult(skills=[_skill()], next_cursor=None)
@@ -201,10 +205,10 @@ async def test_list_and_get_skill_preserve_skill_meta() -> None:
         _meta=meta,
     )
 
-    async def list_skills(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def list_skills(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         return ListSkillsResult(skills=[skill_with_meta])
 
-    async def get_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+    async def get_skill(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
         return GetSkillResult(skill=skill_with_meta)
 
     server = MCPServer("catalog", extensions=[Skills(list_skills=list_skills, get_skill=get_skill)])
@@ -234,8 +238,10 @@ async def test_read_directory_follows_next_cursor_to_completion() -> None:
 async def test_read_directory_accepts_distinct_children_with_the_same_name() -> None:
     """SEP-2640 Directory Listing: child identity comes from URI, not Resource.name."""
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
-        return ReadDirectoryResult(
+    async def handler(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
+        return ReadResourceDirectoryResult(
             resources=[
                 Resource(uri="skill://git-workflow/references/a.md", name="example"),
                 Resource(uri="skill://git-workflow/references/b.md", name="example"),
@@ -281,10 +287,12 @@ async def test_read_directory_collapses_a_child_repeated_across_pages() -> None:
     """A changing directory can surface the same child on two pages; the client returns it once."""
     child = Resource(uri="skill://git-workflow/references/A.md", name="A.md")
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ReadDirectoryParams) -> ReadDirectoryResult:
+    async def handler(
+        ctx: ServerRequestContext[Any, Any], params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         if params.cursor is None:
-            return ReadDirectoryResult(resources=[child], next_cursor="page-2")
-        return ReadDirectoryResult(resources=[child], next_cursor=None)
+            return ReadResourceDirectoryResult(resources=[child], next_cursor="page-2")
+        return ReadResourceDirectoryResult(resources=[child], next_cursor=None)
 
     server = MCPServer(
         "catalog",
@@ -311,7 +319,7 @@ async def test_get_skill_round_trips_a_dynamic_skill() -> None:
         resources="dynamic",
     )
 
-    async def get_dynamic(ctx: ServerRequestContext[Any, Any], params: GetSkillParams) -> GetSkillResult:
+    async def get_dynamic(ctx: ServerRequestContext[Any, Any], params: GetSkillRequestParams) -> GetSkillResult:
         # The server's own _handle_get already enforces the requested-uri match; this test only
         # ever asks for `dynamic.uri`, so the handler just returns it.
         return GetSkillResult(skill=dynamic)
@@ -336,7 +344,7 @@ async def test_list_skills_detects_a_server_repeating_the_caller_supplied_cursor
     the caller resumed from is caught as a repeat on the first page, not chased a second time."""
     calls = 0
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         nonlocal calls
         calls += 1
         return ListSkillsResult(skills=[_skill()], next_cursor="resume-here")
@@ -352,7 +360,7 @@ async def test_list_skills_threads_request_meta_onto_every_page() -> None:
     """A caller-supplied `_meta` rides along with each page request, not just the first."""
     seen_meta: list[Any] = []
 
-    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsParams) -> ListSkillsResult:
+    async def handler(ctx: ServerRequestContext[Any, Any], params: ListSkillsRequestParams) -> ListSkillsResult:
         seen_meta.append(params.meta)
         if params.cursor is None:
             return ListSkillsResult(skills=[_skill()], next_cursor="page-2")
@@ -432,15 +440,17 @@ async def test_client_refuses_a_malformed_file_uri_in_a_manifest_or_directory(na
     root = "skill://git-workflow"
     uri = f"{root}/{name}"
 
-    async def get_skill(ctx: ServerRequestContext, params: GetSkillParams) -> dict[str, Any]:
+    async def get_skill(ctx: ServerRequestContext, params: GetSkillRequestParams) -> dict[str, Any]:
         assert params.uri == _SKILL_URI
         skill = _skill().model_dump(exclude_none=True)
         skill["resources"].append({"uri": uri, "digest": _SKILL_DIGEST, "size": 1})
         return {"skill": skill}
 
-    async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+    async def read_directory(
+        ctx: ServerRequestContext, params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         assert params.uri == root
-        return ReadDirectoryResult(resources=[Resource(uri=uri, name=name)])
+        return ReadResourceDirectoryResult(resources=[Resource(uri=uri, name=name)])
 
     class UncheckedSkills(Extension):
         identifier = EXTENSION_ID
@@ -450,8 +460,8 @@ async def test_client_refuses_a_malformed_file_uri_in_a_manifest_or_directory(na
 
         def methods(self) -> list[MethodBinding]:
             return [
-                MethodBinding(METHOD_GET, GetSkillParams, get_skill),
-                MethodBinding(METHOD_READ_DIRECTORY, ReadDirectoryParams, read_directory),
+                MethodBinding(GET_SKILL.name, GetSkillRequestParams, get_skill),
+                MethodBinding(READ_RESOURCE_DIRECTORY.name, ReadResourceDirectoryRequestParams, read_directory),
             ]
 
     async with _skills(MCPServer("catalog", extensions=[UncheckedSkills()])) as skills:
@@ -471,9 +481,11 @@ async def test_file_names_that_only_resemble_a_malformed_uri_reach_the_client(ro
     names = [".hidden", "...", "v1..2.md", "why%3F.md", "a%5Cb.md", "%252e%252e"]
     files = [Resource(uri=f"{root}/{name}", name=name) for name in names]
 
-    async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+    async def read_directory(
+        ctx: ServerRequestContext, params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         assert params.uri == root
-        return ReadDirectoryResult(resources=files)
+        return ReadResourceDirectoryResult(resources=files)
 
     extension = Skills(list_skills=_paginated_list_handler(), get_skill=_get_skill, read_directory=read_directory)
 
@@ -486,7 +498,7 @@ async def test_get_skill_returns_the_servers_cache_hints_and_meta() -> None:
     """SDK-defined: the caller's `meta` reaches the handler, and the fields beside the skill reach the caller."""
     trace, ttl_ms = "abc", 60_000
 
-    async def get_skill(ctx: ServerRequestContext, params: GetSkillParams) -> GetSkillResult:
+    async def get_skill(ctx: ServerRequestContext, params: GetSkillRequestParams) -> GetSkillResult:
         assert params.uri == _SKILL_URI
         assert params.meta is not None
         return GetSkillResult(
@@ -511,7 +523,7 @@ async def test_list_skills_keeps_the_first_pages_meta_and_the_strictest_cache_hi
         "3": ListSkillsResult(skills=[], ttl_ms=2000, cache_scope="public", _meta={"page": 3}),
     }
 
-    async def list_skills(ctx: ServerRequestContext, params: ListSkillsParams) -> ListSkillsResult:
+    async def list_skills(ctx: ServerRequestContext, params: ListSkillsRequestParams) -> ListSkillsResult:
         return pages[params.cursor]
 
     extension = Skills(list_skills=list_skills, get_skill=_get_skill)
@@ -534,12 +546,14 @@ async def test_read_directory_combines_the_pages_after_a_cursor_and_sends_meta_w
     """SDK-defined: public pages combine into one public result with the shortest `ttl_ms`."""
     root, trace = "skill://git-workflow", "abc"
     pages = {
-        "2": ReadDirectoryResult(resources=[], ttl_ms=2000, cache_scope="public", next_cursor="3"),
-        "3": ReadDirectoryResult(resources=[], ttl_ms=1000, cache_scope="public"),
+        "2": ReadResourceDirectoryResult(resources=[], ttl_ms=2000, cache_scope="public", next_cursor="3"),
+        "3": ReadResourceDirectoryResult(resources=[], ttl_ms=1000, cache_scope="public"),
     }
     seen: list[RequestParamsMeta] = []
 
-    async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+    async def read_directory(
+        ctx: ServerRequestContext, params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
         assert params.uri == root
         assert params.cursor is not None and params.meta is not None
         seen.append(params.meta)

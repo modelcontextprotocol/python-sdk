@@ -1,147 +1,157 @@
 # Skills
 
-[SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640) defines a
-convention for serving [Agent Skills](https://agentskills.io/) over MCP. A skill is just a
-directory of files — at minimum a `SKILL.md` with YAML frontmatter — that you expose as ordinary
-MCP resources, conventionally under a `skill://` URI.
+A **skill** is a directory of instructions that teaches an agent how to do one job. The agent sees its name and description up front, and reads the rest only when it needs it.
 
-A server enumerates its skills with `skills/list`, answers for any single one by URI with
-`skills/get`, and — optionally — lists a directory's direct children with
-`resources/directory/read`.
-
-The SDK ships this as the built-in `Skills` extension (`io.modelcontextprotocol/skills`). There's
-one on the server side and one on the client side. If [Extensions](extensions.md) are new to you,
-skim that page first.
+The [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) lets your server ship skills next to the tools they describe.
 
 !!! warning
     The Skills API is **provisional** and may change in a 2.x minor release. The extension is in
     [Beta](https://modelcontextprotocol.io/extensions/overview#extension-lifecycle), so its
     specification can still make breaking changes.
 
-!!! info
-    `Skills` gives you the **protocol** primitives: request/response handling, capability
-    advertisement, and SEP-2640 conformance validation.
+Install the `skills` extra, which adds a YAML parser:
 
-    It does **not** discover, read, or hash skills from a filesystem. You supply handlers that
-    answer from wherever your catalog actually lives — a database, a generated index, an in-memory
-    list, or a directory you walk yourself — and you serve each skill's files as ordinary resources
-    through `MCPServer.add_resource` or an `@mcp.resource(...)` template handler.
+```bash
+uv add "mcp[cli,skills]"
+```
+
+If a **[host launches your server](../get-started/real-host.md)**, the server runs outside your project's environment, so add `--with pyyaml` to the `uv run` or `mcp install` command.
 
 ## Serving a skill
 
-Here's a server that serves one skill:
+Your bookshop server has tools to look up an order and request a refund. The agent also needs your returns policy and the steps to follow, which are too long for a tool description. Put them in a skill, in its own directory:
 
-```python title="server.py" hl_lines="31-41 44-51 55"
+```text
+server.py
+skills/
+└── refunds/
+    ├── SKILL.md
+    └── references/
+        └── policy.md
+```
+
+`SKILL.md` follows the [Agent Skills](https://agentskills.io/) format. Its YAML **frontmatter** has a `name`, which must match the directory name, and a `description`:
+
+```markdown title="skills/refunds/SKILL.md"
+--8<-- "docs_src/skills/skills/refunds/SKILL.md"
+```
+
+Write your returns policy in `references/policy.md`, then pass the `skills/` directory to `Skills`:
+
+```python title="server.py" hl_lines="6"
 --8<-- "docs_src/skills/tutorial001.py"
 ```
 
-There are three moves here:
+* Every directory with a `SKILL.md` is a skill, at any depth. To load skills from more than one path, write `Skills(first, second)`.
+* Every file in a skill becomes a resource, such as `skill://refunds/references/policy.md`. Hidden files like `.env` are left out, and a symlink raises `ValueError` by default.
+* The files are read once, at startup. Restart the server to pick up an edit.
 
-* `Skill(uri=..., frontmatter=..., resources=[...])` is one entry. It has the same shape whether it
-  comes back from `skills/list` or `skills/get`. `resources` is the skill's complete file
-  manifest — every file, `SKILL.md` included, each with a `sha256:...` digest and byte size — or
-  the string `"dynamic"` for content generated on demand. An optional `_meta` dict rides along
-  unchanged on both methods.
-* `list_skills` and `get_skill` are plain async callables, invoked once per request. `get_skill`
-  **must** answer for a skill even if your `list_skills` left it out — SEP-2640 requires a server
-  to answer by URI for every skill it serves, listed or not.
-* `mcp.add_resource(TextResource(uri=SKILL_URI, ...))` registers the skill's actual file content,
-  served through the SDK's ordinary resource machinery. `Skills` never reads or writes resource
-  content itself.
+An invalid skill stops the server from starting, and the error tells you what to fix:
 
-And that's it. `Skills(list_skills=..., get_skill=...)` is all a server needs;
-`resources/directory/read` is optional (more on that below).
+```text
+ValueError: refunds/SKILL.md: name must be 'refunds', to match its directory
+```
 
-## Inspecting a skill
+## Using skills in your agent
 
-On the client side, `Skills` is a [`ClientExtension`](extensions.md). You register it the same way
-you register any other one — by passing it to `Client(extensions=[...])` — and then call `extension` to
-get the verbs tied to that connection:
+If you're building the agent, you need to tell the model which skills exist, and give it a tool that reads them.
 
-```python title="client.py" hl_lines="9-12"
+### Listing skills in the system prompt
+
+Register the client's `Skills` extension, and put each skill's description in your system prompt:
+
+```python title="client.py" hl_lines="10 15-16"
 --8<-- "docs_src/skills/tutorial001_client.py"
 ```
 
-`client.extension(Skills)` hands you a `SkillsClient` with the SEP-2640 methods:
+Start the server with `uv run mcp run server.py --transport streamable-http`, then run `client.py`:
 
-* `list_skills` and `read_directory` follow `nextCursor` to completion, so a single call gives you
-  every page's entries, in the result's `skills` or `resources`.
-* `get_skill` costs exactly one request. The entry is the result's `skill`.
-
-These three validate the server's response against the SEP-2640 conformance rules before returning
-it. A name that doesn't match its URI, a digest in the wrong shape, or an incomplete manifest raises
-`ValueError` rather than reaching your code.
-
-Read a skill file with `Client.read_resource(uri)`, the same method you use for any MCP resource.
-It returns raw content without checking it against the skill's manifest.
-
-!!! warning "Verify files before loading"
-    A host that loads a skill must hold its `Skill` entry. Before using a fetched file, check that
-    its URI appears in that entry's `resources` and that its bytes match the advertised size and
-    SHA-256 digest. A `"dynamic"` skill has no digest to check. Refreshing the entry to accept
-    changed bytes also changes the content to which any prior approval applied.
-
-    Skill content is untrusted model input, exactly like any other server-provided text. SEP-2640
-    requires a host to tag it with its originating server before it reaches the model, and to
-    never grant the frontmatter's `allowed-tools` field (or any other permission-widening field)
-    without explicit per-skill user approval.
-
-    A matching digest confirms the *bytes*, not the *frontmatter*: it doesn't prove the
-    `frontmatter` the server advertised in `skills/get` matches the frontmatter inside the fetched
-    `SKILL.md`. If you act on `skill.frontmatter` — especially `allowed-tools` — parse the fetched
-    file and compare its frontmatter yourself.
-
-    These are host responsibilities the SDK cannot discharge for you — read the SEP's
-    [Security Implications](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2640)
-    section before building a host on top of this extension.
-
-## Directory reads
-
-A skill's instructions often point at a directory rather than a file ("pick the matching
-template from `templates/`"). `resources/list` can't answer that — it enumerates a server's
-entire resource space, not one subtree — so SEP-2640 adds `resources/directory/read`, gated
-behind the `directoryRead` capability setting:
-
-```python
-mcp = MCPServer(
-    "catalog",
-    extensions=[
-        Skills(
-            list_skills=list_skills,
-            get_skill=get_skill,
-            read_directory=read_directory,  # lists uri's direct children
-        )
-    ],
-)
+```text
+The Bookshop MCP server has these skills. To use one, call read_skill with its URI.
+- refunds (skill://refunds/SKILL.md): Handle a refund. Use when a customer wants to return a book.
 ```
 
-Supplying `read_directory` advertises `{"directoryRead": true}` under the extension's
-capabilities. Omitting it advertises neither the setting nor the method — a client calling
-`resources/directory/read` against such a server gets `METHOD_NOT_FOUND`. On the client side,
-`read_directory` raises before it sends anything if the connected server hasn't advertised the
-setting.
+`client.extension(Skills)` has three methods for finding skills and their files:
 
-A request whose path has a `.` or `..` segment or a doubled slash gets `INVALID_PARAMS` before your
-handler runs. That check only sees the string, so a handler that reads from disk should still build
-its path with `mcp.shared.path_security.safe_join`.
+* `list_skills()` fetches every page. Each `Skill` is an **entry**: the skill's frontmatter, plus the size and SHA-256 digest of each file. No file is downloaded.
+* `get_skill(uri)` fetches one entry by the URI of its `SKILL.md`, even if the server doesn't list it.
+* `read_directory(uri)` lists a directory, such as `skill://refunds/references`, on servers that support it.
 
-## Protocol version and caching
+All three raise `ValueError` if the server's response doesn't follow the Skills specification.
 
-In protocol version `2026-07-28` and later, `skills/list`, `skills/get`, and
-`resources/directory/read` results carry the base
-protocol's caching fields, [`ttlMs` and `cacheScope`](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2549) —
-the same freshness hint `tools/list`, `resources/list`, and `resources/read` carry. `Skills` fills
-`cacheScope` with `"private"` when your handler leaves it unset, and omits both fields entirely on an
-older connection. Set `cache_scope="public"` only when the result is the same for every user.
-You don't have to branch on protocol version yourself.
+### Letting the model read a skill
 
-`SkillsClient` doesn't cache. Each result has `ttl_ms` and `cache_scope` so that you can.
+Write the `read_skill` tool with the extension's `read_file` method:
 
-## What this SDK doesn't do
+```python title="skill_reader.py" hl_lines="15"
+--8<-- "docs_src/skills/tutorial002_client.py"
+```
 
-`Skills` is a protocol adapter, not a skills provider. It has no opinion on where a skill's bytes
-live, how they're indexed, or when a catalog is refreshed — that's for a higher-level library, or
-your own handler, to decide.
+Inside the `async with` block in `client.py`, create `SkillReader(client, result.skills)` and give its `read_skill` method to your model as a tool. When a customer asks for a refund, the model calls `read_skill` for the instructions, then again for `references/policy.md`.
 
-If you're looking for "scan this directory and serve whatever's in it," you're looking for a
-provider built on top of `Skills`, not `Skills` itself.
+`read_file` **verifies** each file before returning it. It checks that the entry lists the file, and compares the file's size and digest with the entry. For `SKILL.md`, it compares the frontmatter too. If a check fails, you get a `SkillVerificationError`.
+
+If you get that error for a correct path, the skill probably changed after you fetched its entry. Call `get_skill` for the new entry. If the user had approved the skill, ask them to approve it again.
+
+* `file.content` has the raw bytes, for files such as images.
+* A skill whose `resources` is `"dynamic"` has no digests, so `read_file` raises `SkillVerificationError` unless you pass `allow_dynamic=True`.
+* To check bytes you already have, such as a cached copy, call `verify_file(skill, path, content)` from `mcp.extensions.skills.client`.
+* For files over about 1 MB, you may need to raise `max_sse_event_size` on the **[transport](../client/transports.md)**.
+
+!!! warning "Skills are untrusted input"
+    A matching digest shows that a file is the one the server described, not that it is safe. Tell
+    the model which server a skill came from, and ask the user before you run its scripts or honour
+    its `allowed-tools`. Read the extension's
+    [security considerations](https://modelcontextprotocol.io/extensions/skills/overview#security-considerations)
+    before you build a host.
+
+## Generating a skill from your code
+
+This skill tells the agent how to write your stock import file. Generating its JSON Schema from your `Book` class keeps the two in sync. To serve generated files, pass a dictionary of paths and their contents, instead of a directory or in addition to one:
+
+```python title="server.py" hl_lines="26-30"
+--8<-- "docs_src/skills/tutorial002.py"
+```
+
+## On the low-level Server
+
+Register the same extension on a **[low-level Server](low-level-server.md)** with `apply_extensions`:
+
+```python title="server.py" hl_lines="7"
+--8<-- "docs_src/skills/tutorial003.py"
+```
+
+If the server has its own resource handlers, they still serve the resources that aren't skill files.
+
+## Different skills for different users
+
+Customers and staff use the same server, but only staff should see the skill for applying discounts.
+
+`Skills(directory)` is short for `Skills(SkillCatalog(directory))`. A **catalog** holds a set of skills and their files in memory.
+
+To choose a catalog for each request, pass an async function as `get_catalog`. Once you add **[Authorization](../run/authorization.md)** to this server, callers with the `staff` scope get extra skills:
+
+```python title="server.py" hl_lines="12-14 17"
+--8<-- "docs_src/skills/tutorial004.py"
+```
+
+A caller can list and read only the skills in the catalog you return. To give a caller no skills, return an empty `SkillCatalog()`.
+
+You can also use `get_catalog` to update skills without a restart: build a new catalog when the files change, and return the new one.
+
+## Writing your own handlers
+
+If your skills don't fit in memory, or their content is generated on each read, pass handlers with `Skills(list_skills=..., get_skill=...)`. Each is an async function that takes `(ctx, params)` and returns a `ListSkillsResult` or `GetSkillResult` from `mcp.extensions.skills.types`.
+
+* Register the files as resources yourself. Check access in the resource handler too, because leaving a skill out of the listing doesn't stop anyone from reading it.
+* Build each entry with `Skill(uri=..., frontmatter=..., resources=...)`. `resources` lists every file, or is `"dynamic"` when the content has no stable digest.
+* `get_skill` must return an entry for every skill the caller can use, even one that `list_skills` leaves out.
+* Pass `read_directory=` as well to let clients list directories. If it reads from disk, build the path with `mcp.shared.path_security.safe_join`.
+* Set `ttl_ms` on a result to let clients cache it. Use `cache_scope="public"` only when it is the same for every user.
+
+## Recap
+
+* `Skills(directory)` serves a directory of skills, on `MCPServer` or a low-level `Server`.
+* `Skills(get_catalog=...)` chooses the skills for each request.
+* `Skills(list_skills=..., get_skill=...)` lets you answer each request yourself.
+* `client.extension(Skills)` lists a server's skills, and its `read_file` downloads and verifies a file.
