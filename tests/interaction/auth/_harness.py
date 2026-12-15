@@ -480,11 +480,15 @@ async def connect_with_oauth(
                 *create_auth_routes(
                     provider,
                     settings.issuer_url,
+                    service_documentation_url=settings.service_documentation_url,
                     client_registration_options=settings.client_registration_options,
                     revocation_options=settings.revocation_options,
+                    identity_assertion_enabled=settings.identity_assertion_enabled,
                 ),
                 *create_protected_resource_routes(
-                    settings.resource_server_url, [settings.issuer_url], settings.required_scopes
+                    settings.resource_server_url,
+                    [settings.issuer_url],
+                    settings.required_scopes if settings.scopes_supported is None else settings.scopes_supported,
                 ),
             ],
         )

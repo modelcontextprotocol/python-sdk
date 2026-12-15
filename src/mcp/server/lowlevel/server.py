@@ -751,8 +751,8 @@ class Server(Generic[LifespanResultT]):
     ) -> Starlette:
         """Return an instance of the StreamableHTTP server app.
 
-        `auth` requires a `token_verifier` or an `auth_server_provider`. Without a verifier,
-        the provider verifies tokens.
+        With `auth`, tokens are verified by `token_verifier`, or by `auth_server_provider` if there
+        is no verifier. Passing `auth` with neither is deprecated, and tokens are not checked.
         """
         # Auto-enable DNS rebinding protection for localhost (IPv4 and IPv6)
         if transport_security is None and host in ("127.0.0.1", "localhost", "::1"):
@@ -789,24 +789,33 @@ class Server(Generic[LifespanResultT]):
         if auth:
             required_scopes = auth.required_scopes or []
             scopes_supported = auth.scopes_supported
+
             if token_verifier is None and auth_server_provider is not None:
                 token_verifier = ProviderTokenVerifier(auth_server_provider)
-            if token_verifier is None:
-                raise ValueError("Must specify either auth_server_provider or token_verifier when auth is enabled")
 
-            middleware = [
-                Middleware(
-                    AuthenticationMiddleware,
-                    backend=BearerAuthBackend(
-                        token_verifier,
-                        resource_server_url=auth.resource_server_url if auth.validate_token_resource else None,
+            # Add auth middleware if token verifier is available
+            if token_verifier is not None:
+                middleware = [
+                    Middleware(
+                        AuthenticationMiddleware,
+                        backend=BearerAuthBackend(
+                            token_verifier,
+                            resource_server_url=auth.resource_server_url if auth.validate_token_resource else None,
+                        ),
                     ),
-                ),
-                Middleware(AuthContextMiddleware),
-            ]
+                    Middleware(AuthContextMiddleware),
+                ]
+            else:
+                warnings.warn(
+                    "Passing `auth` without `token_verifier` is deprecated: this app does not check bearer tokens. "
+                    "Pass `token_verifier`. If you check tokens yourself, replace `auth` with "
+                    "`custom_starlette_routes=create_protected_resource_routes(...)`.",
+                    MCPDeprecationWarning,
+                    stacklevel=2,
+                )
 
             # Add auth endpoints if auth server provider is configured
-            if auth_server_provider:
+            if auth_server_provider is not None:
                 routes.extend(
                     create_auth_routes(
                         provider=auth_server_provider,

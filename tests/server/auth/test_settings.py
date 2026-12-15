@@ -139,11 +139,21 @@ async def test_challenges_name_scopes_supported_and_only_a_403_falls_back_to_the
     assert (insufficient.status_code, extract_scope_from_www_auth(insufficient)) == (403, on_403)
 
 
-def test_the_low_level_app_requires_a_verifier_or_a_provider_with_auth_settings():
-    """SDK-defined: as with `MCPServer`, auth settings need a verifier or a provider."""
-    auth = AuthSettings(issuer_url=ISSUER, resource_server_url=None)
-    with pytest.raises(ValueError) as exc_info:
-        Server("rs").streamable_http_app(auth=auth)
-    assert str(exc_info.value) == snapshot(
-        "Must specify either auth_server_provider or token_verifier when auth is enabled"
+@pytest.mark.anyio
+async def test_the_low_level_app_warns_and_still_publishes_metadata_when_given_only_auth_settings() -> None:
+    """SDK-defined: `auth` with no verifier or provider is deprecated, and the warning points at the caller."""
+    auth = AuthSettings(issuer_url=ISSUER, resource_server_url=RESOURCE, validate_token_resource=False)
+    with pytest.warns(MCPDeprecationWarning) as record:
+        app = Server("notes").streamable_http_app(auth=auth)
+
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://mcp.example.com") as http:
+        response = await http.get("/.well-known/oauth-protected-resource/mcp")
+
+    [warning] = record
+    assert warning.filename == __file__
+    assert str(warning.message) == snapshot(
+        "Passing `auth` without `token_verifier` is deprecated: this app does not check bearer tokens. Pass "
+        "`token_verifier`. If you check tokens yourself, replace `auth` with "
+        "`custom_starlette_routes=create_protected_resource_routes(...)`."
     )
+    assert response.json()["resource"] == str(RESOURCE)
