@@ -937,3 +937,10 @@ def test_find_duplicated_routing_header_detects_repeats_of_routing_headers_only(
     assert find_duplicated_routing_header([("Mcp-Method", "a"), ("Mcp-Method", "a")]) == MCP_METHOD_HEADER
     assert find_duplicated_routing_header([("Mcp-Name", "a"), ("Mcp-Param-X", "1"), ("Mcp-Param-X", "2")]) is None
     assert find_duplicated_routing_header([("accept", "a"), ("accept", "b")]) is None
+
+
+def test_decode_header_value_strips_http_optional_whitespace() -> None:
+    assert decode_header_value(" tools/call ") == "tools/call"
+    assert decode_header_value("\tmy_tool\t ") == "my_tool"
+    encoded = encode_header_value(" padded ")
+    assert decode_header_value(f" {encoded}\t") == " padded "
