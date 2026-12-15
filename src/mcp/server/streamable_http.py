@@ -120,6 +120,9 @@ class EventStore(ABC):
     async def store_event(self, stream_id: StreamId, message: JSONRPCMessage | None) -> EventId:
         """Stores an event for later retrieval.
 
+        If this method raises for a message, the transport logs the error and sends
+        the message without an event ID. That message cannot be replayed.
+
         Args:
             stream_id: ID of the stream the event belongs to
             message: The JSON-RPC message to store, or None for priming events
@@ -1108,8 +1111,11 @@ class StreamableHTTPServerTransport:
                         # messages will be replayed on the re-connect
                         event_id = None
                         if self._event_store:
-                            event_id = await self._event_store.store_event(request_stream_id, message)
-                            logger.debug(f"Stored {event_id} from {request_stream_id}")
+                            try:
+                                event_id = await self._event_store.store_event(request_stream_id, message)
+                                logger.debug(f"Stored {event_id} from {request_stream_id}")
+                            except Exception:  # user code: a failing store must not stop the session's router
+                                logger.exception("Failed to store event; it cannot be replayed")
 
                         if request_stream_id in self._request_streams:
                             try:

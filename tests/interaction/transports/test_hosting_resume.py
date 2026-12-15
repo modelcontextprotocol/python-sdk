@@ -10,6 +10,7 @@ no real time. Every server here uses `retry_interval=0` so reconnection waits ar
 """
 
 import json
+import logging
 
 import anyio
 import httpx2
@@ -20,6 +21,7 @@ from mcp_types import (
     CallToolRequest,
     CallToolRequestParams,
     CallToolResult,
+    JSONRPCMessage,
     JSONRPCNotification,
     JSONRPCRequest,
     JSONRPCResponse,
@@ -32,6 +34,7 @@ from mcp_types.version import LATEST_HANDSHAKE_VERSION
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.streamable_http import EventId, StreamId
 from mcp.shared.message import ClientMessageMetadata
 from tests.interaction._connect import (
     BASE_URL,
@@ -447,3 +450,68 @@ async def test_a_captured_resumption_token_replays_missed_messages_on_a_new_conn
                 )
     assert result == snapshot(CallToolResult(content=[TextContent(text="done")], structured_content={"result": "done"}))
     assert received == snapshot(["first", "second"])
+
+
+class _FlakyEventStore(SequencedEventStore):
+    """Fails the next write after `error` is set, then recovers."""
+
+    error: Exception | None = None
+
+    async def store_event(self, stream_id: StreamId, message: JSONRPCMessage | None) -> EventId:
+        error, self.error = self.error, None
+        if error is not None:
+            raise error
+        return await super().store_event(stream_id, message)
+
+
+@requirement("hosting:resume:store-failure")
+@pytest.mark.parametrize("json_response", [False, True], ids=["sse", "json"])
+async def test_a_result_the_store_fails_to_write_still_arrives_and_the_session_keeps_working(
+    json_response: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed write is logged, and both that call and the next request get a response. SDK-defined."""
+    store = _FlakyEventStore()
+    outage = ConnectionError("store is down")
+    mcp = MCPServer("shop")
+
+    @mcp.tool()
+    async def order() -> str:
+        store.error = outage
+        return "ordered"
+
+    async with connect_over_streamable_http(mcp, event_store=store, json_response=json_response) as client:
+        with anyio.fail_after(5):
+            result = await client.call_tool("order", {})
+            listed = await client.list_tools()
+
+        assert result.content == [TextContent(text="ordered")]
+        assert [tool.name for tool in listed.tools] == ["order"]
+        (logged,) = [record for record in caplog.records if record.levelno >= logging.ERROR]
+        assert logged.exc_info is not None and logged.exc_info[1] is outage
+
+
+@requirement("hosting:resume:store-failure")
+async def test_only_the_message_the_store_fails_to_write_is_sent_without_an_event_id() -> None:
+    """Later messages are stored and get IDs as usual. SDK-defined; raw HTTP because `Client` hides event IDs."""
+    store = _FlakyEventStore()
+    mcp = MCPServer("shop")
+
+    @mcp.tool()
+    async def order(ctx: Context) -> None:
+        store.error = ConnectionError("store is down")
+        await ctx.report_progress(1)
+
+    call = {"name": "order", "_meta": {"progressToken": "p"}}
+    async with mounted_app(mcp, event_store=store) as (http, _):
+        session_id = await initialize_via_http(http)
+        with anyio.fail_after(5):
+            response = await http.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call},
+                headers=base_headers(session_id=session_id),
+            )
+
+        # An SSE parser repeats the last ID on an event that has none, so split the body by hand.
+        priming, progress, result = response.text.strip().split("\r\n\r\n")
+        assert "notifications/progress" in progress
+        assert ["id: " in event for event in (priming, progress, result)] == [True, False, True]
