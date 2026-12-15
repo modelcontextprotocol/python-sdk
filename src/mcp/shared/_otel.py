@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from mcp_types import CallToolResult
-from opentelemetry.context import Context
+from opentelemetry.context import Context, attach, detach
 from opentelemetry.propagate import extract, inject
 from opentelemetry.trace import SpanKind, StatusCode, get_current_span, get_tracer
 from opentelemetry.trace.span import Span
@@ -27,15 +27,23 @@ def otel_span(
     set_status_on_exception: bool = True,
 ) -> Generator[Span]:
     """Create an OTel span."""
-    with _tracer.start_as_current_span(
-        name,
-        kind=kind,
-        attributes=attributes,
-        context=context,
-        record_exception=record_exception,
-        set_status_on_exception=set_status_on_exception,
-    ) as span:
-        yield span
+    # Passing `context` to start_as_current_span only selects the parent; it
+    # does not make the extracted context (including baggage) current inside
+    # the span. Attach it for the duration so baggage propagates to handlers.
+    token = attach(context) if context is not None else None
+    try:
+        with _tracer.start_as_current_span(
+            name,
+            kind=kind,
+            attributes=attributes,
+            context=context,
+            record_exception=record_exception,
+            set_status_on_exception=set_status_on_exception,
+        ) as span:
+            yield span
+    finally:
+        if token is not None:
+            detach(token)
 
 
 def record_result(span: Span, method: str, result: BaseModel | dict[str, Any] | None) -> None:

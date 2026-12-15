@@ -5,7 +5,8 @@ import pytest
 from inline_snapshot import snapshot
 from logfire.testing import CaptureLogfire
 from mcp_types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
-from opentelemetry.trace import StatusCode
+from opentelemetry import baggage
+from opentelemetry.trace import SpanKind, StatusCode
 from opentelemetry.util.types import AttributeValue
 
 from mcp.client.client import Client
@@ -13,7 +14,7 @@ from mcp.server import Server, ServerRequestContext
 from mcp.server.context import CallNext, HandlerResult
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.shared._otel import extract_trace_context
+from mcp.shared._otel import extract_trace_context, otel_span
 from mcp.shared.exceptions import MCPError
 from tests.interaction._connect import connect_over_streamable_http
 
@@ -23,6 +24,20 @@ pytestmark = pytest.mark.anyio
 def test_extract_trace_context_degrades_to_no_parent_on_malformed_traceparent() -> None:
     """A non-string `traceparent` makes `extract()` raise; the helper must return `None`, not propagate."""
     assert extract_trace_context({"traceparent": 123}) is None
+
+
+def test_otel_span_makes_extracted_baggage_current() -> None:
+    """Baggage extracted from `_meta` must be current inside the span (#4116)."""
+    ctx = extract_trace_context(
+        {
+            "traceparent": "00-0af7651916cd43dd8448eb211cdbb47c-00f067aa0ba902b7-01",
+            "baggage": "user=alice,session=42",
+        }
+    )
+    assert ctx is not None
+    with otel_span("handler", kind=SpanKind.SERVER, context=ctx):
+        assert baggage.get_baggage("user") == "alice"
+    assert baggage.get_baggage("user") is None
 
 
 async def test_client_and_server_spans(capfire: CaptureLogfire):
