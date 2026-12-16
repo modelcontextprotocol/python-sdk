@@ -340,6 +340,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         *,
         select_scopes: Callable[[list[str]], Awaitable[list[str]]] | None = None,
         generate_state: Callable[[], Awaitable[str]] | None = None,
+        force_consent: bool = True,
     ):
         """Initialize OAuth2 authentication.
 
@@ -365,6 +366,11 @@ class OAuthClientProvider(RedirectAwareAuth):
             generate_state: Optional callback that returns the `state` for an authorization request,
                 in place of a random one. The value is the flow's CSRF protection, so it must be
                 unguessable and new on every call.
+            force_consent: Whether to automatically add `prompt=consent` to the authorization
+                request when `offline_access` is in the requested scope. Defaults to `True` per
+                OIDC Core §11. Set to `False` for authorization servers (e.g., enterprise Entra ID
+                with admin-granted consent) that issue refresh tokens without `prompt=consent` or
+                reject `prompt=consent` when end-user consent is restricted.
 
         Raises:
             ValueError: If client_metadata_url is provided but not a valid HTTPS URL
@@ -391,6 +397,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         self._generate_state_callback = generate_state
         self._validate_resource_url_callback = validate_resource_url
         self._select_scopes_callback = select_scopes
+        self._force_consent = force_consent
         self._initialized = False
 
     async def _handle_protected_resource_response(self, response: httpx2.Response) -> bool:
@@ -501,7 +508,7 @@ class OAuthClientProvider(RedirectAwareAuth):
 
             # OIDC requires prompt=consent when offline_access is requested
             # https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess
-            if "offline_access" in self.context.client_metadata.scope.split():
+            if self._force_consent and "offline_access" in self.context.client_metadata.scope.split():
                 auth_params["prompt"] = "consent"
 
         authorization_url = _build_authorization_url(auth_endpoint, auth_params)

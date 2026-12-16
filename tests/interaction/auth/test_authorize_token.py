@@ -708,3 +708,124 @@ async def test_a_hash_routed_login_page_finds_the_parameters_in_its_fragment(pat
 
     [authorize_url] = opened
     assert authorize_url.startswith(endpoint)
+
+
+@requirement("client-auth:authorize:offline-access-consent")
+async def test_force_consent_false_omits_prompt_while_retaining_offline_access() -> None:
+    """Opting out of implicit consent omits `prompt=consent` while keeping `offline_access` and PKCE."""
+    headless = HeadlessOAuth()
+    auth = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=InMemoryTokenStorage(),
+        redirect_handler=headless.redirect_handler,
+        callback_handler=headless.callback_handler,
+        force_consent=False,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            Server("guarded", on_list_tools=list_tools),
+            provider=InMemoryAuthorizationServerProvider(),
+            settings=auth_settings(required_scopes=["mcp"], valid_scopes=["mcp", "offline_access"]),
+            auth=auth,
+            headless=headless,
+        ) as (client, _):
+            result = await client.list_tools()
+
+    assert [t.name for t in result.tools] == ["echo"]
+    [authorize_url] = headless.authorize_urls
+    params = {k: v[0] for k, v in parse_qs(urlsplit(authorize_url).query).items()}
+    assert "offline_access" in params["scope"].split(" ")
+    assert "prompt" not in params
+    assert params["code_challenge_method"] == "S256"
+    assert params["state"] != ""
+
+
+@requirement("client-auth:authorize:offline-access-consent")
+@pytest.mark.parametrize("advertised", ["login", "select_account", "consent"])
+async def test_force_consent_false_preserves_endpoint_prompt(advertised: str) -> None:
+    """Explicit authorization-endpoint `prompt` values are preserved when `force_consent=False`."""
+    headless = HeadlessOAuth()
+    auth = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=InMemoryTokenStorage(),
+        redirect_handler=headless.redirect_handler,
+        callback_handler=headless.callback_handler,
+        force_consent=False,
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            Server("guarded", on_list_tools=list_tools),
+            provider=InMemoryAuthorizationServerProvider(),
+            settings=auth_settings(valid_scopes=["mcp", "offline_access"]),
+            auth=auth,
+            headless=headless,
+            app_shim=advertise(f"{BASE_URL}/authorize?prompt={quote(advertised)}"),
+        ) as (client, _):
+            await client.list_tools()
+
+    [authorize_url] = headless.authorize_urls
+    params = parse_qs(urlsplit(authorize_url).query)
+    assert "offline_access" in params["scope"][0].split(" ")
+    assert params["prompt"] == [advertised]
+
+
+@requirement("client-auth:authorize:offline-access-consent")
+async def test_force_consent_false_omits_prompt_on_reauthorization_after_refresh_failure() -> None:
+    """Reauthorization after a failed refresh still respects `force_consent=False`."""
+    provider = InMemoryAuthorizationServerProvider()
+    storage = InMemoryTokenStorage()
+    settings = auth_settings(required_scopes=["mcp"], valid_scopes=["mcp", "offline_access"])
+
+    headless1 = HeadlessOAuth()
+    auth1 = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=storage,
+        redirect_handler=headless1.redirect_handler,
+        callback_handler=headless1.callback_handler,
+        force_consent=False,
+    )
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            Server("guarded", on_list_tools=list_tools),
+            provider=provider,
+            settings=settings,
+            storage=storage,
+            auth=auth1,
+            headless=headless1,
+        ) as (client, _):
+            await client.list_tools()
+
+    # Invalidate both access and refresh tokens so the next session fails refresh and reauthorizes.
+    provider.access_tokens.clear()
+    provider.refresh_tokens.clear()
+
+    headless2 = HeadlessOAuth()
+    auth2 = OAuthClientProvider(
+        server_url=f"{BASE_URL}/mcp",
+        client_metadata=oauth_client_metadata(),
+        storage=storage,
+        redirect_handler=headless2.redirect_handler,
+        callback_handler=headless2.callback_handler,
+        force_consent=False,
+    )
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            Server("guarded", on_list_tools=list_tools),
+            provider=provider,
+            settings=settings,
+            storage=storage,
+            auth=auth2,
+            headless=headless2,
+        ) as (client, _):
+            result = await client.list_tools()
+
+    assert [t.name for t in result.tools] == ["echo"]
+    [reauth_url] = headless2.authorize_urls
+    params = parse_qs(urlsplit(reauth_url).query)
+    assert "offline_access" in params["scope"][0].split(" ")
+    assert "prompt" not in params
