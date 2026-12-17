@@ -19,9 +19,9 @@ def _request(host: str | None, origin: str | None, content_type: str | None = "a
     if content_type is not None:
         headers.append((b"content-type", content_type.encode()))
     if host is not None:
-        headers.append((b"host", host.encode()))
+        headers.append((b"host", host.encode("latin-1")))
     if origin is not None:
-        headers.append((b"origin", origin.encode()))
+        headers.append((b"origin", origin.encode("latin-1")))
     return Request({"type": "http", "method": "GET", "headers": headers})
 
 
@@ -52,6 +52,41 @@ async def test_validate_request_checks_host_then_origin(
 ) -> None:
     """Host is checked first, then Origin; exact and wildcard-port allowlist entries are honoured."""
     middleware = TransportSecurityMiddleware(SETTINGS)
+    response = await middleware.validate_request(_request(host, origin))
+    assert (None if response is None else response.status_code) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("host", "origin", "expected"),
+    [
+        pytest.param("localhost:8321", "http://localhost:8321", None, id="numeric-port"),
+        pytest.param("localhost:", "http://localhost:", None, id="empty-port"),
+        pytest.param("[::1]:8321", "http://[::1]:8321", None, id="ipv6-port"),
+        pytest.param("localhost:@evil.com", None, 421, id="host-userinfo"),
+        pytest.param("localhost:0@evil.com", None, 421, id="host-numeric-prefix"),
+        pytest.param("127.0.0.1:@evil.com", None, 421, id="ipv4-userinfo"),
+        pytest.param("[::1]:@evil.com", None, 421, id="ipv6-userinfo"),
+        pytest.param("localhost:@evil.com:9999", None, 421, id="host-trailing-port"),
+        pytest.param("localhost:@evil.com", "http://evil.com", 421, id="invalid-host-before-origin"),
+        pytest.param("localhost:*", None, 421, id="literal-wildcard"),
+        pytest.param("localhost:²", None, 421, id="non-ascii-digit"),
+        pytest.param("localhost", None, 421, id="missing-colon"),
+        pytest.param("localhost:8321", "http://localhost:0@evil.com", 403, id="origin-userinfo"),
+        pytest.param("localhost:8321", "http://[::1]:@evil.com", 403, id="origin-ipv6-userinfo"),
+        pytest.param("localhost:8321", "http://evil.com", 403, id="unlisted-origin"),
+    ],
+)
+async def test_wildcard_ports_accept_only_empty_or_ascii_numeric_suffixes(
+    host: str, origin: str | None, expected: int | None
+) -> None:
+    """The SDK rejects malformed wildcard ports on Host before checking Origin, including on IPv6 literals."""
+    middleware = TransportSecurityMiddleware(
+        TransportSecuritySettings(
+            allowed_hosts=["localhost:*", "127.0.0.1:*", "[::1]:*"],
+            allowed_origins=["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"],
+        )
+    )
     response = await middleware.validate_request(_request(host, origin))
     assert (None if response is None else response.status_code) == expected
 

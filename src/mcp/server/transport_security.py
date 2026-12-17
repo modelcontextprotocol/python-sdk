@@ -58,16 +58,6 @@ class TransportSecuritySettings(BaseModel):
     """
 
 
-def _is_allowed(value: str, allowlist: list[str]) -> bool:
-    """Whether a Host or Origin value is in the allowlist, where an entry ending in `:*` matches any port."""
-    # Scheme and host are case-insensitive (RFC 9110 section 4.2.3), and neither header carries a path.
-    value = value.lower()
-    entries = {entry.lower() for entry in allowlist}
-    if value in entries:
-        return True
-    return any(value.startswith(entry.removesuffix("*")) for entry in entries if entry.endswith(":*"))
-
-
 def _is_scheme_allowed(origin: str, allowlist: list[str]) -> bool:
     """Whether the allowlist has a `<scheme>://*` entry for this origin's scheme, ignoring case."""
     scheme, separator, _ = origin.lower().partition("://")
@@ -85,13 +75,35 @@ class TransportSecurityMiddleware:
         # If not specified, disable DNS rebinding protection by default for backwards compatibility
         self.settings = settings or TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
+    @staticmethod
+    def _wildcard_port_match(value: str, base: str) -> bool:
+        prefix = base + ":"
+        if not value.startswith(prefix):
+            return False
+        port = value[len(prefix) :]
+        return port == "" or (port.isascii() and port.isdigit())
+
+    @classmethod
+    def _is_allowed(cls, value: str, allowlist: list[str]) -> bool:
+        """Match a Host or Origin against exact entries and wildcard ports."""
+        # Scheme and host are case-insensitive (RFC 9110 section 4.2.3).
+        value = value.lower()
+        for entry in allowlist:
+            entry = entry.lower()
+            if entry.endswith(":*"):
+                if cls._wildcard_port_match(value, entry.removesuffix(":*")):
+                    return True
+            elif value == entry:
+                return True
+        return False
+
     def _validate_host(self, host: str | None) -> bool:
         """Validate the Host header against allowed values."""
         if not host:
             logger.warning("Missing Host header in request")
             return False
 
-        if _is_allowed(host, self.settings.allowed_hosts):
+        if self._is_allowed(host, self.settings.allowed_hosts):
             return True
 
         logger.warning(f"Invalid Host header: {host}")
@@ -104,7 +116,7 @@ class TransportSecurityMiddleware:
             return True
 
         allowlist = self.settings.allowed_origins
-        if _is_allowed(origin, allowlist) or _is_scheme_allowed(origin, allowlist):
+        if self._is_allowed(origin, allowlist) or _is_scheme_allowed(origin, allowlist):
             return True
 
         logger.warning(f"Invalid Origin header: {origin}")

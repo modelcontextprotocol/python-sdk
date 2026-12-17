@@ -21,7 +21,8 @@ Deployed behind a real hostname, that same default rejects **every request** unt
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* `allowed_hosts` entries must match exactly, apart from case: `"mcp.example.com"` matches a bare `Host` header and `"mcp.example.com:*"` matches any port. List both.
+* `allowed_hosts` entries match without regard to case. List both `"mcp.example.com"` for a bare hostname and `"mcp.example.com:*"` for a hostname with a port.
+* In both `allowed_hosts` and `allowed_origins`, `:*` requires a colon followed by ASCII digits or an empty port. For example, `localhost:8321` and `localhost:` match `localhost:*`.
 * `allowed_origins` only matters for browsers, because nothing else sends `Origin`. It is the server-side twin of the CORS configuration in **[Add to an existing app](asgi.md)**.
 * A browser extension's origin can differ on every install, so `allowed_origins` also takes a whole scheme: `"moz-extension://*"` allows every Firefox extension. This doesn't work for `http` or `https`. List each website's origin, such as `"https://app.example.com"`.
 * Behind a reverse proxy that already controls the `Host` header, switch that check off: replace `allowed_hosts=` with `validate_host=False`. `Origin` is still checked.
