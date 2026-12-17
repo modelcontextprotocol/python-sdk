@@ -37,7 +37,7 @@ uv run python -m stories.middleware.client --http
   construction as `MCPServer(name, middleware=[...])`).
 - The middleware signature is **provisional** (see the TODO in
   `src/mcp/server/lowlevel/server.py`): it may change in a 2.x minor release,
-  tightening to a covariant `Context[L]` and gaining an outbound seam.
+  tightening to a covariant `Context[L]`.
 - `ServerMiddleware` / `CallNext` / `HandlerResult` are imported from
   `mcp.server.context` (helper tier); not re-exported at `mcp.server.lowlevel`.
 - Do **not** `await ctx.session.send_request(...)` while wrapping `initialize`

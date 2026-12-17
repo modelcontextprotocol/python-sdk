@@ -42,10 +42,11 @@ import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
-from functools import cached_property
-from typing import Any, Generic, overload
+from functools import cached_property, partial
+from typing import TYPE_CHECKING, Any, Generic, overload
 
 import mcp_types as types
+from mcp_types.methods import MONOLITH_NOTIFICATIONS, MONOLITH_REQUESTS
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel
 from starlette.applications import Starlette
@@ -55,6 +56,7 @@ from starlette.routing import Mount, Route
 from typing_extensions import TypeVar, deprecated
 
 from mcp.server._otel import OpenTelemetryMiddleware
+from mcp.server._results import check_method_result
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAuthMiddleware
 from mcp.server.auth.provider import OAuthAuthorizationServerProvider, TokenVerifier
@@ -76,17 +78,23 @@ from mcp.shared._stream_protocols import ReadStream, WriteStream
 from mcp.shared.exceptions import MCPDeprecationWarning
 from mcp.shared.message import SessionMessage
 
+if TYPE_CHECKING:
+    from mcp._method import Method
+
 logger = logging.getLogger(__name__)
 
 LifespanResultT = TypeVar("LifespanResultT", default=Any)
 
 _ParamsT = TypeVar("_ParamsT", bound=BaseModel, default=BaseModel)
+_ResultT = TypeVar("_ResultT", bound=BaseModel | None, default=None)
 
 RequestHandler = Callable[[ServerRequestContext[LifespanResultT], _ParamsT], Awaitable[HandlerResult]]
 """A registered request handler: `(ctx, params) -> result`."""
 
 NotificationHandler = Callable[[ServerRequestContext[LifespanResultT], _ParamsT], Awaitable[None]]
 """A registered notification handler: `(ctx, params) -> None`."""
+
+_HandlerWrapper = Callable[[RequestHandler[Any, Any], ServerRequestContext[Any], Any], Awaitable[HandlerResult]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,10 +455,14 @@ class Server(Generic[LifespanResultT]):
         # installed. Drop it from this list to opt out.
         # TODO(L54): provisional - signature and semantics may change in a 2.x
         # minor release with the Context/middleware rework (covariant
-        # `Context[L]`, outbound seam).
+        # `Context[L]`).
         self.middleware: list[ServerMiddleware[LifespanResultT]] = [OpenTelemetryMiddleware()]
+        # Internal. Each entry is called as `wrapper(handler, ctx, params)` in place of the handler,
+        # outermost first. Unlike a wrapped handler, it also covers handlers that are added later.
+        self.handler_wrappers: list[_HandlerWrapper] = []
+        self._methods: dict[str, Method[Any, Any]] = {}
         # SEP-2133 extension settings advertised under `ServerCapabilities.extensions`
-        # (identifier -> settings). Higher layers (e.g. `MCPServer(extensions=...)`)
+        # (identifier -> settings). `apply_extensions` and `MCPServer(extensions=...)`
         # populate it; `get_capabilities` reads it when no explicit map is passed.
         self.extensions: dict[str, dict[str, Any]] = {}
         logger.debug("Initializing server %r", name)
@@ -520,8 +532,36 @@ class Server(Generic[LifespanResultT]):
         never `None`. Replaces any existing handler. A handler for
         `notifications/initialized` runs after the runner has marked the
         connection initialized.
+
+        On 2026-07-28, Streamable HTTP and in-process connections drop the client's notifications,
+        except those registered with `add_method`.
         """
         self._notification_handlers[method] = HandlerEntry(params_type, handler)
+
+    def add_method(
+        self,
+        method: Method[_ParamsT, _ResultT],
+        handler: Callable[[ServerRequestContext[LifespanResultT], _ParamsT], Awaitable[_ResultT]],
+    ) -> None:
+        """Register the handler for a custom request or notification. Replaces any existing handler.
+
+        The server validates the params and the result against `method`, checks the `Mcp-Name` header against
+        its `name_param`, and delivers a notification on every transport.
+
+        Provisional: may change in a 2.x minor release.
+        """
+        if method.name in MONOLITH_REQUESTS or method.name in MONOLITH_NOTIFICATIONS:
+            raise ValueError(f"{method.name!r} is a core method; use add_request_handler or add_notification_handler")
+        if not self._methods:
+            # Outermost, so that it also checks what the other wrappers return.
+            self.handler_wrappers.insert(0, partial(check_method_result, self._methods))
+        self._methods[method.name] = method
+        handlers = self._notification_handlers if method.result_type is None else self._request_handlers
+        handlers[method.name] = HandlerEntry(method.params_type, handler)
+
+    def get_method(self, name: str) -> Method[Any, Any] | None:
+        """Return the `Method` that `add_method` registered under `name`, or `None`. Provisional."""
+        return self._methods.get(name)
 
     def get_request_handler(self, method: str) -> HandlerEntry[LifespanResultT] | None:
         """Return the registered entry for a request method, or `None`."""

@@ -7,16 +7,16 @@ capability ad, use `advertise()`.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Generic, Literal, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, Final, Generic, Literal, TypeVar, cast, get_args
 
 from mcp_types import CORE_RESULT_TYPES, CallToolResult, InputRequiredResult, Result
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import AliasChoices, AliasPath, BaseModel
 from pydantic.fields import FieldInfo
-from typing_extensions import Protocol
 
+from mcp.client._middleware import ClientMiddleware
 from mcp.shared.extension import validate_extension_identifier
 
 if TYPE_CHECKING:
@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 __all__ = [
     "ClaimContext",
     "ClientExtension",
-    "ClientExtensionBinding",
     "NotificationBinding",
     "ResultClaim",
     "UnexpectedClaimedResult",
@@ -56,15 +55,6 @@ def _wire_keys(name: str, field: FieldInfo) -> frozenset[str]:
 
 ClaimedT = TypeVar("ClaimedT", bound=Result)
 NotifyParamsT = TypeVar("NotifyParamsT", bound=BaseModel)
-BoundT_co = TypeVar("BoundT_co", covariant=True)
-
-
-class ClientExtensionBinding(Protocol[BoundT_co]):
-    """An extension that exposes a typed API for one connected client."""
-
-    def bind(self, session: ClientSession) -> BoundT_co:
-        """Return the extension API bound to `session`."""
-        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -156,11 +146,24 @@ class NotificationBinding(Generic[NotifyParamsT]):
 class ClientExtension:
     """Base class for an opt-in client extension; override only what you need.
 
-    The surface is declarative, fixed at construction, and never receives the client.
+    What an extension contributes is read once, when the `Client` is constructed. To give
+    applications an API, define `bind(self, client)`: `Client.extension` returns its result.
+
+    Set `requires_extensions` and `requires_capabilities` on the class or the instance.
+    If a dependency is missing, entering the `Client` raises `RuntimeError` before it connects.
+    Both attributes, `middleware_layers` and `on_extensions_registered` are provisional:
+    they may change in a 2.x minor release.
     """
 
     #: Reverse-DNS extension identifier, advertised under `ClientCapabilities.extensions`.
     identifier: str
+
+    # Not annotated, so that they don't become fields of an extension that is also a pydantic model.
+    requires_extensions = cast(Sequence[str], ())
+    """The identifiers of the other extensions that this extension needs."""
+
+    requires_capabilities = cast(Sequence[str], ())
+    """The client capabilities that this extension needs, from `"elicitation"`, `"roots"` and `"sampling"`."""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -182,8 +185,23 @@ class ClientExtension:
         return ()
 
     def notifications(self) -> Sequence[NotificationBinding[Any]]:
-        """Server notifications this extension observes."""
+        """Server notifications this extension observes. See `Method.client_binding`."""
         return ()
+
+    def middleware_layers(self) -> Sequence[ClientMiddleware]:
+        """Middleware this extension adds, outermost first.
+
+        A request first passes through the middleware of the application and of earlier extensions.
+        A middleware function turns off the client's default cache. See `Client.cache`.
+        """
+        return ()
+
+    def on_extensions_registered(self, extensions: Mapping[str, Mapping[str, Any]]) -> None:
+        """Called once before the client connects. Raise an exception to stop it from connecting.
+
+        Args:
+            extensions: The settings of every extension on the client, by identifier.
+        """
 
 
 class _AdvertiseOnly(ClientExtension):

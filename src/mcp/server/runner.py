@@ -34,12 +34,13 @@ from mcp_types import (
     PROTOCOL_VERSION_META_KEY,
     SERVER_INFO_META_KEY,
     UNSUPPORTED_PROTOCOL_VERSION,
-    CacheableResult,
     ErrorData,
     Implementation,
     InitializeRequestParams,
     InitializeResult,
     JSONRPCRequest,
+    NotificationParams,
+    ProgressToken,
     RequestId,
     RequestParams,
     RequestParamsMeta,
@@ -52,15 +53,18 @@ from mcp_types.version import (
     LATEST_MODERN_VERSION,
     MODERN_PROTOCOL_VERSIONS,
 )
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from typing_extensions import TypeVar
 
-from mcp.server.caching import apply_cache_hint
+from mcp.server._lifespan import split_state
+from mcp.server._results import with_cache_hint
 from mcp.server.connection import Connection, NotifyOnlyOutbound
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.models import InitializationOptions
 from mcp.server.session import ServerSession
 from mcp.shared._context_streams import ContextReceiveStream
+from mcp.shared._middleware import dump_result as _dump_result
+from mcp.shared._middleware import progress_token_of
 from mcp.shared._stream_protocols import ReadStream, WriteStream
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
@@ -70,7 +74,7 @@ from mcp.shared.message import MessageMetadata, ServerMessageMetadata, SessionMe
 from mcp.shared.transport_context import TransportContext
 
 if TYPE_CHECKING:
-    from mcp.server.lowlevel.server import Server
+    from mcp.server.lowlevel.server import RequestHandler, Server
 
 __all__ = [
     "CallNext",
@@ -107,23 +111,6 @@ def _extract_meta(params: Mapping[str, Any] | None) -> RequestParamsMeta | None:
         return None
 
 
-def _dump_result(result: Any) -> dict[str, Any]:
-    if result is None:
-        return {}
-    if isinstance(result, ErrorData):
-        # ErrorData is a JSON-RPC error, not a success result. Handler returns
-        # already raise in `_inner`; this catches middleware returning one.
-        raise MCPError.from_error_data(result)
-    if isinstance(result, BaseModel):
-        return result.model_dump(by_alias=True, mode="json", exclude_none=True)
-    if isinstance(result, dict):
-        # Copied so callers own the returned dict: handlers and middleware may
-        # retain the object they returned, and the outbound pipeline shapes the
-        # wire form without reaching into anything the handler still holds.
-        return dict(cast(dict[str, Any], result))
-    raise TypeError(f"handler returned {type(result).__name__}; expected BaseModel, dict, or None")
-
-
 async def aclose_shielded(connection: Connection) -> None:
     """Unwind ``connection.exit_stack`` under a shielded, bounded scope.
 
@@ -151,6 +138,10 @@ def _apply_middleware(
     """Adapt one middleware to the `CallNext` shape: bind `call_next`, take
     `ctx` at call time so a rewritten context flows down the chain."""
     return middleware(ctx, call_next)
+
+
+async def _ignore(ctx: ServerRequestContext[Any], params: NotificationParams) -> None:
+    pass
 
 
 @dataclass
@@ -216,7 +207,7 @@ class ServerRunner(Generic[LifespanT]):
             # Absent params validate as {} (required fields still reject), so
             # the handler receives the model with its defaults, never None.
             typed_params = entry.params_type.model_validate({} if params is None else params, by_name=False)
-            result = await entry.handler(ctx, typed_params)
+            result = await self._wrap(entry.handler)(ctx, typed_params)
             if isinstance(result, ErrorData):
                 # Raise inside the chain so middleware observes the failure.
                 raise MCPError.from_error_data(result)
@@ -273,6 +264,10 @@ class ServerRunner(Generic[LifespanT]):
             entry = self.server.get_notification_handler(method)
             if entry is None:
                 logger.debug("no handler for notification %s", method)
+                if method in _methods.SPEC_CLIENT_NOTIFICATION_METHODS:
+                    # Wrappers receive core notifications even when no handler is registered.
+                    typed_params = NotificationParams.model_validate(params or {}, by_name=False)
+                    await self._wrap(_ignore)(ctx, typed_params)
                 return
             # Same absent-params contract as requests.
             try:
@@ -280,7 +275,7 @@ class ServerRunner(Generic[LifespanT]):
             except ValidationError:
                 logger.warning("dropped %r: malformed params", method)
                 return
-            await entry.handler(ctx, typed_params)
+            await self._wrap(entry.handler)(ctx, typed_params)
 
         call = self._compose_server_middleware(_inner)
         try:
@@ -301,6 +296,11 @@ class ServerRunner(Generic[LifespanT]):
         for middleware in reversed(self.server.middleware):
             call = partial(_apply_middleware, middleware, call)
         return call
+
+    def _wrap(self, handler: RequestHandler[Any, Any]) -> RequestHandler[Any, Any]:
+        for wrapper in reversed(self.server.handler_wrappers):
+            handler = partial(wrapper, handler)
+        return handler
 
     def _make_context(
         self,
@@ -327,9 +327,11 @@ class ServerRunner(Generic[LifespanT]):
         # notification has no request to opt in (and no response stream to carry
         # the log entry), so its `_meta` never opens the gate.
         session = ServerSession(dctx, self.connection, request_meta=meta if dctx.request_id is not None else None)
+        lifespan_context, extension_states = split_state(self.lifespan_state)
         return ServerRequestContext(
             session=session,
-            lifespan_context=self.lifespan_state,
+            lifespan_context=lifespan_context,
+            _extension_states=extension_states,
             method=method,
             params=params,
             request_id=dctx.request_id,
@@ -355,14 +357,7 @@ class ServerRunner(Generic[LifespanT]):
         middleware that short-circuits without `call_next` owns its result,
         envelope included.
         """
-        # MRTR carve-out: `input_required` interim results, typed or mapping, never get hints.
-        if (hint := self.server.cache_hints.get(method)) is not None:
-            if isinstance(result, CacheableResult):
-                result = apply_cache_hint(result, hint)
-            elif isinstance(result, Mapping) and not _methods.is_input_required(result):
-                # Hint keys first so wire keys the handler set win, matching `apply_cache_hint` precedence.
-                result = {"ttlMs": hint.ttl_ms, "cacheScope": hint.scope, **result}
-        dumped = _dump_result(result)
+        dumped = _dump_result(with_cache_hint(result, self.server.cache_hints.get(method)))
         # A modern-era extension `resultType` (outside the core vocabulary) marks
         # a claimed shape owned by the extension that defined it: the per-version
         # surface doesn't describe it, so the sieve applies to core results only.
@@ -577,6 +572,10 @@ class _NoServerRequestsDispatchContext:
     @property
     def request_id(self) -> RequestId | None:
         return self._inner.request_id
+
+    @property
+    def progress_token(self) -> ProgressToken | None:
+        return progress_token_of(self._inner)
 
     @property
     def message_metadata(self) -> MessageMetadata:
@@ -870,5 +869,23 @@ def modern_on_request(server: Server[LifespanT], lifespan_state: LifespanT) -> O
             connection=connection,
             lifespan_state=lifespan_state,
         )
+
+    return handle
+
+
+# The `OnNotify` callback for 2026-07-28 HTTP and in-process connections. It drops core
+# notifications: over HTTP, `notifications/cancelled` could refer to another caller's request.
+# Internal: a docstring would add it to the API reference.
+def modern_on_notify(server: Server[LifespanT], lifespan_state: LifespanT, protocol_version: str) -> OnNotify:
+    async def handle(dctx: DispatchContext[TransportContext], method: str, params: Mapping[str, Any] | None) -> None:
+        if server.get_method(method) is None or server.get_notification_handler(method) is None:
+            logger.debug("dropped client notification %r at %s", method, protocol_version)
+            return
+        connection = Connection.from_envelope(protocol_version, None, None)
+        runner = ServerRunner(server, connection, lifespan_state)
+        try:
+            await runner.on_notify(_NoServerRequestsDispatchContext(dctx), method, params)
+        finally:
+            await aclose_shielded(connection)
 
     return handle

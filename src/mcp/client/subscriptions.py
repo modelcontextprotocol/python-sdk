@@ -9,10 +9,10 @@ subscription refetches what it depends on.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from itertools import count
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
 import mcp_types as types
@@ -78,7 +78,7 @@ class ListenRoute:
     def __init__(self) -> None:
         self.honored: types.SubscriptionFilter | None = None
         self.acked = anyio.Event()
-        self.error: MCPError | None = None
+        self.error: Exception | None = None
         self.end: _SubscriptionEnd | None = None
         self._honored_uris: frozenset[str] = frozenset()
         self._pending: dict[ServerEvent, None] = {}
@@ -117,7 +117,7 @@ class ListenRoute:
         self._pending[event] = None
         self._wake.set()
 
-    def settle(self, end: _SubscriptionEnd, error: MCPError | None = None) -> None:
+    def settle(self, end: _SubscriptionEnd, error: Exception | None = None) -> None:
         """Record the stream's end; the first reason wins and wakes both waiters."""
         if self.end is None:
             self.end = end
@@ -243,21 +243,27 @@ async def listen(
     session._stamp(data, opts)  # pyright: ignore[reportPrivateUsage]
     driver_scope = anyio.CancelScope()
 
+    async def write(method: str, params: Mapping[str, Any] | None, opts: CallOptions) -> dict[str, Any]:
+        try:
+            return await session._dispatcher.send_raw_request(  # pyright: ignore[reportPrivateUsage]
+                method, params, opts
+            )
+        except ValueError as error:
+            # A raw request id collided with our minted listen id: fail this subscription
+            # and release the route in this same slice, so it cannot consume the raw caller's ack.
+            session._unregister_listen_route(request_id)  # pyright: ignore[reportPrivateUsage]
+            raise MCPError(types.INTERNAL_ERROR, str(error)) from error
+
     async def drive() -> None:
         # Deliberately no result timeout: the response arrives when the stream ends.
         with driver_scope:
             try:
-                await session._dispatcher.send_raw_request(  # pyright: ignore[reportPrivateUsage]
-                    data["method"], data.get("params"), opts
+                await session._run_middleware(  # pyright: ignore[reportPrivateUsage]
+                    data["method"], data.get("params"), opts, write
                 )
-            except MCPError as error:
+            except Exception as error:
+                # This is a background task, so an uncaught exception from middleware would close the session.
                 route.settle("lost", error=error)
-                return
-            except ValueError as error:
-                # A raw request id collided with our minted listen id: fail this subscription
-                # and release the route in this same slice, so it cannot consume the raw caller's ack.
-                session._unregister_listen_route(request_id)  # pyright: ignore[reportPrivateUsage]
-                route.settle("lost", error=MCPError(types.INTERNAL_ERROR, str(error)))
                 return
             # A result, whatever its body, is the spec's graceful close; with no prior ack
             # it opens the subscription already closed.
