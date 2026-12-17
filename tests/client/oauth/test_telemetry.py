@@ -1,6 +1,7 @@
 """The log record and the OpenTelemetry span for each step that `OAuthApp` runs."""
 
 import logging
+from typing import Any
 
 import anyio
 import pytest
@@ -8,7 +9,17 @@ from inline_snapshot import snapshot
 from logfire.testing import CaptureLogfire
 from opentelemetry.trace import StatusCode
 
-from mcp.client.oauth import AuthorizationRequiredError, Discovery, OAuthApp, OAuthError, OAuthSteps, StepContext
+from mcp import Client, ClientSession
+from mcp.client import MCPMessage, SendNext
+from mcp.client.oauth import (
+    AuthorizationRequiredError,
+    BearerAuth,
+    Discovery,
+    OAuthApp,
+    OAuthError,
+    OAuthSteps,
+    StepContext,
+)
 from tests.client.oauth._harness import (
     ISSUER_METADATA_URL,
     REDIRECT_URI,
@@ -111,3 +122,21 @@ async def test_the_span_of_a_failed_step_has_the_reason_but_not_the_exception(ca
     span = capfire.exporter.exported_spans[-1]
     assert span.attributes is not None and span.attributes["error.type"] == "application_error"
     assert (span.status.status_code, span.status.description, span.events) == (StatusCode.ERROR, None, ())
+
+
+async def test_the_span_of_a_request_with_middleware_does_not_record_an_oauth_error(capfire: CaptureLogfire) -> None:
+    """SDK-defined: the cause of the error may contain a secret."""
+
+    async def get_token() -> str:
+        raise RuntimeError("Invalid key: secret-1")
+
+    async def forward(message: MCPMessage[ClientSession], call_next: SendNext) -> dict[str, Any]:
+        return await call_next(message)
+
+    async with Client(SERVER_URL, auth=BearerAuth(get_token), middleware=[forward], mode="2026-07-28") as client:
+        with pytest.raises(OAuthError):
+            await client.list_tools()
+
+    span = capfire.exporter.exported_spans[-1]
+    assert (span.name, span.status.is_ok) == ("MCP send tools/list", False)
+    assert "secret-1" not in span.to_json()
