@@ -11,6 +11,7 @@ import anyio
 import anyio.to_thread
 import pydantic_core
 from mcp_types import CallToolResult, ContentBlock, InputRequiredResult, TextContent
+from mcp_types._wire_base import enable_collection_fail_fast
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -159,8 +160,12 @@ class FuncMetadata(BaseModel):
     output_model: Annotated[Any, WithJsonSchema(None)] = None
     wrap_output: bool = False
     _adapter: tuple[Any, TypeAdapter[Any]] | None = PrivateAttr(default=None)
+    _arg_validator: pydantic_core.SchemaValidator = PrivateAttr()
 
     def model_post_init(self, context: Any, /) -> None:
+        arg_schema = enable_collection_fail_fast(self.arg_model.__pydantic_core_schema__)
+        root_schema = arg_schema["schema"] if arg_schema["type"] == "definitions" else arg_schema
+        self._arg_validator = pydantic_core.SchemaValidator(arg_schema, config=root_schema.get("config"))
         if self.output_model is not None and self.output_schema is None:
             # StrictJsonSchema raises instead of warning, so an unserializable return type fails construction.
             schema = self._output_adapter(self.output_model).json_schema(schema_generator=StrictJsonSchema)
@@ -182,7 +187,7 @@ class FuncMetadata(BaseModel):
         before the tool function itself runs.
         """
         arguments_pre_parsed = self.pre_parse_json(arguments_to_validate)
-        arguments_parsed_model = self.arg_model.model_validate(arguments_pre_parsed)
+        arguments_parsed_model = cast(ArgModelBase, self._arg_validator.validate_python(arguments_pre_parsed))
         return arguments_parsed_model.model_dump_one_level()
 
     async def call_fn(

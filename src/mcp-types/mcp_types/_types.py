@@ -15,12 +15,15 @@ from pydantic import (
     ConfigDict,
     Field,
     FileUrl,
+    GetCoreSchemaHandler,
     TypeAdapter,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
+from pydantic_core import CoreSchema
 from typing_extensions import TypedDict
 
+from mcp_types._wire_base import enable_collection_fail_fast
 from mcp_types.jsonrpc import RequestId
 
 DEFAULT_NEGOTIATED_VERSION: Final[str] = "2025-03-26"
@@ -46,6 +49,10 @@ class MCPModel(BaseModel):
     """Base class for all MCP protocol types."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: type[BaseModel], handler: GetCoreSchemaHandler) -> CoreSchema:
+        return enable_collection_fail_fast(handler(source))
 
 
 Meta: TypeAlias = dict[str, Any]
