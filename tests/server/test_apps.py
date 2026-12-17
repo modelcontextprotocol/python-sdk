@@ -27,7 +27,7 @@ from mcp.server.apps import (
 )
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
-from mcp.server.mcpserver.resources import TextResource
+from mcp.server.mcpserver.resources import FunctionResource, TextResource
 
 pytestmark = pytest.mark.anyio
 
@@ -301,4 +301,34 @@ def test_add_resource_rejects_an_explicit_non_app_mime_type() -> None:
         apps.add_resource(TextResource(uri="ui://e/app.html", name="e", mime_type="text/html", text="x"))
     assert str(exc_info.value) == snapshot(
         "MCP Apps resources are served as 'text/html;profile=mcp-app', got 'text/html'"
+    )
+
+
+async def test_add_resource_accepts_function_resource_without_mime_type() -> None:
+    """`FunctionResource.from_function()` with omitted `mime_type` should not mark `mime_type` as explicitly set."""
+    apps = Apps()
+    apps.add_resource(FunctionResource.from_function(lambda: "<title>f</title>", uri="ui://f/app.html", name="f"))
+
+    async with Client(MCPServer("f", extensions=[apps])) as client:
+        result = await client.read_resource("ui://f/app.html")
+
+    assert isinstance(result.contents[0], TextResourceContents)
+    assert result.contents[0].mime_type == APP_MIME_TYPE
+    assert result.contents[0].text == "<title>f</title>"
+
+
+def test_add_resource_rejects_function_resource_with_explicit_non_app_mime_type() -> None:
+    """`FunctionResource.from_function()` with an explicit non-app `mime_type` is still rejected."""
+    apps = Apps()
+    with pytest.raises(ValueError) as exc_info:
+        apps.add_resource(
+            FunctionResource.from_function(
+                lambda: "x",
+                uri="ui://g/app.html",
+                name="g",
+                mime_type="text/plain",
+            )
+        )
+    assert str(exc_info.value) == snapshot(
+        "MCP Apps resources are served as 'text/html;profile=mcp-app', got 'text/plain'"
     )

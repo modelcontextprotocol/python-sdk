@@ -123,16 +123,20 @@ class FunctionResource(Resource):
         # ensure the arguments are properly cast
         fn = validate_call(fn)
 
+        kwargs: dict[str, Any] = {}
+        if mime_type is not None:
+            kwargs["mime_type"] = mime_type
+
         return cls(
             uri=uri,
             name=func_name,
             title=title,
             description=description or fn.__doc__ or "",
-            mime_type=mime_type or "text/plain",
             fn=fn,
             icons=icons,
             annotations=annotations,
             meta=meta,
+            **kwargs,
         )
 
 
