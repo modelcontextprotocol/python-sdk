@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, NoReturn
 
+import anyio
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import INVALID_PARAMS, ErrorData, RequestParamsMeta, Resource
@@ -585,3 +586,25 @@ async def test_combined_listings_leave_the_cache_hints_unset_when_the_server_sen
 
     assert listing.model_fields_set == snapshot({"next_cursor", "skills"})
     assert directory.model_fields_set == snapshot({"next_cursor", "resources"})
+
+
+async def test_listing_raises_when_the_server_keeps_returning_new_cursors() -> None:
+    """SDK-defined: `list_skills` and `read_directory` fetch a limited number of pages."""
+
+    async def list_skills(ctx: ServerRequestContext, params: ListSkillsRequestParams) -> ListSkillsResult:
+        return ListSkillsResult(skills=[], next_cursor=str(int(params.cursor or 0) + 1))
+
+    async def read_directory(
+        ctx: ServerRequestContext, params: ReadResourceDirectoryRequestParams
+    ) -> ReadResourceDirectoryResult:
+        return ReadResourceDirectoryResult(resources=[], next_cursor=str(int(params.cursor or 0) + 1))
+
+    extension = Skills(list_skills=list_skills, get_skill=_get_skill, read_directory=read_directory)
+    async with Client(MCPServer("catalog", extensions=[extension]), extensions=[ClientSkills()]) as client:
+        skills = client.extension(ClientSkills)
+        with anyio.fail_after(5), pytest.raises(ValueError) as listing:
+            await skills.list_skills()
+        with anyio.fail_after(5), pytest.raises(ValueError) as directory:
+            await skills.read_directory("skill://git-workflow")
+    assert str(listing.value) == snapshot("skills/list has more than 100 pages")
+    assert str(directory.value) == snapshot("resources/directory/read has more than 100 pages")

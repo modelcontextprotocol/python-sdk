@@ -29,7 +29,7 @@ The Bookshop MCP server has these skills. To use one, call read_skill with its U
 - refunds (skill://refunds/SKILL.md): Handle a refund. Use when a customer wants to return a book.\
 """)
     assert isinstance(policy, TextResourceContents)
-    assert policy.text.strip() == snapshot("Unread books can be returned within 30 days.")
+    assert policy.text.strip() == snapshot("Books can be returned within 30 days of delivery.")
 
 
 async def test_the_refunds_skill_mentions_the_servers_tools() -> None:
@@ -47,7 +47,7 @@ async def test_read_skill_fetches_an_entry_that_it_was_not_given() -> None:
         reader = tutorial002_client.SkillReader(client, [])
         policy = await reader.read_skill("skill://refunds/SKILL.md", "references/policy.md")
     assert policy.splitlines() == snapshot(
-        ["From the Bookshop MCP server:", "", "Unread books can be returned within 30 days."]
+        ["From the Bookshop MCP server:", "", "Books can be returned within 30 days of delivery."]
     )
 
 

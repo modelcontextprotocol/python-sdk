@@ -1,5 +1,6 @@
 """`SkillsClient.read_file` and the checks behind it."""
 
+import base64
 import hashlib
 from collections.abc import Mapping
 
@@ -181,7 +182,7 @@ async def test_a_path_cannot_leave_a_dynamic_skill(path: str) -> None:
     [
         [TextResourceContents(uri="skill://other/SKILL.md", text=SKILL_MD)],
         [TextResourceContents(uri=URI, text=SKILL_MD), TextResourceContents(uri=URI, text="More.")],
-        [BlobResourceContents(uri=URI, blob="a")],
+        [BlobResourceContents(uri=URI, blob="!!!!")],
     ],
     ids=["another file", "two files", "bad base64"],
 )
@@ -195,6 +196,18 @@ async def test_a_malformed_response_is_refused(contents: list[TextResourceConten
     assert await read_error(Server("shop", on_read_resource=read_resource), entry({}), "SKILL.md") == snapshot(
         "server did not return exactly one valid text or blob item for 'skill://refunds/SKILL.md'"
     )
+
+
+async def test_a_blob_can_contain_line_breaks() -> None:
+    """SDK-defined: some base64 encoders wrap their output."""
+
+    async def read_resource(ctx: ServerRequestContext, params: ReadResourceRequestParams) -> ReadResourceResult:
+        assert params.uri == URI
+        blob = base64.encodebytes(SKILL_MD.encode()).decode()
+        return ReadResourceResult(contents=[BlobResourceContents(uri=URI, blob=blob)])
+
+    async with Client(Server("shop", on_read_resource=read_resource), extensions=[Skills()]) as client:
+        assert (await client.extension(Skills).read_file(entry({}))).text == SKILL_MD
 
 
 async def test_read_file_requests_only_that_file_and_forwards_meta() -> None:

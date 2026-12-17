@@ -427,12 +427,13 @@ def test_a_yaml_syntax_error_names_the_file() -> None:
 
 def test_an_in_memory_file_must_be_inside_a_skill() -> None:
     """SDK-defined: a mistyped path is an error, not a missing file."""
-    paths = ["SKILL.md", "/refunds/a.md", "refunds/../a.md", "refund/a.md"]
+    paths = ["SKILL.md", "/refunds/a.md", "refunds/../a.md", "refunds/a\\b.md", "refund/a.md"]
     assert [load_error({"refunds/SKILL.md": skill_md(), path: b""}) for path in paths] == snapshot(
         [
             "'SKILL.md' must be a relative path like 'my-skill/SKILL.md'",
             "'/refunds/a.md' must be a relative path like 'my-skill/SKILL.md'",
             "'refunds/../a.md' must be a relative path like 'my-skill/SKILL.md'",
+            "'refunds/a\\\\b.md' must be a relative path like 'my-skill/SKILL.md'",
             "refund/a.md is not in a directory with a SKILL.md",
         ]
     )

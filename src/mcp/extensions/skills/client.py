@@ -40,6 +40,8 @@ from mcp.extensions.skills.types import (
 
 __all__ = ["SkillFile", "SkillVerificationError", "Skills", "SkillsClient", "verify_file"]
 
+_MAX_PAGES = 100
+
 _PageT = TypeVar("_PageT", ListSkillsResult, ReadResourceDirectoryResult)
 
 
@@ -79,7 +81,10 @@ class SkillFile:
 def _decode_file(uri: str, result: ReadResourceResult) -> SkillFile:
     try:
         [item] = [item for item in result.contents if item.uri == uri]
-        content = item.text.encode("utf-8") if isinstance(item, TextResourceContents) else base64.b64decode(item.blob)
+        if isinstance(item, TextResourceContents):
+            content = item.text.encode("utf-8")
+        else:
+            content = base64.b64decode("".join(item.blob.split()), validate=True)
     except ValueError as exc:
         raise SkillVerificationError(f"server did not return exactly one valid text or blob item for {uri!r}") from exc
     return SkillFile(uri=uri, content=content, mime_type=item.mime_type)
@@ -134,7 +139,7 @@ class SkillsClient:
 
         Raises:
             ValueError: If the server doesn't advertise the Skills extension, its response is not
-                SEP-2640 conformant, or it repeats a pagination cursor.
+                SEP-2640 conformant, it repeats a pagination cursor, or it has over 100 pages.
             MCPError: If the server returns an error response.
         """
         self._require_extension()
@@ -142,7 +147,7 @@ class SkillsClient:
         skills: list[Skill] = []
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
-        while True:
+        for _ in range(_MAX_PAGES):
             page = await self._client.request(LIST_SKILLS, ListSkillsRequestParams(cursor=cursor, _meta=meta))
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
             if page.next_cursor is not None and page.next_cursor in seen_cursors:
@@ -158,6 +163,7 @@ class SkillsClient:
                 return _merge_pages(pages, skills=skills)
             seen_cursors.add(page.next_cursor)
             cursor = page.next_cursor
+        raise ValueError(f"skills/list has more than {_MAX_PAGES} pages")
 
     async def get_skill(self, uri: str, *, meta: RequestParamsMeta | None = None) -> GetSkillResult:
         """Call `skills/get` for `uri` and validate the result.
@@ -217,7 +223,7 @@ class SkillsClient:
 
         Raises:
             ValueError: If the server doesn't advertise the `directoryRead` setting, its response
-                is not a valid child listing of `uri`, or it repeats a pagination cursor.
+                is not a valid child listing of `uri`, it repeats a pagination cursor, or it has over 100 pages.
             MCPError: If the server returns an error response.
         """
         self._require_extension(directory_read=True)
@@ -225,7 +231,7 @@ class SkillsClient:
         resources: list[Resource] = []
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
-        while True:
+        for _ in range(_MAX_PAGES):
             params = ReadResourceDirectoryRequestParams(uri=uri, cursor=cursor, _meta=meta)
             page = await self._client.request(READ_RESOURCE_DIRECTORY, params)
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
@@ -242,3 +248,4 @@ class SkillsClient:
                 return _merge_pages(pages, resources=resources)
             seen_cursors.add(page.next_cursor)
             cursor = page.next_cursor
+        raise ValueError(f"resources/directory/read has more than {_MAX_PAGES} pages")

@@ -100,7 +100,7 @@ def _uri(path: PurePosixPath) -> str:
 
 
 def _relative_path(path: str) -> PurePosixPath:
-    if "/" not in path or {"", ".", ".."} & set(path.split("/")):
+    if "/" not in path or "\\" in path or {"", ".", ".."} & set(path.split("/")):
         raise ValueError(f"{path!r} must be a relative path like 'my-skill/SKILL.md'")
     return PurePosixPath(path)
 
