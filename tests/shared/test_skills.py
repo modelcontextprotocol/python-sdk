@@ -361,3 +361,19 @@ def test_validate_directory_result_rejects_a_uri_outside_the_directory() -> None
     result = ReadDirectoryResult(resources=[Resource(uri="skill://other/file.md", name="file.md")])
     with pytest.raises(ValueError, match="not a child"):
         validate_directory_result("skill://pdf/templates", result)
+
+
+def test_skill_resources_fails_fast_on_invalid_collection_elements() -> None:
+    """SDK-defined: invalid entries in `Skill.resources` stop at the first failing item."""
+    small = {
+        "uri": "skill://pdf/SKILL.md",
+        "frontmatter": {"name": "pdf", "description": "Read PDFs"},
+        "resources": [{"uri": "skill://pdf/a.md", "digest": "bad", "size": 1}] * 2,
+    }
+    large = {**small, "resources": [{"uri": "skill://pdf/a.md", "digest": "bad", "size": 1}] * 50}
+
+    with pytest.raises(ValidationError) as small_exc:
+        Skill.model_validate(small)
+    with pytest.raises(ValidationError) as large_exc:
+        Skill.model_validate(large)
+    assert len(large_exc.value.errors()) == len(small_exc.value.errors())
