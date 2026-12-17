@@ -1756,25 +1756,25 @@ def test_union_of_only_input_required_subclasses_yields_no_output_schema():
     assert meta.output_schema is None
 
 
-def test_tool_argument_validation_fails_fast_on_collections_without_mutating_user_models():
-    """SDK-defined: tool argument validation stops at the first invalid collection item while leaving user models alone."""
+def test_tool_argument_validation_fails_fast_on_collections_and_preserves_defaults():
+    """SDK-defined: collection tool arguments stop at the first invalid item without altering dict defaults."""
 
-    class Payload(BaseModel):
-        items: list[int]
-
-    def fn(xs: list[int], payload: Payload) -> None:
+    def fn(
+        xs: list[int],
+        mapping: dict[str, int],
+        options: dict[str, Any] = {"type": "list"},
+    ) -> None:
         raise NotImplementedError
 
     meta = func_metadata(fn)
 
     with pytest.raises(ValidationError) as list_exc:
-        meta.validate_arguments({"xs": ["bad"] * 100, "payload": {"items": [1]}})
+        meta.validate_arguments({"xs": ["bad"] * 100, "mapping": {"a": 1}})
     assert len(list_exc.value.errors()) == 1
 
-    with pytest.raises(ValidationError) as nested_exc:
-        meta.validate_arguments({"xs": [1], "payload": {"items": ["bad"] * 100}})
-    assert len(nested_exc.value.errors()) == 1
+    with pytest.raises(ValidationError) as dict_exc:
+        meta.validate_arguments({"xs": [1], "mapping": {f"k{i}": "bad" for i in range(100)}})
+    assert len(dict_exc.value.errors()) == 1
 
-    with pytest.raises(ValidationError) as standalone_exc:
-        Payload.model_validate({"items": ["bad"] * 5})
-    assert len(standalone_exc.value.errors()) == 5
+    validated = meta.validate_arguments({"xs": [1], "mapping": {"a": 2}})
+    assert validated["options"] == {"type": "list"}

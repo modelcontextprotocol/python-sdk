@@ -17,6 +17,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
     PrivateAttr,
     PydanticUserError,
     TypeAdapter,
@@ -148,6 +149,12 @@ class ArgModelBase(BaseModel):
     # Validation error text is sent to the client, and arguments may be sensitive.
     model_config = ConfigDict(arbitrary_types_allowed=True, hide_input_in_errors=True)
 
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: type[BaseModel], handler: GetCoreSchemaHandler
+    ) -> pydantic_core.CoreSchema:
+        return enable_collection_fail_fast(handler(source))
+
 
 class FuncMetadata(BaseModel):
     """A tool function's argument model plus, for structured output, the published `output_schema` and the
@@ -160,12 +167,8 @@ class FuncMetadata(BaseModel):
     output_model: Annotated[Any, WithJsonSchema(None)] = None
     wrap_output: bool = False
     _adapter: tuple[Any, TypeAdapter[Any]] | None = PrivateAttr(default=None)
-    _arg_validator: pydantic_core.SchemaValidator = PrivateAttr()
 
     def model_post_init(self, context: Any, /) -> None:
-        arg_schema = enable_collection_fail_fast(self.arg_model.__pydantic_core_schema__)
-        root_schema = arg_schema["schema"] if arg_schema["type"] == "definitions" else arg_schema
-        self._arg_validator = pydantic_core.SchemaValidator(arg_schema, config=root_schema.get("config"))
         if self.output_model is not None and self.output_schema is None:
             # StrictJsonSchema raises instead of warning, so an unserializable return type fails construction.
             schema = self._output_adapter(self.output_model).json_schema(schema_generator=StrictJsonSchema)
@@ -187,7 +190,7 @@ class FuncMetadata(BaseModel):
         before the tool function itself runs.
         """
         arguments_pre_parsed = self.pre_parse_json(arguments_to_validate)
-        arguments_parsed_model = cast(ArgModelBase, self._arg_validator.validate_python(arguments_pre_parsed))
+        arguments_parsed_model = self.arg_model.model_validate(arguments_pre_parsed)
         return arguments_parsed_model.model_dump_one_level()
 
     async def call_fn(

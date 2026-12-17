@@ -6,23 +6,49 @@ from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler
 from pydantic_core import CoreSchema
 
 _FAIL_FAST_SCHEMA_TYPES = frozenset({"list", "dict", "set", "frozenset", "tuple"})
+_CHILD_SCHEMA_KEYS = frozenset(
+    {
+        "schema",
+        "items_schema",
+        "keys_schema",
+        "values_schema",
+        "extras_schema",
+        "extras_keys_schema",
+        "lax_schema",
+        "strict_schema",
+        "json_schema",
+        "python_schema",
+        "definitions",
+        "steps",
+        "arguments_schema",
+        "var_args_schema",
+        "var_kwargs_schema",
+        "return_schema",
+    }
+)
+_MAPPING_SCHEMA_KEYS = frozenset({"fields", "choices"})
 
 
 def enable_collection_fail_fast(schema: CoreSchema) -> CoreSchema:
     """Return a copy of `schema` with `fail_fast=True` on every collection node."""
 
-    def clone(node: Any) -> Any:
-        if node.__class__ is dict:
-            copied: dict[Any, Any] = {key: clone(value) for key, value in node.items()}
-            schema_type = copied.get("type")
-            if isinstance(schema_type, str) and schema_type in _FAIL_FAST_SCHEMA_TYPES:
-                copied.setdefault("fail_fast", True)
-            return copied
+    def rewrite(node: Any) -> Any:
         if node.__class__ is list:
-            return [clone(item) for item in node]
-        return node
+            return [rewrite(item) for item in node]
+        copied: dict[Any, Any] = dict(node)
+        for key, value in node.items():
+            if key in _CHILD_SCHEMA_KEYS:
+                copied[key] = rewrite(value)
+            elif key in _MAPPING_SCHEMA_KEYS:
+                if value.__class__ is dict:
+                    copied[key] = {k: rewrite(v) for k, v in value.items()}
+                else:
+                    copied[key] = rewrite(value)
+        if copied.get("type") in _FAIL_FAST_SCHEMA_TYPES:
+            copied.setdefault("fail_fast", True)
+        return copied
 
-    return clone(schema)
+    return rewrite(schema)
 
 
 class WireModel(BaseModel):
