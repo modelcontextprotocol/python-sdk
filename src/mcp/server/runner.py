@@ -298,7 +298,7 @@ class ServerRunner(Generic[LifespanT]):
         return call
 
     def _wrap(self, handler: RequestHandler[Any, Any]) -> RequestHandler[Any, Any]:
-        for wrapper in reversed(self.server.handler_wrappers):
+        for wrapper in reversed(self.server._handler_wrappers):  # pyright: ignore[reportPrivateUsage]
             handler = partial(wrapper, handler)
         return handler
 

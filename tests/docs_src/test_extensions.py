@@ -14,6 +14,7 @@ from mcp_types import (
     INVALID_PARAMS,
     INVALID_REQUEST,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
+    REQUEST_TIMEOUT,
     CallToolRequestParams,
     CallToolResult,
     ClientCapabilities,
@@ -33,7 +34,7 @@ from docs_src.extensions.mcp_feedback import RATED, Feedback, Rating
 from docs_src.extensions.mcp_history import LIST_VERSIONS, History, VersionsParams
 from docs_src.extensions.mcp_jobs import GET_JOB, JobParams, Jobs, JobStarted, JobStatus
 from mcp import Client, MCPError
-from mcp.client import advertise
+from mcp.client import ClaimContext, advertise
 from mcp.server import (
     Extension,
     ExtensionMiddleware,
@@ -258,3 +259,20 @@ async def test_call_tool_polls_until_the_job_has_a_result() -> None:
     async with connect(MCPServer("Bookshop", extensions=[JobServer()]), extensions=[Jobs()]) as client:
         assert await client.call_tool("export") == exported
         assert isinstance(await client.session.call_tool("export", allow_claimed=True), JobStarted)
+
+
+async def test_a_poll_times_out_after_the_read_timeout_of_the_tool_call() -> None:
+    """mcp_jobs: `wait` is called directly, because a timeout of zero would also fail the `tools/call`."""
+
+    async def get_job(ctx: ServerRequestContext, params: JobParams) -> JobStatus:
+        await anyio.sleep_forever()
+        raise NotImplementedError
+
+    server = Server("Bookshop")
+    server.add_method(GET_JOB, get_job)
+
+    async with connect(server) as client:
+        ctx = ClaimContext(session=client.session, tool_name="export", read_timeout_seconds=0)
+        with pytest.raises(MCPError) as exc_info:
+            await Jobs().wait(JobStarted(job_id="job-1", poll_seconds=0), ctx)
+        assert exc_info.value.code == REQUEST_TIMEOUT

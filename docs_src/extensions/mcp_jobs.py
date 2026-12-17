@@ -31,8 +31,9 @@ class Jobs(ClientExtension):
         return [ResultClaim(result_type="com.example/job", model=JobStarted, resolve=self.wait)]
 
     async def wait(self, job: JobStarted, ctx: ClaimContext) -> CallToolResult:
+        params = JobParams(job_id=job.job_id)
         while True:
             await anyio.sleep(job.poll_seconds)
-            status = await ctx.session.request(GET_JOB, JobParams(job_id=job.job_id))
+            status = await ctx.session.request(GET_JOB, params, read_timeout_seconds=ctx.read_timeout_seconds)
             if status.result is not None:
                 return status.result

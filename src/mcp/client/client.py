@@ -48,7 +48,7 @@ from typing_extensions import deprecated
 
 from mcp.client._input_required import DEFAULT_INPUT_REQUIRED_MAX_ROUNDS, run_input_required_driver
 from mcp.client._memory import InMemoryTransport
-from mcp.client._middleware import ClientMiddleware, NotificationFilter
+from mcp.client._middleware import ClientMiddleware
 from mcp.client._probe import negotiate_auto
 from mcp.client._transport import Transport
 from mcp.client.caching import CacheConfig, CacheMode, ClientResponseCache, InMemoryResponseCacheStore
@@ -408,7 +408,7 @@ class Client:
     middleware: Sequence[ClientMiddleware] | None = None
     """Middleware for the messages this client sends and receives, outermost first.
 
-    It runs outside the middleware of `extensions`. A middleware function turns off the default `cache`.
+    It runs outside the middleware of `extensions`. Adding middleware turns off the default `cache`.
     Provisional: may change in a 2.x minor release."""
 
     cache: CacheConfig | None = _DEFAULT_CACHE
@@ -421,8 +421,8 @@ class Client:
     `store` requires `target_id` when the server is not a URL (no identity can be
     derived).
 
-    A call served from the cache runs no middleware. So if you or an extension add middleware other than
-    a `NotificationFilter`, the client caches only if you pass a `CacheConfig`. Don't pass one if the middleware
+    A call served from the cache runs no middleware. So if you or an extension add middleware,
+    the client caches only if you pass a `CacheConfig`. Don't pass one if the middleware
     can treat two identical calls differently, for example by adding the current user."""
 
     keep_open_on_network_error: bool = False
@@ -503,7 +503,7 @@ class Client:
         """Enter the resolved connector and return an un-entered ClientSession."""
         dispatcher = await self._connect(exit_stack, self.mode, self.raise_exceptions)
         middleware = [*(self.middleware or ()), *self._folded_extensions.middleware]
-        if self.cache is _DEFAULT_CACHE and not all(isinstance(entry, NotificationFilter) for entry in middleware):
+        if self.cache is _DEFAULT_CACHE and middleware:
             # Middleware can make a result depend on something that is not in the cache key, such as the user.
             self._response_cache = None
         message_handler = self.message_handler

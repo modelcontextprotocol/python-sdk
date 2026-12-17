@@ -36,7 +36,8 @@ class DeclaredBinding(MethodBinding):
 
 def register_extensions(server: Server[Any], extensions: Sequence[Extension]) -> None:
     """Register settings, methods, middleware and lifespans. The caller serves tools and resources."""
-    if any(isinstance(wrapper, _Startup) for wrapper in server.handler_wrappers):
+    wrappers = server._handler_wrappers  # pyright: ignore[reportPrivateUsage]
+    if any(isinstance(wrapper, _Startup) for wrapper in wrappers):
         # The middleware of a second call would not wrap the resources and interceptors of the first.
         raise RuntimeError("This server already has extensions; pass all of them to one apply_extensions call")
     if not extensions:
@@ -68,7 +69,7 @@ def register_extensions(server: Server[Any], extensions: Sequence[Extension]) ->
             server.add_request_handler(binding.method, binding.params_type, binding.handler)
     startup = _Startup(server, extensions)
     server.lifespan = startup.lifespan
-    server.handler_wrappers += [startup, _VersionCheck(bindings), *(_Layer(server, entry) for entry in middleware)]
+    wrappers.extend([startup, _VersionCheck(bindings), *(_Layer(server, entry) for entry in middleware)])
 
 
 class _Startup:
