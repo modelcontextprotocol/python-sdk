@@ -1,7 +1,7 @@
-# MCP Python SDK
+\# MCP Python SDK
 
 !!! info "This documents v2, the current stable release line"
-    New to v2, or coming from v1? **[What's new in v2](whats-new.md)** is the five-minute tour of what changed, and the **[Migration Guide](migration.md)** covers every breaking change.
+&#x20;   New to v2, or coming from v1? **\[What's new in v2]\(whats-new\.md)** is the five-minute tour of what changed, and the **[Migration Guide](migration.md)** covers every breaking change.
     Still on v1.x? Its documentation lives at the [v1.x docs](https://py.sdk.modelcontextprotocol.io/v1/).
     Something rough or confusing? [Tell us](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
 
