@@ -10,7 +10,7 @@
 | `PrivateKeyJWTOAuthProvider` | [`ClientCredentialsAuth` with `assertion_provider`](#with-a-private-key) |
 | `IdentityAssertionOAuthProvider` | [`OAuthApp` with `jwt_bearer`](#identity-assertion) |
 
-After you migrate, each user signs in once more, unless you [copy their tokens](#keeping-users-signed-in). Either way, finish by deleting the tokens that your `TokenStorage` saved.
+After you replace `OAuthClientProvider`, each user signs in once more, unless you [copy their tokens](#keeping-users-signed-in). Either way, finish by deleting the tokens that your `TokenStorage` saved.
 
 ## A CLI
 
@@ -115,6 +115,7 @@ Some options are now in [`ServerSettings`](oauth-customising.md#settings-for-one
 * **Register your new redirect URI.** If you registered your client by hand, or publish a Client ID Metadata Document, add the new URI there. [Redirect URIs](oauth.md#redirect-uris) shows what to add, and how to keep a URI that you can't change.
 * **Pass your proxy and TLS settings.** OAuth requests now use a separate HTTP client. Configure it with `http_client_factory=lambda: httpx2.AsyncClient(...)`.
 * **Catch [`OAuthError`](oauth.md#handling-errors).** It replaces `OAuthFlowError`, and the `httpx2` exceptions that OAuth requests raised.
+* **Reconnect after [`SessionNotFoundError`](oauth.md#handling-errors).** With Dynamic Client Registration, signing in again now registers a new client, which can end an open 2025-era session.
 * **Check for `http://` URLs.** Except on a loopback address such as `localhost`, they need `allow_insecure_http=True` in `ServerSettings` or `ClientCredentialsAuth`. For an `http://` authorization server, also set `issuer`.
 * **Try signing in to each MCP server.** The SDK refuses an authorization server that [doesn't advertise PKCE](oauth-customising.md#servers-that-dont-advertise-pkce).
 
