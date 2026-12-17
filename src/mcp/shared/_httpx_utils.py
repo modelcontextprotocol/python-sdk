@@ -22,6 +22,9 @@ _AUTH_REDIRECT_LIMIT = 5
 # httpx2 request extension: if the server rejects this request, do not ask a person to log in.
 NO_INTERACTIVE_LOGIN = "mcp.no_interactive_login"
 
+# httpx2 request extension: the URL the transport was given, which a redirect or an SSE endpoint doesn't change.
+SERVER_URL_EXTENSION = "mcp.server_url"
+
 
 class McpHttpClientFactory(Protocol):  # pragma: no branch
     def __call__(  # pragma: no branch
@@ -62,7 +65,7 @@ def create_mcp_http_client(
     kwargs: dict[str, Any] = {"timeout": timeout}
     if headers is not None:
         kwargs["headers"] = headers
-    if auth is not None:  # pragma: no cover
+    if auth is not None:
         kwargs["auth"] = auth
     return httpx2.AsyncClient(**kwargs)
 
@@ -129,6 +132,7 @@ async def stream_within_origin(
     providers apply the same rule to their own requests.
     """
     request = client.build_request(method, url, **kwargs)
+    request.extensions.setdefault(SERVER_URL_EXTENSION, str(url))
     followed = 0
     while True:
         response = await client.send(request, stream=True, follow_redirects=False)

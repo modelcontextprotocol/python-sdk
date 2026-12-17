@@ -32,6 +32,7 @@ from mcp_types import (
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
+from mcp.client._message_kind import MESSAGE_KIND_EXTENSION, message_kind
 from mcp.client._transport import TransportStreams
 from mcp.shared._compat import resync_tracer
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream, create_context_streams
@@ -44,6 +45,7 @@ from mcp.shared._httpx_utils import (
     sse_within_origin,
     stream_within_origin,
 )
+from mcp.shared._per_request_error import PerRequestError
 from mcp.shared.exceptions import ConnectionClosedError, MCPError, SessionNotFoundError
 from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from mcp.shared.jsonrpc_dispatcher import cancelled_request_id_from_params
@@ -150,6 +152,7 @@ class StreamableHTTPTransport:
         # `notifications/cancelled` at 2026 can abort it; see
         # `_consume_modern_cancellation`. Keys are verbatim-typed ("1" is not 1).
         self._in_flight_posts: dict[RequestId, _InFlightPost] = {}
+        self._post_succeeded: anyio.Event | None = None
 
     def _prepare_headers(self) -> dict[str, str]:
         """Build MCP-specific request headers for any outbound HTTP request.
@@ -277,6 +280,14 @@ class StreamableHTTPTransport:
                     # Stream ended normally (server closed) - reset attempt counter
                     attempt = 0
 
+            except PerRequestError as exc:
+                logger.debug("GET stream error: %s", exc)  # A traceback could contain tokens.
+                attempt += 1
+                if attempt == MAX_RECONNECTION_ATTEMPTS:  # Start again once a POST shows that authorization works.
+                    self._post_succeeded = anyio.Event()
+                    await self._post_succeeded.wait()
+                    attempt = 0
+                    continue
             except Exception:
                 logger.debug("GET stream error", exc_info=True)
                 attempt += 1
@@ -391,7 +402,11 @@ class StreamableHTTPTransport:
             self.url,
             json=message.model_dump(by_alias=True, mode="json", exclude_unset=True),
             headers=headers,
+            extensions={MESSAGE_KIND_EXTENSION: message_kind(message)},
         ) as response:
+            if self._post_succeeded and response.is_success:
+                self._post_succeeded.set()
+
             if response.status_code == 202:
                 logger.debug("Received 202 Accepted")
                 if isinstance(message, JSONRPCRequest):
@@ -560,7 +575,7 @@ class StreamableHTTPTransport:
         """
         return exc if self._keep_open_on_network_error and isinstance(exc, httpx2.RequestError) else None
 
-    async def _report_network_error(self, ctx: RequestContext, exc: httpx2.RequestError) -> None:
+    async def _report_send_error(self, ctx: RequestContext, exc: httpx2.RequestError | PerRequestError) -> None:
         """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
         message = ctx.session_message.message
         if not isinstance(message, JSONRPCRequest):
@@ -574,6 +589,24 @@ class StreamableHTTPTransport:
             error_type=ConnectionClosedError,
             cause=exc,
         )
+
+    async def _report_per_request_error(self, ctx: RequestContext, exc: PerRequestError) -> None:
+        """Fail the request that could not be sent.
+
+        If a response could not be sent, fail every in-flight request, because any of them may depend on it.
+        """
+        kind = message_kind(ctx.session_message.message)
+        if kind == "request":
+            await self._report_send_error(ctx, exc)
+            return
+        logger.error("Failed to send a notification or response: %s", exc)  # A traceback could contain tokens.
+        if kind == "response":
+            reason = "Failed to send a response that the server is waiting for"
+            for request_id, post in list(self._in_flight_posts.items()):
+                post.scope.cancel()
+                await self._resolve_abandoned_request(
+                    ctx.read_stream_writer, request_id, reason, error_type=ConnectionClosedError
+                )
 
     async def _resolve_abandoned_request(
         self,
@@ -731,10 +764,12 @@ class StreamableHTTPTransport:
                                 await self._handle_resumption_request(ctx)
                             else:
                                 await self._handle_post_request(ctx)
+                        except PerRequestError as exc:
+                            await self._report_per_request_error(ctx, exc)
                         except httpx2.RequestError as exc:
                             if not self._keep_open_on_network_error:
                                 raise
-                            await self._report_network_error(ctx, exc)
+                            await self._report_send_error(ctx, exc)
 
                     # If this is a request, start a new task to handle it
                     if isinstance(message, JSONRPCRequest):

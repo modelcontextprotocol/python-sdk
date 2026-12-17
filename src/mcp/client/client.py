@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Final, Literal, TypeVar, cast
 
 import anyio
 import anyio.lowlevel
+import httpx2
 import mcp_types as types
 from mcp_types import (
     HEADER_MISMATCH,
@@ -47,7 +48,7 @@ from typing_extensions import deprecated
 from mcp.client._input_required import DEFAULT_INPUT_REQUIRED_MAX_ROUNDS, run_input_required_driver
 from mcp.client._memory import InMemoryTransport
 from mcp.client._probe import negotiate_auto
-from mcp.client._transport import Transport
+from mcp.client._transport import Transport, TransportStreams
 from mcp.client.caching import CacheConfig, CacheMode, ClientResponseCache, InMemoryResponseCacheStore
 from mcp.client.extension import ClaimContext, ClientExtension, ClientExtensionBinding, NotificationBinding, ResultClaim
 from mcp.client.session import (
@@ -67,6 +68,8 @@ from mcp.client.subscriptions import listen as _listen
 from mcp.server import Server
 from mcp.server.mcpserver import MCPServer
 from mcp.server.runner import modern_on_request
+from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared._per_request_error import PerRequestError, ungroup_per_request_error
 from mcp.shared.direct_dispatcher import create_direct_dispatcher_pair
 from mcp.shared.dispatcher import Dispatcher, ProgressFnT
 from mcp.shared.exceptions import MCPDeprecationWarning, MCPError
@@ -94,6 +97,17 @@ _Connector = Callable[[AsyncExitStack, ConnectMode, bool], Awaitable["Dispatcher
 are needed onto the exit stack and hand back the ``Dispatcher`` ``ClientSession`` will drive.
 ``mode`` and ``raise_exceptions`` are passed at call time so they're read at the same moment
 ``__aenter__`` reads them for the handshake step."""
+
+
+@asynccontextmanager
+async def _authenticated_transport(
+    url: str, auth: httpx2.Auth, *, keep_open_on_network_error: bool
+) -> AsyncGenerator[TransportStreams]:
+    async with (
+        create_mcp_http_client(auth=auth) as http,
+        streamable_http_client(url, http_client=http, keep_open_on_network_error=keep_open_on_network_error) as streams,
+    ):
+        yield streams
 
 
 def _connect_transport(transport: Transport) -> _Connector:
@@ -398,6 +412,9 @@ class Client:
 
     Setting this with a `Transport` raises `ValueError`: pass it to `streamable_http_client` instead."""
 
+    auth: httpx2.Auth | None = field(default=None, repr=False)
+    """The `httpx2.Auth` to authenticate with, such as one from `mcp.client.oauth`. Requires `server` to be a URL."""
+
     _entered: bool = field(init=False, default=False)
     _session: ClientSession | None = field(init=False, default=None)
     _exit_stack: AsyncExitStack | None = field(init=False, default=None)
@@ -421,10 +438,19 @@ class Client:
         self._registered_extensions = tuple(self.extensions or ())
 
         srv = self.server
+        if not isinstance(cast(object, self.auth), httpx2.Auth | None):  # httpx2's error could contain a token.
+            raise TypeError("auth= must be an httpx2.Auth. To send a token, pass BearerAuth(token)")
+        if self.auth is not None and not isinstance(srv, str):
+            raise ValueError("auth= requires server to be a URL. With a transport, set auth on its HTTP client")
         if isinstance(srv, MCPServer):
             srv = srv._lowlevel_server  # pyright: ignore[reportPrivateUsage]
         if isinstance(srv, Server):
             self._connect = _connect_inproc(srv)
+        elif isinstance(srv, str) and self.auth is not None:
+            transport = _authenticated_transport(
+                srv, self.auth, keep_open_on_network_error=self.keep_open_on_network_error
+            )
+            self._connect = _connect_transport(transport)
         elif isinstance(srv, str):
             transport = streamable_http_client(srv, keep_open_on_network_error=self.keep_open_on_network_error)
             self._connect = _connect_transport(transport)
@@ -459,6 +485,8 @@ class Client:
                 default_ttl_ms=config.default_ttl_ms,
                 clock=config.clock,
                 share_public=config.share_public,
+                # `auth` can switch accounts between requests. An application that sets `partition` uses only one.
+                store_private=self.auth is None or bool(config.partition),
                 # Lazy: the negotiated version is unknown until __aenter__'s handshake.
                 negotiated_version=lambda: self._session.protocol_version if self._session is not None else None,
             )
@@ -494,6 +522,7 @@ class Client:
         self._entered = True
 
         async with AsyncExitStack() as exit_stack:
+            exit_stack.enter_context(ungroup_per_request_error())  # First, so that it exits after every task group.
             session = await self._build_session(exit_stack)
             session = await exit_stack.enter_async_context(session)
 
@@ -828,8 +857,8 @@ class Client:
 
         Result shapes claimed by this client's `extensions` are finished by the
         owning claim's resolver, whose `CallToolResult` is returned; resolver
-        exceptions propagate as-is. To receive the claimed shape yourself, use
-        `client.session.call_tool(..., allow_claimed=True)`.
+        exceptions propagate as-is, except that `OAuthError` becomes `RuntimeError`.
+        To receive the claimed shape yourself, use `client.session.call_tool(..., allow_claimed=True)`.
 
         On a 2026-07-28 connection, a call the server rejects with `HEADER_MISMATCH`
         (this client has not listed the tool, or its input schema changed since) is
@@ -892,10 +921,11 @@ class Client:
             return result
         # Only claimed shapes reach this point, so the lookup is total.
         claim = self._folded_extensions.by_model[type(result)]
-        final = await claim.resolve(
-            result,
-            ClaimContext(session=self.session, tool_name=name, read_timeout_seconds=read_timeout_seconds),
-        )
+        context = ClaimContext(session=self.session, tool_name=name, read_timeout_seconds=read_timeout_seconds)
+        try:
+            final = await claim.resolve(result, context)
+        except PerRequestError as exc:  # The caller would handle this by calling the tool again.
+            raise RuntimeError(f"Tool {name} was called, but its result could not be fetched: {exc}") from exc
         if self.validate_tool_results and not final.is_error:
             # Match the direct path: revalidate the output schema, but never for isError results.
             await self.session.validate_tool_result(name, final)

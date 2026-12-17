@@ -62,7 +62,7 @@ class ClientAuthenticator:
 
         client = await self.provider.get_client(str(client_id))
         if not client:
-            raise AuthenticationError("Invalid client_id")  # pragma: no cover
+            raise AuthenticationError("Invalid client_id")
 
         request_client_secret: str | None = None
 

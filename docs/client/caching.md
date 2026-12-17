@@ -80,7 +80,7 @@ client = Client("https://api.example.com/mcp", cache=CacheConfig(default_ttl_ms=
 ```
 
 * `store`: where entries live. The default is a fresh in-memory store per client; pass your own `ResponseCacheStore` implementation (Redis-backed, say) to share a cache across clients or processes. The contract types (`ResponseCacheStore`, `CacheKey`, `CacheEntry`, and the default `InMemoryResponseCacheStore`) are importable from `mcp.client`. A lookup may issue up to two sequential store `get`s (the private arm, then the public one), so size a remote store's latency expectations accordingly. A custom store **requires** an explicit `partition`.
-* `partition`: the authorization-context label that keeps one principal's `"private"` entries from being served to another within a shared store.
+* `partition`: the authorization-context label that keeps one principal's `"private"` entries from being served to another within a shared store. `Client(url, auth=...)` caches `"private"` results only if you set `partition`, because the signed-in account can change between requests.
 * `target_id`: explicit server identity, for custom transports and in-process servers (below).
 * `default_ttl_ms`: TTL applied to results that carry no `ttlMs` hint. The default `0` leaves hint-less results uncached.
 * `share_public`: serve server-asserted-`"public"` entries across partitions (below). Off by default.

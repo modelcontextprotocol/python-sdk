@@ -43,6 +43,7 @@ from mcp.client._transport import ReadStream, WriteStream
 from mcp.client.extension import NotificationBinding, ResultClaim, UnexpectedClaimedResult
 from mcp.client.subscriptions import ListenRoute
 from mcp.shared._compat import resync_tracer
+from mcp.shared._per_request_error import PerRequestError
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, ProgressFnT, as_request_id
 from mcp.shared.exceptions import ConnectionClosedError, MCPDeprecationWarning, MCPError
 from mcp.shared.inbound import (
@@ -1160,11 +1161,15 @@ class ClientSession:
 
         Raises:
             RuntimeError: Structured content is missing or does not conform to the schema, or the
-                schema is invalid or has a `$ref` that does not resolve within the schema document.
+                schema is invalid or has a `$ref` that does not resolve within the schema document,
+                or authorization failed while fetching the schema.
         """
         if name not in self._tool_output_schemas:
             # refresh output schema cache
-            await self.list_tools()
+            try:
+                await self.list_tools()
+            except PerRequestError as exc:  # A caller that caught this would authorize and run the tool again.
+                raise RuntimeError(f"Tool {name} ran, but its output schema could not be fetched: {exc}") from exc
 
         output_schema = None
         if name in self._tool_output_schemas:

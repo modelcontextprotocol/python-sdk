@@ -18,6 +18,7 @@ import anyio
 import mcp_types as types
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
+from mcp.shared._per_request_error import PerRequestError
 from mcp.shared.dispatcher import CallOptions
 from mcp.shared.exceptions import MCPError
 from mcp.shared.subscriptions import (
@@ -78,7 +79,7 @@ class ListenRoute:
     def __init__(self) -> None:
         self.honored: types.SubscriptionFilter | None = None
         self.acked = anyio.Event()
-        self.error: MCPError | None = None
+        self.error: MCPError | PerRequestError | None = None
         self.end: _SubscriptionEnd | None = None
         self._honored_uris: frozenset[str] = frozenset()
         self._pending: dict[ServerEvent, None] = {}
@@ -117,7 +118,7 @@ class ListenRoute:
         self._pending[event] = None
         self._wake.set()
 
-    def settle(self, end: _SubscriptionEnd, error: MCPError | None = None) -> None:
+    def settle(self, end: _SubscriptionEnd, error: MCPError | PerRequestError | None = None) -> None:
         """Record the stream's end; the first reason wins and wakes both waiters."""
         if self.end is None:
             self.end = end
@@ -250,7 +251,7 @@ async def listen(
                 await session._dispatcher.send_raw_request(  # pyright: ignore[reportPrivateUsage]
                     data["method"], data.get("params"), opts
                 )
-            except MCPError as error:
+            except (MCPError, PerRequestError) as error:
                 route.settle("lost", error=error)
                 return
             except ValueError as error:

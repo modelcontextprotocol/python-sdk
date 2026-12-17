@@ -54,7 +54,10 @@ nav:
       - client/index.md
       - Callbacks: client/callbacks.md
       - Transports: client/transports.md
-      - OAuth: client/oauth-clients.md
+      - OAuth: client/oauth.md
+      - OAuth for many users: client/oauth-many-users.md
+      - Customising OAuth: client/oauth-customising.md
+      - OAuthClientProvider: client/oauth-clients.md
       - Identity assertion: client/identity-assertion.md
       - Multiple servers: client/session-groups.md
       - Subscriptions: client/subscriptions.md

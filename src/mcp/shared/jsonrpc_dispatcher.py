@@ -39,6 +39,7 @@ from typing_extensions import TypeVar
 from mcp.shared._compat import resync_tracer
 from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._otel import inject_trace_context, otel_span, record_result
+from mcp.shared._per_request_error import PerRequestError
 from mcp.shared._request_clock import request_clock
 from mcp.shared._stream_protocols import ReadStream, WriteStream
 from mcp.shared.dispatcher import (
@@ -474,6 +475,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             receive.close()
 
         if isinstance(outcome, _Failure):
+            if isinstance(outcome.cause, PerRequestError):
+                raise outcome.cause
             if outcome.cause is not None:
                 raise outcome.error_type.from_error_data(outcome.error) from outcome.cause
             raise outcome.error_type.from_error_data(outcome.error)

@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from mcp.client import ClaimContext, ClientExtension, NotificationBinding, ResultClaim, advertise
 from mcp.client.client import Client
+from mcp.client.oauth import AuthorizationRequiredError
 from mcp.client.session import ClientRequestContext, ClientSession, _CallToolResultAdapter
 from mcp.server import Server, ServerRequestContext
 from mcp.server.context import CallNext, HandlerResult
@@ -515,6 +516,21 @@ async def test_resolver_exception_propagates_untouched() -> None:
             await client.call_tool("issue", {})
 
     assert exc_info.value is refusal
+
+
+async def test_resolver_oauth_error_says_that_the_tool_was_called() -> None:
+    """SDK-defined: a caller that got `AuthorizationRequiredError` would authorize and run the tool again."""
+    error = AuthorizationRequiredError("No tokens", reason="no_tokens")
+
+    async def resolve(claimed: VoucherResult, ctx: ClaimContext) -> CallToolResult:
+        raise error
+
+    async with Client(_voucher_server(), extensions=[_VoucherExtension(resolve)]) as client:
+        with anyio.fail_after(5), pytest.raises(RuntimeError) as exc_info:
+            await client.call_tool("issue", {})
+
+    assert str(exc_info.value) == snapshot("Tool issue was called, but its result could not be fetched: No tokens")
+    assert exc_info.value.__cause__ is error
 
 
 # Unclaimed results with extensions present

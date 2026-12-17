@@ -25,6 +25,7 @@ class RequestClock:
         self._budget = math.inf if timeout is None else timeout
         self._scope = scope
         self._pauses = 1  # the write, which is off the clock too; `start()` ends it
+        self.abandoned = False
 
     def start(self) -> None:
         self.resume()
@@ -57,11 +58,20 @@ def request_clock(timeout: float | None) -> Iterator[RequestClock]:
         token = _clock.set(clock)
         try:
             yield clock
+        except anyio.get_cancelled_exc_class():
+            clock.abandoned = True
+            raise
         finally:
             _clock.reset(token)
     # Not `fail_after`: it re-reads the deadline here, which a pause may have moved since it expired.
     if scope.cancelled_caught:
         raise TimeoutError
+
+
+def request_was_abandoned() -> bool:
+    """Return whether the request this code is serving has timed out or been cancelled."""
+    clock = _clock.get()
+    return clock is not None and clock.abandoned
 
 
 @contextmanager

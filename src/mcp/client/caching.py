@@ -193,11 +193,13 @@ class ClientResponseCache:
         negotiated_version: Callable[[], str | None],
         generation_map_cap: int = _GENERATION_MAP_CAP,
         store_cleanup_timeout: float = _STORE_CLEANUP_TIMEOUT,
+        store_private: bool = True,
     ) -> None:
         self._store = store
         self._partition = partition
         self._arm_id = arm_id
         self._share_public = share_public
+        self._store_private = store_private
         self._default_ttl_ms = default_ttl_ms
         self._clock = clock
         self._negotiated_version = negotiated_version
@@ -270,7 +272,7 @@ class ClientResponseCache:
         ttl_ms, scope = self._resolve(result)
         private_key = CacheKey(method, params_key, self._arm("private"))
         public_key = CacheKey(method, params_key, self._arm("public"))
-        if ttl_ms <= 0:
+        if ttl_ms <= 0 or (scope == "private" and not self._store_private):
             if mode == "refresh":
                 # The refetch superseded the warm entry, which a cancellation must not leave serving.
                 await self._cleanup_delete(private_key, public_key)
