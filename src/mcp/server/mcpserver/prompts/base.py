@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio.to_thread
 import pydantic_core
-from mcp_types import ContentBlock, Icon, InputRequiredResult, TextContent
+from mcp_types import ContentBlock, Icon, InputRequiredResult, PromptMessage, TextContent
 from pydantic import BaseModel, Field, TypeAdapter, validate_call
 
 from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
@@ -72,7 +72,7 @@ message_validator: TypeAdapter[UserMessage | AssistantMessage] = TypeAdapter(
     Annotated[UserMessage | AssistantMessage, Field(union_mode="left_to_right")]
 )
 
-_PromptResultItem = str | ContentBlock | Image | Audio | Message | dict[str, Any]
+_PromptResultItem = str | ContentBlock | Image | Audio | Message | PromptMessage | dict[str, Any]
 SyncPromptResult = _PromptResultItem | InputRequiredResult | Sequence[_PromptResultItem]
 PromptResult = SyncPromptResult | Awaitable[SyncPromptResult]
 
@@ -112,7 +112,7 @@ class Prompt(BaseModel):
 
         The function can return:
         - A string, content block, `Image` or `Audio` (each becomes a user message)
-        - A Message object
+        - A Message object or `PromptMessage`
         - A dict (converted to a message)
         - A sequence of any of the above
         - An InputRequiredResult (passed through unchanged; the 2026-07-28
@@ -207,6 +207,9 @@ class Prompt(BaseModel):
             for msg in result:  # type: ignore[reportUnknownVariableType]
                 if isinstance(msg, Message):
                     messages.append(msg)
+                elif isinstance(msg, PromptMessage):
+                    message = UserMessage(msg.content) if msg.role == "user" else AssistantMessage(msg.content)
+                    messages.append(message)
                 elif isinstance(msg, dict):
                     messages.append(message_validator.validate_python(msg))
                 elif isinstance(msg, str | ContentBlock | Image | Audio):  # bare content is one user message
