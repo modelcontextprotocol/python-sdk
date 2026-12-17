@@ -11,11 +11,21 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Final, NamedTuple, NotRequired, Required, TypedDict
 
 import annotated_types
+import pydantic_core
 import pytest
 from dirty_equals import IsPartialDict
 from inline_snapshot import snapshot
 from mcp_types import CallToolResult, ContentBlock, EmbeddedResource, InputRequiredResult, TextContent
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, PlainValidator, ValidationError, WrapValidator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    PlainValidator,
+    Tag,
+    ValidationError,
+    WrapValidator,
+)
 from typing_extensions import ReadOnly, TypeAliasType
 
 from mcp import Client, MCPDeprecationWarning
@@ -1778,3 +1788,45 @@ def test_tool_argument_validation_fails_fast_on_collections_and_preserves_defaul
 
     validated = meta.validate_arguments({"xs": [1], "mapping": {"a": 2}})
     assert validated["options"] == {"type": "list"}
+
+
+def test_tool_argument_validation_handles_labeled_union_choices_and_dataclasses():
+    """SDK-defined: labeled union `(schema, label)` choices and dataclass params build and fail fast cleanly."""
+
+    @dataclass
+    class Box:
+        items: list[int]
+
+        @classmethod
+        def __get_pydantic_core_schema__(cls, source: type[Any], handler: Any) -> pydantic_core.CoreSchema:
+            return pydantic_core.core_schema.dataclass_schema(
+                cls,
+                pydantic_core.core_schema.dataclass_args_schema(
+                    "Box",
+                    [
+                        pydantic_core.core_schema.dataclass_field(
+                            "items",
+                            pydantic_core.core_schema.list_schema(pydantic_core.core_schema.int_schema()),
+                        )
+                    ],
+                ),
+                ["items"],
+            )
+
+    def fn(
+        values: Annotated[list[int], Tag("ints")] | Annotated[list[str], Tag("strs")],
+        box: Box,
+    ) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+    validated = meta.validate_arguments({"values": [1, 2], "box": {"items": [3]}})
+    assert validated == {"values": [1, 2], "box": Box(items=[3])}
+
+    with pytest.raises(ValidationError) as exc_info:
+        meta.validate_arguments({"values": [{}] * 50, "box": {"items": [1]}})
+    assert len(exc_info.value.errors()) == 2
+
+    with pytest.raises(ValidationError) as box_exc:
+        meta.validate_arguments({"values": [1], "box": {"items": ["bad"] * 50}})
+    assert len(box_exc.value.errors()) == 1
