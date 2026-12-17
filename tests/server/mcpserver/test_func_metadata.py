@@ -21,6 +21,7 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     Field,
+    GetCoreSchemaHandler,
     PlainValidator,
     Tag,
     ValidationError,
@@ -1766,14 +1767,10 @@ def test_union_of_only_input_required_subclasses_yields_no_output_schema():
     assert meta.output_schema is None
 
 
-def test_tool_argument_validation_fails_fast_on_collections_and_preserves_defaults():
-    """SDK-defined: collection tool arguments stop at the first invalid item without altering dict defaults."""
+def test_tool_argument_validation_fails_fast_on_collection_parameters():
+    """SDK-defined: list and dict tool parameters stop at the first invalid element."""
 
-    def fn(
-        xs: list[int],
-        mapping: dict[str, int],
-        options: dict[str, Any] = {"type": "list"},
-    ) -> None:
+    def fn(xs: list[int], mapping: dict[str, int]) -> None:
         raise NotImplementedError
 
     meta = func_metadata(fn)
@@ -1786,19 +1783,42 @@ def test_tool_argument_validation_fails_fast_on_collections_and_preserves_defaul
         meta.validate_arguments({"xs": [1], "mapping": {f"k{i}": "bad" for i in range(100)}})
     assert len(dict_exc.value.errors()) == 1
 
-    validated = meta.validate_arguments({"xs": [1], "mapping": {"a": 2}})
-    assert validated["options"] == {"type": "list"}
+
+def test_tool_argument_validation_preserves_dict_defaults_with_schema_like_keys():
+    """SDK-defined: fail-fast schema rewriting leaves opaque dict defaults untouched."""
+
+    def fn(options: dict[str, Any] = {"type": "list"}) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+    assert meta.validate_arguments({}) == {"options": {"type": "list"}}
 
 
-def test_tool_argument_validation_handles_labeled_union_choices_and_dataclasses():
-    """SDK-defined: labeled union `(schema, label)` choices and dataclass params build and fail fast cleanly."""
+def test_tool_argument_validation_handles_labeled_union_choices():
+    """SDK-defined: `Tag`-labeled union `(schema, label)` tuples build and fail fast on invalid collections."""
+
+    def fn(values: Annotated[list[int], Tag("ints")] | Annotated[list[str], Tag("strs")]) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+    assert meta.validate_arguments({"values": [1, 2]}) == {"values": [1, 2]}
+
+    with pytest.raises(ValidationError) as exc_info:
+        meta.validate_arguments({"values": [{}] * 50})
+    assert len(exc_info.value.errors()) == 2
+
+
+def test_tool_argument_validation_handles_inline_dataclass_schema_with_field_names():
+    """SDK-defined: an inline `dataclass_schema` whose `fields` list holds field-name strings builds and fails fast."""
 
     @dataclass
     class Box:
         items: list[int]
 
         @classmethod
-        def __get_pydantic_core_schema__(cls, source: type[Any], handler: Any) -> pydantic_core.CoreSchema:
+        def __get_pydantic_core_schema__(
+            cls, source: type[Any], handler: GetCoreSchemaHandler
+        ) -> pydantic_core.CoreSchema:
             return pydantic_core.core_schema.dataclass_schema(
                 cls,
                 pydantic_core.core_schema.dataclass_args_schema(
@@ -1813,20 +1833,12 @@ def test_tool_argument_validation_handles_labeled_union_choices_and_dataclasses(
                 ["items"],
             )
 
-    def fn(
-        values: Annotated[list[int], Tag("ints")] | Annotated[list[str], Tag("strs")],
-        box: Box,
-    ) -> None:
+    def fn(box: Box) -> None:
         raise NotImplementedError
 
     meta = func_metadata(fn)
-    validated = meta.validate_arguments({"values": [1, 2], "box": {"items": [3]}})
-    assert validated == {"values": [1, 2], "box": Box(items=[3])}
+    assert meta.validate_arguments({"box": {"items": [3]}}) == {"box": Box(items=[3])}
 
     with pytest.raises(ValidationError) as exc_info:
-        meta.validate_arguments({"values": [{}] * 50, "box": {"items": [1]}})
-    assert len(exc_info.value.errors()) == 2
-
-    with pytest.raises(ValidationError) as box_exc:
-        meta.validate_arguments({"values": [1], "box": {"items": ["bad"] * 50}})
-    assert len(box_exc.value.errors()) == 1
+        meta.validate_arguments({"box": {"items": ["bad"] * 50}})
+    assert len(exc_info.value.errors()) == 1
