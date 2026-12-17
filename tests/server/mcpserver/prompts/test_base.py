@@ -10,6 +10,7 @@ from mcp_types import (
     EmbeddedResource,
     ImageContent,
     InputRequiredResult,
+    PromptMessage,
     TextContent,
     TextResourceContents,
 )
@@ -91,6 +92,20 @@ class TestRenderPrompt:
 
         prompt = Prompt.from_function(fn)
         assert await prompt.render(None, Context()) == expected
+
+    @pytest.mark.anyio
+    async def test_fn_returns_prompt_messages(self):
+        async def fn() -> list[PromptMessage]:
+            return [
+                PromptMessage(role="user", content=TextContent(type="text", text="Review this code")),
+                PromptMessage(role="assistant", content=TextContent(type="text", text="Sure, paste it here.")),
+            ]
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render(None, Context()) == [
+            UserMessage(content=TextContent(type="text", text="Review this code")),
+            AssistantMessage(content=TextContent(type="text", text="Sure, paste it here.")),
+        ]
 
     @pytest.mark.anyio
     async def test_fn_returns_list_of_strings(self):
