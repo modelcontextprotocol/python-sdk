@@ -132,6 +132,18 @@ async def test_params_cannot_override_a_parameter_that_the_flow_depends_on() -> 
     assert str(exc_info.value) == snapshot("You can't override these authorization parameters: code_challenge, state")
 
 
+async def test_params_can_remove_the_resource_but_not_set_it() -> None:
+    """SDK-defined: the authorization request and the token request have to name the same resource."""
+    auth = user_auth()
+
+    request = await auth.start_authorization(session_id="session", params={"resource": None})
+    error = await error_from(auth.start_authorization(session_id="session", params={"resource": "api://other"}))
+
+    assert "resource" not in httpx2.URL(request.url).params
+    assert error.reason == "invalid_settings"
+    assert str(error) == snapshot("Use ServerSettings(resource=...) to change the resource")
+
+
 @pytest.mark.parametrize(("params", "prompt"), [({}, "consent"), ({"prompt": None}, None)])
 async def test_requesting_offline_access_prompts_for_consent_by_default(
     params: dict[str, str | None], prompt: str | None
@@ -270,9 +282,10 @@ def test_issuer_hash_differs_for_issuers_on_the_same_host(suffix: str) -> None:
     assert issuer_hash(ISSUER + suffix) != issuer_hash(ISSUER)
 
 
-async def test_an_http_redirect_uri_needs_allow_insecure_http() -> None:
+@pytest.mark.parametrize("scheme", ["http", "HTTP"])
+async def test_an_http_redirect_uri_needs_allow_insecure_http(scheme: str) -> None:
     """Spec-mandated: a redirect URI must use HTTPS or be on localhost."""
-    uri = "http://app.example.com/{issuer_hash}/callback"
+    uri = scheme + "://app.example.com/{issuer_hash}/callback"
 
     error = await error_from(authorize(user_auth(ServerSettings(redirect_uri=uri))))
     allowed = user_auth(ServerSettings(redirect_uri=uri, allow_insecure_http=True))
@@ -284,8 +297,13 @@ async def test_an_http_redirect_uri_needs_allow_insecure_http() -> None:
 
 async def test_a_redirect_uri_passed_to_start_authorization_needs_issuer_hash() -> None:
     """SDK-defined: passing `redirect_uri` doesn't imply `allow_fixed_redirect_uri`."""
-    with pytest.raises(ValueError, match="issuer_hash"):
+    with pytest.raises(ValueError) as exc_info:
         await user_auth().start_authorization(session_id="session", redirect_uri="https://app.example.com/callback")
+
+    assert str(exc_info.value) == snapshot(
+        "redirect_uri needs {issuer_hash} in its path, as in /{issuer_hash}/callback. If you trust the MCP server, "
+        "you can use ServerSettings(redirect_uri=..., allow_fixed_redirect_uri=True)"
+    )
 
 
 async def test_allow_fixed_redirect_uri_authorizes_without_issuer_hash(auth_server: AuthorizationServer) -> None:

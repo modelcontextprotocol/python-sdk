@@ -270,6 +270,17 @@ async def test_deleting_tokens_stops_waiting_for_a_slow_refresh(auth: UserAuth, 
     assert [request.form["token"] for request in network.sent(REVOKE_URL)] == ["refresh-1"]
 
 
+async def test_deleting_tokens_returns_false_during_a_refresh_that_outlasts_its_lock(
+    auth: UserAuth, network: Network, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SDK-defined: it can revoke only the old refresh token."""
+    async with during_token_request(network, raises(AuthorizationRequiredError, auth.refresh)):
+        monkeypatch.setattr(time, "time", lambda: START_TIME + 600)  # As if the refresh had been suspended.
+        assert await auth.delete_tokens() is False
+
+    assert [request.form["token"] for request in network.sent(REVOKE_URL)] == ["refresh-1"]
+
+
 async def test_a_cancel_scope_takes_effect_after_the_new_tokens_are_stored(auth: UserAuth, network: Network) -> None:
     """SDK-defined: the old refresh token has been used, so losing the response would end the authorization."""
     scope = anyio.CancelScope()

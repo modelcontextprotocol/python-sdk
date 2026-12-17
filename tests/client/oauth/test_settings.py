@@ -80,12 +80,13 @@ def test_the_endpoints_of_a_client_must_have_the_origin_of_its_issuer(field: str
 
 
 @pytest.mark.parametrize("field", ["authorization_params", "token_params"])
-def test_extra_parameters_can_remove_the_resource_but_not_set_it(field: str) -> None:
+@pytest.mark.parametrize("resource", [SERVER_URL, ""])
+def test_extra_parameters_can_remove_the_resource_but_not_set_it(field: str, resource: str) -> None:
     """SDK-defined: the authorization request and the token request have to name the same resource."""
     removed: dict[str, Any] = {field: {"resource": None}}
     ServerSettings(**removed)
 
-    assert settings_error(issuer=ISSUER, **{field: {"resource": SERVER_URL}}) == snapshot(
+    assert settings_error(issuer=ISSUER, **{field: {"resource": resource}}) == snapshot(
         "Use resource= instead of adding resource to authorization_params= or token_params="
     )
 

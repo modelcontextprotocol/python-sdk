@@ -159,7 +159,11 @@ class PKCEParameters(BaseModel):
 
 
 class TokenStorage(Protocol):
-    """Protocol for token storage implementations."""
+    """Protocol for token storage implementations.
+
+    Deprecated: use `OAuthStore` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+    """
 
     async def get_tokens(self) -> OAuthToken | None:
         """Get stored tokens."""
@@ -322,6 +326,9 @@ def _origin_issuer(server_url: str) -> str:
 
 class OAuthClientProvider(RedirectAwareAuth):
     """OAuth2 authentication for httpx2.
+
+    Deprecated: use `BrowserAuth` or `OAuthApp` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
 
     Handles OAuth flow with automatic client registration and token storage.
     """

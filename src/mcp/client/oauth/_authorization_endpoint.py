@@ -32,6 +32,8 @@ def build_request(
     _check_pkce_support(ctx, server)
     if client.kind == "metadata_document" and not _clients.can_share_redirect_uri(ctx, server):
         raise OAuthError(_clients.ISS_NOT_ADVERTISED, reason="iss_not_advertised")
+    if params.get("resource") is not None:
+        raise OAuthError("Use ServerSettings(resource=...) to change the resource", reason="invalid_settings")
 
     state = secrets.token_urlsafe(32)
     code_verifier = secrets.token_urlsafe(64)

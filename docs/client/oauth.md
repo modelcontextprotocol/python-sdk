@@ -205,4 +205,4 @@ When a user signs in, the MCP server chooses the authorization server, resource 
 * `ClientCredentialsAuth` is for services, and `BearerAuth` is for a token you manage.
 * Catch `OAuthError`, and read its `reason`.
 
-To choose scopes or change a step, see **[Customising OAuth](oauth-customising.md)**. If your code imports from `mcp.client.auth`, see **[OAuthClientProvider](oauth-clients.md)**.
+To choose scopes or change a step, see **[Customising OAuth](oauth-customising.md)**. If your code imports from `mcp.client.auth`, see **[Migrating from OAuthClientProvider](oauth-migration.md)**.

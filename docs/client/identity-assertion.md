@@ -19,7 +19,12 @@ Everything below is the second request: the client that sends it and the authori
 
 ## The client
 
-**`IdentityAssertionOAuthProvider`** lives in `mcp.client.auth.extensions.identity_assertion`. Like **[OAuthClientProvider](oauth-clients.md)** it is an `httpx2.Auth`: construct one, put it on `auth=`, hand the `httpx2.AsyncClient` to the transport. With `OAuthApp`, use [`jwt_bearer`](oauth-customising.md#exchanging-a-jwt-for-a-token) instead.
+!!! warning "Deprecated"
+    `IdentityAssertionOAuthProvider` is deprecated, but still works. For new code, use
+    [`OAuthApp` with the `jwt_bearer` grant](oauth-customising.md#exchanging-a-jwt-for-a-token).
+    To update existing code, see the [migration guide](oauth-migration.md#identity-assertion).
+
+**`IdentityAssertionOAuthProvider`** lives in `mcp.client.auth.extensions.identity_assertion`. Like **[OAuthClientProvider](oauth-clients.md)** it is an `httpx2.Auth`: construct one, put it on `auth=`, hand the `httpx2.AsyncClient` to the transport.
 
 ```python title="client.py" hl_lines="49-50 53-61"
 --8<-- "docs_src/identity_assertion/tutorial001.py"

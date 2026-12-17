@@ -114,5 +114,5 @@ class OAuthApp:
 
 def _check_client_metadata_url(url: str) -> None:
     parts = urlsplit(url)
-    if parts.scheme != "https" or parts.path in ("", "/") or is_ambiguous(url):
+    if parts.scheme != "https" or not parts.hostname or parts.path in ("", "/") or is_ambiguous(url):
         raise ValueError("client_metadata_url must be HTTPS with a path, and no credentials, fragment or dot segments")

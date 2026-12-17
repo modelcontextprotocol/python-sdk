@@ -10,20 +10,22 @@ from contextlib import closing
 from dataclasses import replace
 from functools import partial, partialmethod
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import anyio.from_thread
 import anyio.to_thread
 import httpx2
+import jwt
 import pytest
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 from inline_snapshot import snapshot
 from pydantic import AnyUrl
 
 from docs_src.oauth import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005, tutorial006, tutorial007
 from docs_src.oauth_clients import tutorial001 as clients001
-from docs_src.oauth_clients import tutorial005 as clients005
 from docs_src.oauth_customising import tutorial001 as customising001
 from docs_src.oauth_customising import tutorial002 as customising002
 from docs_src.oauth_customising import tutorial003 as customising003
@@ -34,8 +36,17 @@ from docs_src.oauth_many_users import tutorial001 as many_users001
 from docs_src.oauth_many_users import tutorial002 as many_users002
 from docs_src.oauth_many_users import tutorial003 as many_users003
 from docs_src.oauth_many_users import tutorial004 as many_users004
+from docs_src.oauth_migration import tutorial001 as migration001
+from docs_src.oauth_migration import tutorial002 as migration002
+from docs_src.oauth_migration import tutorial003 as migration003
+from docs_src.oauth_migration import tutorial004 as migration004
+from docs_src.oauth_migration import tutorial005 as migration005
+from docs_src.oauth_migration import tutorial006 as migration006
+from docs_src.oauth_migration import tutorial007 as migration007
+from docs_src.oauth_migration import tutorial008 as migration008
+from docs_src.oauth_migration import tutorial009 as migration009
 from mcp import Client
-from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider
+from mcp.client.auth import TokenStorage
 from mcp.client.oauth import (
     AuthorizationRequiredError,
     BearerAuth,
@@ -49,10 +60,11 @@ from mcp.client.oauth import (
 from mcp.server import MCPServer
 from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.settings import AuthSettings
-from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+from mcp.shared.auth import JWT_BEARER_GRANT_TYPE, OAuthClientInformationFull, OAuthToken
 from tests.client.oauth._harness import (
     AUTHORIZE_URL,
     ISSUER,
+    OTHER_ISSUER,
     REGISTER_URL,
     SERVER_URL,
     TOKEN_URL,
@@ -90,8 +102,8 @@ async def network(auth_server: AuthorizationServer, monkeypatch: pytest.MonkeyPa
     )
 
     @mcp.tool()
-    def search_books() -> str:
-        raise NotImplementedError
+    def search_books(query: str) -> str:
+        return f"Books matching {query}"
 
     network = Network()
     network.mount(ISSUER, auth_server.app)
@@ -465,7 +477,7 @@ async def test_the_workload_jwt_is_exchanged_for_an_access_token(
     network: Network, auth_server: AuthorizationServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """oauth_customising/tutorial003. The response is scripted because the SDK's token endpoint requires a client."""
-    Path("jwt").write_text("signed-jwt", encoding="utf-8")
+    Path("jwt").write_text("signed-jwt\n", encoding="utf-8")
     monkeypatch.setenv("WORKLOAD_JWT_FILE", "jwt")
     network.respond(TOKEN_URL, json=auth_server.issue_tokens(scopes=["books:read"]).model_dump())
 
@@ -511,24 +523,172 @@ async def test_the_steps_authorize_and_refresh_with_values_saved_as_json(monkeyp
     assert await tool_names(BearerAuth(refreshed.access_token)) == ["search_books"]
 
 
-async def test_tokens_copied_from_the_provider_are_refreshed_without_another_sign_in(
+@pytest.fixture
+def cli_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Act as the user of the old CLI, who opens the link and pastes the URL that it redirects to."""
+    callback_urls: list[str] = []
+
+    async def open_link(authorization_url: str) -> None:
+        callback_urls.append(await visit(authorization_url))
+
+    def paste(prompt: str) -> str:
+        return callback_urls.pop()
+
+    monkeypatch.setattr(migration001, "show_link", open_link)
+    monkeypatch.setattr("builtins.input", paste)
+
+
+@pytest.mark.usefixtures("cli_user")
+async def test_the_migrated_cli_prints_the_same_result_after_one_more_sign_in(
+    network: Network, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """oauth_migration/tutorial001 and tutorial002: each version signs in on its first run only."""
+    sign_ins: list[int] = []
+
+    with anyio.fail_after(5):
+        for cli in (migration001, migration001, migration002, migration002):
+            await cli.search("Dune")
+            sign_ins.append(len(network.sent(AUTHORIZE_URL)))
+
+    assert sign_ins == [1, 1, 2, 2]
+    assert capsys.readouterr().out.splitlines() == ["{'result': 'Books matching Dune'}"] * 4
+
+
+class Chat:
+    """Alice's browser session with the example assistant."""
+
+    def __init__(self) -> None:
+        self.user_id, self.session_id = "alice", "alice-laptop"
+        self.token_storage: TokenStorage = clients001.InMemoryTokenStorage()
+        self.messages: list[str] = []
+        self._has_message = anyio.Event()
+
+    async def send(self, message: str) -> None:
+        self.messages.append(message)
+        self._has_message.set()
+
+    async def open_link(self) -> str:
+        """Open the link in the first message, and return the callback URL."""
+        with anyio.fail_after(5):
+            await self._has_message.wait()
+        return await visit(self.messages[0].split()[-1])
+
+
+async def test_the_old_assistant_finishes_its_waiting_search_after_the_callback() -> None:
+    """oauth_migration/tutorial003: the search has to run in another task while the user signs in."""
+    chat = Chat()
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(migration003.search, chat, "Dune")
+            await migration003.callback(chat, await chat.open_link())
+
+    assert chat.messages[1:] == snapshot(["Found {'result': 'Books matching Dune'}"])
+
+
+@pytest.mark.parametrize(
+    ("consents", "reply"),
+    [(True, "Found {'result': 'Books matching Dune'}"), (False, "Your Bookshop account wasn't connected.")],
+)
+async def test_the_migrated_assistant_handles_the_callback_in_another_process(
+    auth_server: AuthorizationServer, consents: bool, reply: str
+) -> None:
+    """oauth_migration/tutorial004: each reload is another process, and the query comes back in `data`."""
+    auth_server.user_consents = consents
+    chat = Chat()
+
+    importlib.reload(migration004)
+    await migration004.search(chat, "Dune")
+    importlib.reload(migration004)
+    await migration004.callback(chat, await chat.open_link())
+
+    assert chat.messages[1:] == [reply]
+
+
+async def test_reloading_the_callback_page_does_not_run_the_search_again() -> None:
+    """oauth_migration/tutorial004: the second result is `repeated`."""
+    importlib.reload(migration004)
+    chat = Chat()
+    await migration004.search(chat, "Dune")
+    callback_url = await chat.open_link()
+
+    await migration004.callback(chat, callback_url)
+    await migration004.callback(chat, callback_url)
+
+    assert chat.messages[1:] == snapshot(["Found {'result': 'Books matching Dune'}"])
+
+
+async def test_the_old_job_requests_the_scopes_that_the_mcp_server_suggests(
+    network: Network, auth_server: AuthorizationServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """oauth_migration/tutorial005: the job lists no scopes."""
+    auth_server.pre_register("stock-report", "client_secret_basic")
+    monkeypatch.setenv("BOOKSHOP_CLIENT_SECRET", "my-secret")
+
+    await migration005.report_stock(clients001.InMemoryTokenStorage())
+
+    assert [request.form["scope"] for request in network.sent(TOKEN_URL)] == ["books:read billing:admin"]
+
+
+@pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post"])
+async def test_the_migrated_job_gets_only_its_own_scopes_with_either_authentication_method(
+    auth_server: AuthorizationServer,
+    monkeypatch: pytest.MonkeyPatch,
+    method: Literal["client_secret_basic", "client_secret_post"],
+) -> None:
+    """oauth_migration/tutorial006: the job doesn't set `token_endpoint_auth_method`."""
+    auth_server.pre_register("stock-report", method)
+    monkeypatch.setenv("BOOKSHOP_CLIENT_SECRET", "my-secret")
+
+    await migration006.report_stock()
+
+    assert [token.scopes for token in auth_server.access_tokens.values()] == [["books:read"]]
+
+
+async def test_the_existing_assertion_provider_signs_a_jwt_for_the_issuer(
     network: Network, auth_server: AuthorizationServer
 ) -> None:
-    """oauth_clients/tutorial005, with what a real `OAuthClientProvider` stored."""
-    authorization_urls: list[str] = []
+    """oauth_migration/tutorial007: `SignedJWTParameters` works with `ClientCredentialsAuth`."""
+    auth_server.pre_register("stock-report", "none")
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
 
-    async def redirect(url: str) -> None:
-        authorization_urls.append(url)
+    assert await tool_names(migration007.create_auth(pem)) == ["search_books"]
 
-    async def callback() -> AuthorizationCodeResult:
-        return AuthorizationCodeResult(**httpx2.URL(await visit(authorization_urls.pop())).params)
+    [request] = network.sent(TOKEN_URL)
+    claims = jwt.decode(request.form["client_assertion"], key.public_key(), ["RS256"], audience=ISSUER)
+    assert claims["sub"] == "stock-report"
 
-    storage = clients001.InMemoryTokenStorage()
-    metadata = OAuthClientMetadata(redirect_uris=[AnyUrl("https://app.example.com/callback")])
-    await tool_names(OAuthClientProvider(SERVER_URL, metadata, storage, redirect, callback))
 
+async def test_each_user_exchanges_their_own_id_jag(
+    network: Network, auth_server: AuthorizationServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """oauth_migration/tutorial008: the context has the audience and resource that the provider passed."""
+
+    async def fetch_id_jag(user_id: str, audience: str, resource: str) -> str:
+        assert (audience, resource) == (ISSUER, SERVER_URL)
+        return f"id-jag-for-{user_id}"
+
+    auth_server.pre_register("purchasing-agent")
+    auth_server.clients["purchasing-agent"].grant_types.append(JWT_BEARER_GRANT_TYPE)
+    monkeypatch.setenv("BOOKSHOP_CLIENT_SECRET", "my-secret")
+    monkeypatch.setattr(migration008, "fetch_id_jag", fetch_id_jag)
+    oauth = migration008.create_oauth_app()
+
+    for user_id in ("alice", "bob"):
+        assert await tool_names(oauth.auth(SERVER_URL, user_id=user_id)) == ["search_books"]
+        assert network.sent(TOKEN_URL)[-1].form["assertion"] == f"id-jag-for-{user_id}"
+
+
+@pytest.mark.usefixtures("cli_user")
+async def test_tokens_copied_from_the_provider_are_refreshed_without_another_sign_in(
+    network: Network, auth_server: AuthorizationServer, tmp_path: Path
+) -> None:
+    """oauth_migration/tutorial009, with the files that the old CLI saved."""
+    await migration001.search("Dune")
     auth = user_auth()
-    await clients005.copy_tokens(storage, auth)
+
+    await migration009.copy_tokens(migration001.FileTokenStorage(anyio.Path(tmp_path, ".bookshop")), auth)
     auth_server.access_tokens.clear()
 
     assert await tool_names(auth) == ["search_books"]
@@ -537,26 +697,32 @@ async def test_tokens_copied_from_the_provider_are_refreshed_without_another_sig
     )
 
 
-@pytest.mark.parametrize("client_issuer", [None, "https://login.example.com"])
-async def test_tokens_are_not_copied_unless_their_client_records_the_same_issuer(client_issuer: str | None) -> None:
-    """oauth_clients/tutorial005: those users sign in again."""
-    storage = clients001.InMemoryTokenStorage()
-    await storage.set_tokens(OAuthToken(access_token="token", bound_issuer=ISSUER, bound_client_id="bookshop-agent"))
+@pytest.mark.parametrize(
+    ("token_issuer", "client_issuer", "copied"),
+    [(None, None, True), (ISSUER, f"{ISSUER}/", True), (None, OTHER_ISSUER, False), (OTHER_ISSUER, ISSUER, False)],
+)
+async def test_tokens_are_copied_unless_they_or_their_client_were_saved_with_another_issuer(
+    token_issuer: str | None, client_issuer: str | None, copied: bool
+) -> None:
+    """oauth_migration/tutorial009: older versions of the provider saved no issuer."""
+    storage, auth = clients001.InMemoryTokenStorage(), user_auth()
+    await storage.set_tokens(OAuthToken(access_token="token", bound_issuer=token_issuer))
     await storage.set_client_info(OAuthClientInformationFull(client_id="bookshop-agent", issuer=client_issuer))
-    auth = user_auth()
 
-    await clients005.copy_tokens(storage, auth)
+    await migration009.copy_tokens(storage, auth)
 
-    assert await auth.get_tokens() is None
+    assert (await auth.get_tokens() is not None) == copied
 
 
-async def test_copying_tokens_raises_if_the_mcp_server_now_uses_another_issuer() -> None:
-    """oauth_clients/tutorial005: the tokens and their client both record the previous issuer."""
-    storage, issuer = clients001.InMemoryTokenStorage(), "https://login.example.com"
-    await storage.set_tokens(OAuthToken(access_token="token", bound_issuer=issuer, bound_client_id="bookshop-agent"))
-    await storage.set_client_info(OAuthClientInformationFull(client_id="bookshop-agent", issuer=issuer))
+async def test_copying_tokens_raises_if_the_mcp_server_now_uses_another_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """oauth_migration/tutorial009: the tokens are not stored, so the new issuer never receives them."""
+    monkeypatch.setattr(migration009, "ISSUER", OTHER_ISSUER)
+    storage, auth = clients001.InMemoryTokenStorage(), user_auth()
+    await storage.set_tokens(OAuthToken(access_token="token"))
+    await storage.set_client_info(OAuthClientInformationFull(client_id="bookshop-agent"))
 
     with pytest.raises(OAuthError) as exc_info:
-        await clients005.copy_tokens(storage, user_auth())
+        await migration009.copy_tokens(storage, auth)
 
     assert exc_info.value.reason == "client_issuer_mismatch"
+    assert await auth.get_tokens() is None

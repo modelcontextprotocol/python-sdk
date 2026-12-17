@@ -142,6 +142,10 @@ These are not spec changes, only SDK usage with a better replacement. They warn 
 | `MCPServer(dependencies=...)` | Only `mcp dev` and `mcp install` read it. Give them `--with pandas` instead, or `--with-editable .` to install your project and its dependencies. To share your server, package it (see **[Publish to PyPI](get-started/real-host.md#publish-to-pypi)**). |
 | An OAuth client falling back to every scope the authorization server lists when the MCP server doesn't specify any scopes | Pass a `select_scopes=` callback that returns the scopes you need by name (see **[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)**); in 3.0 the callback won't receive the authorization server's list either. If the MCP server is yours, set `scopes_supported` and `resource_server_url` there instead (see **[Authorization](run/authorization.md#optional-scopes)**). |
 
+## Deprecated OAuth providers
+
+`OAuthClientProvider` and the other providers in `mcp.client.auth` are deprecated, and `mcp.client.oauth` replaces them. They still work, and this deprecation doesn't emit a warning. See **[Migrating from OAuthClientProvider](client/oauth-migration.md)**.
+
 ## Recap
 
 * The 2026-07-28 spec deprecates **roots**, server-initiated **sampling**, and protocol **logging** (all [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)), restricts **progress** to server-to-client, and removes **`ping`**.
@@ -149,7 +153,7 @@ These are not spec changes, only SDK usage with a better replacement. They warn 
 * Deprecated is advisory: no wire changes, everything keeps working against pre-2026 sessions, and you get a visible `MCPDeprecationWarning` (a `UserWarning`, so it is on by default).
 * Sampling and roots additionally need a back-channel that a 2026-07-28 session does not have. On a modern connection they warn and then they raise.
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` silences the whole category; `"error::mcp.MCPDeprecationWarning"` in pytest turns it into a test failure.
-* The [SDK-level deprecations](#deprecated-sdk-helpers) follow the same rule: they warn now, and 3.0 drops the old form.
+* The [deprecated SDK helpers](#deprecated-sdk-helpers) follow the same rule: they warn now, and 3.0 drops the old form.
 * New code should not be built on any of these.
 
-Every other page in these docs teaches the current API.
+Every other page in these docs teaches the current API, unless it says otherwise.

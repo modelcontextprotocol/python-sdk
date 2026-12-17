@@ -191,7 +191,13 @@ async def test_a_metadata_document_client_gets_and_refreshes_tokens(
 
 
 @pytest.mark.parametrize(
-    "url", ["http://app.example.com/client.json", "https://app.example.com/", f"{CLIENT_METADATA_URL}#a"]
+    "url",
+    [
+        "http://app.example.com/client.json",
+        "https:/client.json",
+        "https://app.example.com/",
+        f"{CLIENT_METADATA_URL}#a",
+    ],
 )
 def test_client_metadata_url_must_be_https_with_a_path_and_no_fragment(url: str) -> None:
     """Spec-mandated: the URL is the client ID."""
@@ -248,6 +254,7 @@ async def test_an_application_without_a_metadata_document_registers_a_client(
         (REDIRECT_URI, ["none", "client_secret_basic"], "web", "client_secret_basic"),
         (REDIRECT_URI, ["none"], "web", "none"),
         (REDIRECT_URI, [], "web", None),
+        ("HTTPS://app.example.com/{issuer_hash}/callback", [], "web", None),
         (LOOPBACK_REDIRECT_URI, ["client_secret_basic", "none"], "native", "none"),
         ("com.example.app:/{issuer_hash}/callback", ["client_secret_basic"], "native", "client_secret_basic"),
     ],

@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from functools import partial
 
 import anyio
 import httpx2
@@ -27,7 +28,7 @@ from mcp.client.oauth import (
     UserAuth,
 )
 from mcp.client.sse import sse_client
-from mcp.server.mcpserver import Context
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.shared.message import SessionMessage
 from tests.client.oauth._harness import (
     AUTHORIZE_URL,
@@ -167,6 +168,94 @@ async def test_a_get_stream_that_could_not_be_authorized_reopens_after_the_user_
 
             await client.call_tool("notify")
             await notified.wait()
+
+
+async def test_a_get_stream_stays_closed_if_the_server_rejects_a_token_that_works_for_posts(
+    network: Network, auth: UserAuth
+) -> None:
+    """SDK-defined: otherwise each call would cause more GET requests, and each of those a refresh."""
+    first_stream = httpx2.Response(200, content="retry: 0\ndata:\n\n", headers={"Content-Type": "text/event-stream"})
+    responses = iter([first_stream])
+
+    async def end_stream_then_reject(request: httpx2.Request) -> httpx2.Response:
+        return next(responses, httpx2.Response(401)) if request.method == "GET" else await network.forward(request)
+
+    network.override(SERVER_URL, end_stream_then_reject)
+
+    with anyio.fail_after(5):
+        async with Client(SERVER_URL, auth=auth, mode="legacy") as client:
+            await anyio.wait_all_tasks_blocked()
+            await client.list_tools()
+            await anyio.wait_all_tasks_blocked()
+            network.requests.clear()
+
+            await client.list_tools()
+            await anyio.wait_all_tasks_blocked()
+
+            assert network.log == [f"POST {SERVER_URL}"]
+
+
+async def test_a_get_stream_reopens_each_time_an_anonymous_client_gets_a_token(network: Network) -> None:
+    """SDK-defined: a POST request without a token doesn't show that authorization works."""
+    token: str | None = None
+    unused_tokens = ["Bearer first", "Bearer second"]
+    server = MCPServer()
+    network.mount(SERVER_URL, server.streamable_http_app(host="mcp.example.com"))
+    stream = partial(httpx2.Response, 200, content="retry: 0\ndata:\n\n", headers={"Content-Type": "text/event-stream"})
+    responses = iter([stream()])
+
+    async def get_token() -> str | None:
+        return token
+
+    async def one_stream_for_each_token(request: httpx2.Request) -> httpx2.Response:
+        if request.method != "GET":
+            return await network.forward(request)
+        if request.headers.get("Authorization") in unused_tokens:
+            unused_tokens.remove(request.headers["Authorization"])
+            return stream()
+        return next(responses, httpx2.Response(401))
+
+    network.override(SERVER_URL, one_stream_for_each_token)
+
+    with anyio.fail_after(5):
+        async with (
+            server.session_manager.run(),
+            Client(SERVER_URL, auth=BearerAuth(get_token), mode="legacy") as client,
+        ):
+            await anyio.wait_all_tasks_blocked()
+            for token in (None, "first", None, "second"):
+                await client.list_tools()
+                await anyio.wait_all_tasks_blocked()
+
+    assert unused_tokens == []
+
+
+async def test_a_get_stream_reopens_if_a_post_succeeded_during_its_last_attempt(
+    network: Network, auth_server: AuthorizationServer
+) -> None:
+    """SDK-defined: it doesn't wait for another POST request."""
+    auth, posted = BearerAuth(auth_server.issue_tokens().access_token), anyio.Event()
+    first_stream = httpx2.Response(200, content="retry: 0\ndata:\n\n", headers={"Content-Type": "text/event-stream"})
+    last_rejection = httpx2.Response(401)
+    responses = [first_stream, httpx2.Response(401), last_rejection, httpx2.Response(405)]
+
+    async def respond_to_get(request: httpx2.Request) -> httpx2.Response:
+        if request.method != "GET":
+            return await network.forward(request)
+        if responses[0] is last_rejection:
+            await posted.wait()
+        return responses.pop(0)
+
+    network.override(SERVER_URL, respond_to_get)
+
+    with anyio.fail_after(5):
+        async with Client(SERVER_URL, auth=auth, mode="legacy") as client:
+            await anyio.wait_all_tasks_blocked()
+            await echo_token(client)
+            posted.set()
+            await anyio.wait_all_tasks_blocked()
+
+    assert responses == []
 
 
 async def test_an_oauth_error_is_not_logged_if_the_sse_session_has_closed(

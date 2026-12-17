@@ -35,6 +35,10 @@ class OAuthSteps:
 
         The SDK sends your client credentials to the endpoints that an override returns. Never return endpoints from
         untrusted input, or a cached result that was discovered with different `ctx.settings`.
+
+        Raises:
+            OAuthError: The metadata is missing or invalid.
+            OAuthUnavailableError: A server is unavailable.
         """
         return await _discovery.discover(ctx)
 
@@ -152,7 +156,12 @@ class OAuthSteps:
         /,
         **params: str | None,
     ) -> Tokens:
-        """Request tokens with a grant such as client credentials. `params` has `grant_type` and its parameters."""
+        """Request tokens with a grant such as client credentials. `params` has `grant_type` and its parameters.
+
+        Raises:
+            OAuthError: The authorization server refused.
+            OAuthUnavailableError: The token endpoint is unavailable.
+        """
         params = {"scope": scope_param(scopes), **ctx.settings.token_params, **params}
         return await _token_endpoint.request_tokens(
             ctx, discovery.authorization_server, client, params, resource=discovery.resource, scopes=scopes

@@ -28,8 +28,7 @@ SERVER_PID=$!
 uv run python -m stories.bearer_auth.client --http http://127.0.0.1:8000/mcp
 ```
 
-`Client(url)` has no `auth=` passthrough, so a target built from a bare URL
-can't carry the token. Both runners close that gap the same way: `run_client`
+In your own code, pass the auth to `Client(url, auth=...)`. Here, `run_client`
 (above) and the pytest harness thread the module's `build_auth` export onto the
 `httpx2.AsyncClient` underneath the transport and hand `main` a target that is
 already routed through it.
@@ -56,9 +55,7 @@ kill "$SERVER_PID"
   transport that already carries the bearer token; nothing in the body knows
   auth exists.
 - `client.py` `build_auth` / `StaticBearerAuth` — bearer auth client-side is
-  five lines of `httpx2.Auth`. `Client(url, auth=...)` is the ergonomic the SDK
-  is missing; until it lands, the auth has to be threaded onto the
-  `httpx2.AsyncClient` underneath the transport, outside `main`.
+  five lines of `httpx2.Auth`. The SDK also provides `mcp.client.oauth.BearerAuth`.
 - `server.py` — `MCPServer(token_verifier=..., auth=AuthSettings(...))` is the
   whole recipe; `streamable_http_app()` reads those constructor kwargs and
   mounts the bearer gate + PRM route.

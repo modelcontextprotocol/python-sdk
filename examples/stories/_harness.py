@@ -173,9 +173,8 @@ def run_client(main: Callable[..., Awaitable[None]]) -> None:
                     await main(targets if cfg["multi_connection"] else targets(), mode=mode)
                     return
                 # Auth and needs_http stories want the raw httpx2 client underneath the transport:
-                # build_auth threads an httpx2.Auth onto it (Client(url, auth=...) doesn't exist
-                # yet), and needs_http stories assert on raw responses, so root the client at the
-                # server origin and relative paths like "/mcp" resolve.
+                # build_auth threads an httpx2.Auth onto it, and needs_http stories assert on raw
+                # responses, so root the client at the server origin and relative paths like "/mcp" resolve.
                 parts = urlsplit(url)
                 base = f"{parts.scheme}://{parts.netloc}"
                 http = await stack.enter_async_context(

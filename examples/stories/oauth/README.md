@@ -37,8 +37,7 @@ PRM/AS discovery chain points at the wrong origin.
 straight back with `?code=...`; without it the authorize step returns
 `error=interaction_required` so you can see where a real browser would open.
 
-`Client(url)` has no `auth=` passthrough, so a target built from a bare URL
-can't carry the flow. Both runners close that gap the same way: `run_client`
+In your own code, pass the auth to `Client(url, auth=...)`. Here, `run_client`
 (above) and the pytest harness build an authed `httpx2.AsyncClient` from
 this module's `build_auth` export and hand `main` targets that are already
 routed through it.
@@ -58,8 +57,6 @@ routed through it.
   fresh `client_id` per DCR call, so `whoami` returning the *same* `client_id`
   is the reuse proof.
 - **`client.py` — `build_auth()`.** `OAuthClientProvider` is an `httpx2.Auth`.
-  `Client(url, auth=...)` is the ergonomic the SDK is missing; until it lands
-  the auth has to be threaded onto the underlying `httpx2.AsyncClient` by hand.
 - **`server.py` — `MCPServer(auth=..., auth_server_provider=...)`.** The
   constructor wires everything; `streamable_http_app()` reads it back. (Don't
   also pass `token_verifier=` — `auth_server_provider` and `token_verifier` are

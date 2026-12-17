@@ -244,8 +244,10 @@ class StreamableHTTPTransport:
         last_event_id: str | None = None
         retry_interval_ms: int | None = None
         attempt: int = 0
+        restarted = False
 
         while attempt < MAX_RECONNECTION_ATTEMPTS:  # pragma: no branch
+            self._post_succeeded = anyio.Event()
             try:
                 if not self.session_id:
                     return
@@ -266,6 +268,7 @@ class StreamableHTTPTransport:
                         return
                     event_source.response.raise_for_status()
                     logger.debug("GET SSE connection established")
+                    restarted = False
 
                     async for sse in event_source:
                         # Track last event ID for reconnection
@@ -283,16 +286,15 @@ class StreamableHTTPTransport:
             except PerRequestError as exc:
                 logger.debug("GET stream error: %s", exc)  # A traceback could contain tokens.
                 attempt += 1
-                if attempt == MAX_RECONNECTION_ATTEMPTS:  # Start again once a POST shows that authorization works.
-                    self._post_succeeded = anyio.Event()
-                    await self._post_succeeded.wait()
-                    attempt = 0
+                if attempt == MAX_RECONNECTION_ATTEMPTS and not restarted:
+                    await self._post_succeeded.wait()  # Start again when a POST shows that authorization works.
+                    attempt, restarted = 0, True
                     continue
             except Exception:
                 logger.debug("GET stream error", exc_info=True)
                 attempt += 1
 
-            if attempt >= MAX_RECONNECTION_ATTEMPTS:  # pragma: no cover
+            if attempt >= MAX_RECONNECTION_ATTEMPTS:
                 logger.debug(f"GET stream max reconnection attempts ({MAX_RECONNECTION_ATTEMPTS}) exceeded")
                 return
 
@@ -404,7 +406,7 @@ class StreamableHTTPTransport:
             headers=headers,
             extensions={MESSAGE_KIND_EXTENSION: message_kind(message)},
         ) as response:
-            if self._post_succeeded and response.is_success:
+            if self._post_succeeded and response.is_success and "Authorization" in response.request.headers:
                 self._post_succeeded.set()
 
             if response.status_code == 202:

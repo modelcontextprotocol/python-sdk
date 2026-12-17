@@ -137,7 +137,7 @@ class ServerSettings:
             raise ValueError("grant= needs scopes=. Pass [] for the authorization server's default scopes")
         if without_none(self.token_params) and not configured_issuer(self):
             raise ValueError("token_params= needs client= or issuer=")
-        if self.authorization_params.get("resource") or self.token_params.get("resource"):
+        if "resource" in without_none(self.authorization_params) or "resource" in without_none(self.token_params):
             raise ValueError("Use resource= instead of adding resource to authorization_params= or token_params=")
         if not 0 < self.token_timeout < math.inf:
             raise ValueError("token_timeout= must be positive and finite")
@@ -196,7 +196,7 @@ def configured_endpoints(client: RegisteredClient) -> list[str]:
 def build_redirect_uri(settings: ServerSettings, issuer: str, *, metadata_document: bool = False) -> str:
     if not settings.redirect_uri:
         raise OAuthError("The authorization code flow needs a redirect_uri", reason="invalid_settings")
-    if settings.redirect_uri.startswith("http://"):
+    if urlsplit(settings.redirect_uri).scheme == "http":
         check_https(settings, settings.redirect_uri)
     # A Client ID Metadata Document lists the same redirect URIs for every issuer.
     return settings.redirect_uri.replace(ISSUER_HASH, "cimd" if metadata_document else issuer_hash(issuer))

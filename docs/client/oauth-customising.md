@@ -56,7 +56,7 @@ In a desktop application, call `authorize_in_browser(auth, challenge)` from your
 
 If your platform already gives your workload a signed JWT, you can exchange it for an access token with the **JWT bearer grant** ([RFC 7523](https://datatracker.ietf.org/doc/html/rfc7523)). Nobody has to sign in:
 
-```python title="client.py" hl_lines="11-12 16"
+```python title="client.py" hl_lines="11-13 17"
 --8<-- "docs_src/oauth_customising/tutorial003.py"
 ```
 
@@ -72,7 +72,7 @@ The SDK calls your function whenever it needs a new access token, and sends the 
 --8<-- "docs_src/oauth_customising/tutorial004.py"
 ```
 
-If the server suggests `books:read` and `billing:admin`, this client asks for only `books:read`. If you return an empty list, the authorization server uses its default scopes.
+If the server suggests `books:read` and `billing:admin`, this client leaves out `billing:admin`. If you return an empty list, the authorization server uses its default scopes.
 
 | Method | What it does |
 | --- | --- |

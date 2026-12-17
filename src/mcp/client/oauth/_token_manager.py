@@ -174,7 +174,7 @@ class TokenManager(ABC):
         except OAuthError as exc:
             logger.warning("Deleted tokens but could not revoke them: %s", exc, extra=log_fields(self.context))
             return False
-        return revoked and not state.locked  # A renewal that is still running may get tokens that aren't revoked.
+        return revoked and state.lock is None  # A renewal that hasn't finished may get tokens that aren't revoked.
 
     @cached_property
     def _empty(self) -> TokenState:

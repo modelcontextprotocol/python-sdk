@@ -9,7 +9,8 @@ SERVER_URL = "https://mcp.example.com/mcp"
 
 
 async def read_jwt(context: GrantContext) -> str:
-    return await anyio.Path(os.environ["WORKLOAD_JWT_FILE"]).read_text(encoding="utf-8")
+    jwt = await anyio.Path(os.environ["WORKLOAD_JWT_FILE"]).read_text(encoding="utf-8")
+    return jwt.strip()
 
 
 async def main() -> None:

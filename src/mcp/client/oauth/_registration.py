@@ -1,6 +1,7 @@
 """Dynamic Client Registration (RFC 7591)."""
 
 from collections.abc import Sequence
+from urllib.parse import urlsplit
 
 from mcp.client.oauth import _http
 from mcp.client.oauth._clients import ISS_NOT_ADVERTISED, SECRET_METHODS, can_share_redirect_uri
@@ -20,7 +21,7 @@ async def register(ctx: StepContext, server: AuthorizationServerMetadata, scopes
     if not server.registration_endpoint:
         raise _pre_registration_required(ctx, OAuthError(reason="registration_not_supported"), server, redirect_uri)
 
-    is_web = redirect_uri.startswith("https://")
+    is_web = urlsplit(redirect_uri).scheme == "https"
     request = {
         "client_name": ctx.client_name,
         "redirect_uris": [redirect_uri],

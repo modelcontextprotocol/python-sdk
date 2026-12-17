@@ -1,9 +1,8 @@
 # OAuthClientProvider
 
-!!! tip
-    For new code, start with **[OAuth](oauth.md)**, which needs less setup and also covers
-    [applications with many users](oauth-many-users.md). The providers on this page are still
-    supported, and you can [move to `mcp.client.oauth`](#moving-to-mcpclientoauth) when it suits you.
+!!! warning "Deprecated"
+    The providers on this page are deprecated, but still work. For new code, see **[OAuth](oauth.md)**.
+    To update existing code, see **[Migrating from OAuthClientProvider](oauth-migration.md)**.
 
 Some MCP servers are protected. Send them a request without a token and they answer `401 Unauthorized`.
 
@@ -184,30 +183,6 @@ There is one more no-human situation: the client belongs to an enterprise whose 
 When the OAuth flow goes wrong, the provider raises an `OAuthFlowError` from `mcp.client.auth`. It has two subclasses. `OAuthRegistrationError` means registration did not yield a client you can use: the authorization server refused to register you, or it did register you but with credentials this flow cannot use (for instance an authentication method it does not implement). `OAuthTokenError` means a token could not be obtained: the token endpoint said no, or a stored client record carries an authentication method this client cannot apply, which is reported while building the token request rather than sent. One `except OAuthFlowError:` covers discovery, registration, authorization, and exchange.
 
 Not everything is a flow error. The network can still fail; those are ordinary `httpx2` exceptions and pass through untouched.
-
-## Moving to `mcp.client.oauth`
-
-| `mcp.client.auth` | `mcp.client.oauth` |
-| --- | --- |
-| `OAuthClientProvider` | [`BrowserAuth`](oauth.md#signing-in-with-a-browser), or [`OAuthApp`](oauth-many-users.md) for many users |
-| `TokenStorage` | [`FileOAuthStore`](oauth.md#staying-signed-in), or [your own `OAuthStore`](oauth-many-users.md#writing-a-store) |
-| `redirect_handler` and `callback_handler` | Built into `BrowserAuth`, or an [`authorization_handler`](oauth-customising.md#your-own-sign-in-interface) |
-| `ClientCredentialsOAuthProvider` | [`ClientCredentialsAuth`](oauth.md#machine-to-machine) |
-| OAuth requests use your HTTP client's proxy and TLS settings | Pass `http_client_factory=lambda: httpx2.AsyncClient(...)` with those settings |
-| `OAuthFlowError` | [`OAuthError`](oauth.md#handling-errors) |
-
-The two packages store tokens differently, so after you switch, each user signs in once more. To avoid that, copy their tokens with **`set_tokens`**:
-
-```python title="migrate.py" hl_lines="27"
---8<-- "docs_src/oauth_clients/tutorial005.py"
-```
-
-* `auth` comes from `BrowserAuth.for_server(url)` or `OAuthApp.auth(url, user_id=...)`.
-* The example is for a dynamically registered client. It copies tokens only if their client ID and issuer match the stored client's. Version 2.3 and earlier didn't store those with the tokens, so users with older tokens sign in again.
-* `overwrite=False` keeps any tokens that are already in the new store.
-* `set_tokens` raises `OAuthError` if the MCP server now uses a different authorization server.
-
-Then delete the old copy, because a refresh token may work only once.
 
 ## Recap
 

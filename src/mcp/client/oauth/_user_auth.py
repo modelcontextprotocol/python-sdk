@@ -69,7 +69,12 @@ class UserAuth(AsyncAuth):
         return self._context.account
 
     async def authorize(self) -> None:
-        """Call `authorization_handler` now, instead of when an MCP request gets a 401."""
+        """Call `authorization_handler` now, instead of when an MCP request gets a 401.
+
+        Raises:
+            AuthorizationFailedError: The user has to start again.
+            OAuthUnavailableError: A server or the store is unavailable.
+        """
         if self._handler is None:
             raise RuntimeError("authorize() needs authorization_handler=. Otherwise call start_authorization()")
         with self._annotate_errors():
@@ -161,24 +166,41 @@ class UserAuth(AsyncAuth):
             return state.require_tokens()
 
     async def status(self) -> AuthStatus:
-        """Return the status of the stored tokens. This contacts no server, so it can't detect revoked tokens."""
+        """Return the status of the stored tokens. This contacts no server, so it can't detect revoked tokens.
+
+        Raises:
+            OAuthUnavailableError: The store is unavailable.
+        """
         with self._annotate_errors():
             manager = await self._manager()
             return await manager.status()
 
     async def discover(self) -> Discovery:
-        """Run discovery. Have a person confirm the issuer before you use it in a `RegisteredClient` with a secret."""
+        """Run discovery. Have a person confirm the issuer before you use it in a `RegisteredClient` with a secret.
+
+        Raises:
+            OAuthError: The metadata is missing or invalid.
+            OAuthUnavailableError: A server or the store is unavailable.
+        """
         with self._annotate_errors():
             manager = await self._manager()
             return await manager.runner_for(await manager.load()).discover()
 
     async def get_settings(self) -> ServerSettings:
-        """Return the settings for this user and MCP server, including the defaults from `OAuthApp`."""
+        """Return the settings for this user and MCP server, including the defaults from `OAuthApp`.
+
+        Raises:
+            OAuthUnavailableError: Your `server_settings` function failed.
+        """
         with self._annotate_errors():
             return await self._config.settings(self._context)
 
     async def get_tokens(self) -> Tokens | None:
-        """Return the stored tokens without refreshing them."""
+        """Return the stored tokens without refreshing them.
+
+        Raises:
+            OAuthUnavailableError: The store is unavailable.
+        """
         with self._annotate_errors():
             manager = await self._manager()
             return (await manager.load()).tokens
@@ -197,7 +219,11 @@ class UserAuth(AsyncAuth):
             return await manager.import_tokens(tokens, overwrite=overwrite)
 
     async def delete_tokens(self, *, revoke: bool = True) -> bool:
-        """Delete the stored tokens, and return whether the authorization server also revoked them."""
+        """Delete the stored tokens, and return whether the authorization server also revoked them.
+
+        Raises:
+            OAuthUnavailableError: The store is unavailable.
+        """
         try:
             settings = await self.get_settings()
         except OAuthError as exc:  # The application may have deleted this server's settings already.
