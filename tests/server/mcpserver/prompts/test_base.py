@@ -10,6 +10,7 @@ from mcp_types import (
     EmbeddedResource,
     ImageContent,
     InputRequiredResult,
+    PromptMessage,
     TextContent,
     TextResourceContents,
 )
@@ -329,3 +330,19 @@ async def test_prompt_returning_media_with_an_unreadable_file_fails_to_render(tm
 
     with pytest.raises(ValueError):
         await Prompt.from_function(fn).render(None, Context())
+
+
+@pytest.mark.anyio
+async def test_prompt_returning_prompt_messages_preserves_role_and_content() -> None:
+    """PromptMessage instances preserve their role and content instead of being JSON-dumped."""
+
+    def fn() -> list[PromptMessage]:
+        return [
+            PromptMessage(role="user", content=TextContent(type="text", text="Review this")),
+            PromptMessage(role="assistant", content=TextContent(type="text", text="Sure, looking now.")),
+        ]
+
+    assert await Prompt.from_function(fn).render(None, Context()) == [
+        Message(role="user", content=TextContent(type="text", text="Review this")),
+        Message(role="assistant", content=TextContent(type="text", text="Sure, looking now.")),
+    ]
