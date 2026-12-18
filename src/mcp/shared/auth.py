@@ -202,9 +202,9 @@ class OAuthClientInformationFull(OAuthClientMetadataBase):
         return data
 
     def validate_scope(self, requested_scope: str | None) -> list[str] | None:
-        if requested_scope is None:
+        requested_scopes = requested_scope.split() if requested_scope else []
+        if not requested_scopes:
             return None
-        requested_scopes = requested_scope.split()
         allowed_scopes: set[str] = set() if self.scope is None else set(self.scope.split())
         for scope in requested_scopes:
             if scope not in allowed_scopes:

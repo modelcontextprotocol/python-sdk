@@ -274,6 +274,7 @@ def test_validate_scope_accepts_registered_scopes_and_rejects_unregistered_ones(
 
     assert client.validate_scope("read  write\tread") == ["read", "write", "read"]
     assert client.validate_scope(None) is None
+    assert client.validate_scope("   ") is None
     with pytest.raises(InvalidScopeError) as exc_info:
         client.validate_scope("read admin")
     assert exc_info.value.message == "Client was not registered with scope admin"
