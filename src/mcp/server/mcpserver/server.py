@@ -375,7 +375,8 @@ class MCPServer(Generic[LifespanResultT]):
                 self.add_resource(resource.resource)
         server = self._lowlevel_server
         register_extensions(server, self._extensions)
-        server.handler_wrappers += [ProvidedResources(server, provider) for provider in self._resource_providers]
+        wrappers = server._handler_wrappers  # pyright: ignore[reportPrivateUsage]
+        wrappers.extend(ProvidedResources(server, provider) for provider in self._resource_providers)
 
     def _install_tool_call_handler(self) -> None:
         """Register the `tools/call` handler, wrapped in every extension's interceptor.

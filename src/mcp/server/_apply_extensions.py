@@ -49,13 +49,14 @@ def apply_extensions(server: Server[Any], extensions: Sequence[Extension]) -> No
 
     register_extensions(server, extensions)
     providers = [extension for extension in extensions if isinstance(extension, ResourceProvider)]
-    server.handler_wrappers += [ProvidedResources(server, provider) for provider in providers]
+    wrappers = server._handler_wrappers  # pyright: ignore[reportPrivateUsage]
+    wrappers.extend(ProvidedResources(server, provider) for provider in providers)
     if resources:
-        server.handler_wrappers.append(StaticResources(server, resources))
+        wrappers.append(StaticResources(server, resources))
     if providers or resources:
         _add_missing_resource_handlers(server)
     if extensions:
-        server.handler_wrappers.append(partial(_intercept_tool_calls, extensions))
+        wrappers.append(partial(_intercept_tool_calls, extensions))
 
 
 async def _intercept_tool_calls(

@@ -457,9 +457,9 @@ class Server(Generic[LifespanResultT]):
         # minor release with the Context/middleware rework (covariant
         # `Context[L]`).
         self.middleware: list[ServerMiddleware[LifespanResultT]] = [OpenTelemetryMiddleware()]
-        # Internal. Each entry is called as `wrapper(handler, ctx, params)` in place of the handler,
+        # Each entry is called as `wrapper(handler, ctx, params)` in place of the handler,
         # outermost first. Unlike a wrapped handler, it also covers handlers that are added later.
-        self.handler_wrappers: list[_HandlerWrapper] = []
+        self._handler_wrappers: list[_HandlerWrapper] = []
         self._methods: dict[str, Method[Any, Any]] = {}
         # SEP-2133 extension settings advertised under `ServerCapabilities.extensions`
         # (identifier -> settings). `apply_extensions` and `MCPServer(extensions=...)`
@@ -545,8 +545,8 @@ class Server(Generic[LifespanResultT]):
     ) -> None:
         """Register the handler for a custom request or notification. Replaces any existing handler.
 
-        The server validates the params and the result against `method`, checks the `Mcp-Name` header against
-        its `name_param`, and delivers a notification on every transport.
+        The server validates the params and the result against `method`, and checks the `Mcp-Name` header
+        against its `name_param`.
 
         Provisional: may change in a 2.x minor release.
         """
@@ -554,7 +554,7 @@ class Server(Generic[LifespanResultT]):
             raise ValueError(f"{method.name!r} is a core method; use add_request_handler or add_notification_handler")
         if not self._methods:
             # Outermost, so that it also checks what the other wrappers return.
-            self.handler_wrappers.insert(0, partial(check_method_result, self._methods))
+            self._handler_wrappers.insert(0, partial(check_method_result, self._methods))
         self._methods[method.name] = method
         handlers = self._notification_handlers if method.result_type is None else self._request_handlers
         handlers[method.name] = HandlerEntry(method.params_type, handler)

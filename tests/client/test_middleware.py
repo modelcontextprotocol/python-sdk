@@ -162,14 +162,14 @@ async def test_middleware_added_before_entering_the_client_turns_off_the_default
         assert seen == ["tools/list", "tools/list"]
 
 
-async def test_notification_filter_leaves_the_default_cache_on() -> None:
-    """SDK-defined: a filter cannot change a request or its result."""
+async def test_notification_filter_turns_off_the_default_cache() -> None:
+    """SDK-defined: a filter can drop the notification that would have evicted a cached result."""
     server = MCPServer(cache_hints={"tools/list": CacheHint(ttl_ms=3_600_000)})
 
     async with connect(server, middleware=[NotificationFilter(lambda message: message)]) as client:
         await client.list_tools()
         server.add_tool(lambda: None, name="added_later")
-        assert (await client.list_tools()).tools == []
+        assert [tool.name for tool in (await client.list_tools()).tools] == ["added_later"]
 
 
 @modern_connections
@@ -367,6 +367,31 @@ async def test_baggage_that_middleware_attaches_is_sent_with_the_traceparent_it_
     async with connect(server, "legacy-stream", middleware=[add_tenant]) as client:
         result = await client.call_tool("echo")
         assert result.structured_content == {"traceparent": seen["tools/call"], "baggage": "tenant=acme"}
+
+
+async def test_middleware_can_remove_baggage_that_an_earlier_middleware_attached() -> None:
+    """SDK-defined: attached baggage is in the `_meta` that the next middleware receives, and is not added back."""
+    seen: dict[str, str | None] = {}
+    server = MCPServer()
+
+    @server.tool()
+    def baggage(ctx: Context) -> str | None:
+        return (ctx.request_context.meta or {}).get("baggage")
+
+    async def add_tenant(message: MCPMessage, call_next: SendNext) -> dict[str, Any]:
+        token = attach(set_baggage("tenant", "acme"))
+        result = await call_next(message)
+        detach(token)
+        return result
+
+    async def remove_baggage(message: MCPMessage, call_next: SendNext) -> dict[str, Any]:
+        seen[message.method] = message.meta.get("baggage")
+        return await call_next(message.with_meta({"baggage": None}))
+
+    async with connect(server, "stream", middleware=[add_tenant, remove_baggage]) as client:
+        result = await client.call_tool("baggage")
+        assert result.structured_content == {"result": None}
+        assert seen["tools/call"] == "tenant=acme"
 
 
 async def test_middleware_that_forgets_to_return_the_result_raises_type_error() -> None:

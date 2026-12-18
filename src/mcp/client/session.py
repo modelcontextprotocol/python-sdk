@@ -607,8 +607,13 @@ class ClientSession:
     ) -> ReceiveResultT:
         """Send a custom request and return its validated result.
 
-        The arguments and exceptions are the same as for `Client.request`.
+        The arguments are the same as for `Client.request`.
         This does not call `send_request`. To see every message, use `middleware`.
+
+        Raises:
+            MCPError: The server responded with an error, the request timed out, or the connection closed.
+            RuntimeError: The server returned an `InputRequiredResult`, which a custom method cannot use.
+            pydantic.ValidationError: The result does not match `method.result_type`.
         """
         if method.result_type is None:
             raise TypeError(f"{method.name!r} has no result_type, so it is a notification; send it with notify()")

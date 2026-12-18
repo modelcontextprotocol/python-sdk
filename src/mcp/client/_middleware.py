@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeAlias
+
+from pydantic import BaseModel
 
 from mcp.shared._callable_inspection import is_async_callable
 from mcp.shared._middleware import Layer, MCPMessage, SendMiddleware, SendNext
@@ -51,10 +54,19 @@ def with_trace_context(span: SendSpan, layers: Sequence[Layer]) -> list[Layer]:
     async def add(message: MCPMessage, call_next: SendNext) -> dict[str, Any]:
         return await call_next(message.with_meta(initial) if initial else message)
 
-    async def update(message: MCPMessage, call_next: SendNext) -> dict[str, Any]:
-        # Middleware may have attached baggage. An entry that it set or removed in `_meta` stays that way.
-        current = span.trace_context()
-        entries = {key: current.get(key) for key in initial | current if message.meta.get(key) == initial.get(key)}
-        return await call_next(message.with_meta(entries))
+    return [(add, None), *((partial(_update_trace_context, span, fn), context) for fn, context in layers)]
 
-    return [(add, None), *layers, (update, None)]
+
+async def _update_trace_context(
+    span: SendSpan, middleware: SendMiddleware, message: MCPMessage, call_next: SendNext
+) -> BaseModel | dict[str, Any] | None:
+    """Run `middleware`, and put any baggage that it attaches in the `_meta` of the message that it passes on."""
+    before = span.trace_context()
+
+    async def update(message: MCPMessage) -> dict[str, Any]:
+        after = span.trace_context()
+        # An entry that middleware set or removed in `_meta` stays that way.
+        entries = {key: after.get(key) for key in before | after if message.meta.get(key) == before.get(key)}
+        return await call_next(message.with_meta(entries) if entries else message)
+
+    return await middleware(message, update)

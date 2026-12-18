@@ -54,13 +54,13 @@ The first middleware in the list is the outermost: it sees the request first and
 
 ## Caching
 
-A call served from the **[cache](caching.md)** runs no middleware. So the cache is off by default if you or an extension add a middleware function.
+A call served from the **[cache](caching.md)** runs no middleware. So the cache is off by default if you or an extension add any middleware.
 
 To turn the cache on, pass `cache=CacheConfig()`. That is safe with `retry`, but not with a middleware that makes identical calls return different results. If one adds the current user, for example, one user can get another user's cached result.
 
 ## Filtering notifications from the server
 
-To read the notifications your client *receives*, use a **[callback](callbacks.md)**. To change or drop them before any callback, subscription or the cache sees them, add `NotificationFilter(fn)` to the `middleware` list. A filter leaves the cache on.
+To read the notifications your client *receives*, use a **[callback](callbacks.md)**. To change or drop them before any callback, subscription or the cache sees them, add `NotificationFilter(fn)` to the `middleware` list.
 
 `fn` is a plain `def` that takes the `message`. Return the message, or a changed copy, to deliver it. Return `None` to drop it.
 
@@ -69,5 +69,5 @@ To read the notifications your client *receives*, use a **[callback](callbacks.m
 * A client middleware is `async (message, call_next) -> result`, passed as `Client(middleware=[...])`.
 * `message.with_meta(...)` adds, changes and removes `_meta` entries.
 * Return your own result to stop a request from being sent. Call `call_next` again to retry one.
-* A client with a middleware function caches only if you pass a `CacheConfig`.
+* A client with middleware caches only if you pass a `CacheConfig`.
 * `NotificationFilter(fn)` changes or drops notifications from the server.

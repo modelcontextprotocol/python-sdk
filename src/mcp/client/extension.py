@@ -192,7 +192,7 @@ class ClientExtension:
         """Middleware this extension adds, outermost first.
 
         A request first passes through the middleware of the application and of earlier extensions.
-        A middleware function turns off the client's default cache. See `Client.cache`.
+        Adding middleware turns off the client's default cache. See `Client.cache`.
         """
         return ()
 

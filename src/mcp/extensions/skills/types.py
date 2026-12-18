@@ -13,8 +13,10 @@ from typing import Annotated, Any, Literal
 from urllib.parse import SplitResult, unquote, urlsplit
 
 from mcp_types import CacheableResult, PaginatedRequestParams, PaginatedResult, RequestParams, Resource
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from mcp_types._wire_base import enable_collection_fail_fast
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, GetCoreSchemaHandler, model_validator
 from pydantic.alias_generators import to_camel
+from pydantic_core import CoreSchema
 
 from mcp import Method
 from mcp.shared.uri_template import DEFAULT_MAX_URI_LENGTH
@@ -66,6 +68,10 @@ class _SkillModel(BaseModel):
     """
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: type[BaseModel], handler: GetCoreSchemaHandler) -> CoreSchema:
+        return enable_collection_fail_fast(handler(source))
 
 
 class SkillResource(_SkillModel):

@@ -184,7 +184,7 @@ def test_no_extensions_leaves_the_server_unchanged() -> None:
     """SDK-defined: nothing is wrapped unless there is an extension."""
     server = low_level_server(extensions=[], lifespan=never_called)
 
-    assert (server.lifespan, server.handler_wrappers) == (never_called, [])
+    assert (server.lifespan, server._handler_wrappers) == (never_called, [])
 
 
 def test_extensions_are_applied_to_a_server_only_once() -> None:

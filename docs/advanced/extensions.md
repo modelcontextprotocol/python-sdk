@@ -170,7 +170,7 @@ async def main() -> None:
 
 * On the server, the list takes any kind of **[middleware](middleware.md)**. If you add a function, its `call_next`
   is a `HandleNext`, which returns the result as a `dict`.
-* On the client, a **[middleware](../client/middleware.md)** function
+* On the client, adding **[middleware](../client/middleware.md)**
   [turns off the default cache](../client/middleware.md#caching).
 * On both sides, your middleware runs [after the application's](extension-points.md#middleware-order).
 

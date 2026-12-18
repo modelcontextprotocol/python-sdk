@@ -195,7 +195,7 @@ async def reindex_all(client: Client) -> ReindexResult:
     return await client.request(REINDEX, ReindexParams(full=True))
 ```
 
-If you register the handler with `server.add_method(REINDEX, reindex)`, the server validates the result too. A `Method` without a result type is a notification, and a handler added this way runs on every transport.
+If you register the handler with `server.add_method(REINDEX, reindex)`, the server validates the result too. A `Method` without a result type is a notification, and a handler added this way also runs on `2026-07-28` Streamable HTTP.
 
 A custom method is for a peer that already knows it exists: a client you also ship, or another service of yours speaking JSON-RPC.
 
