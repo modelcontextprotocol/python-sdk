@@ -175,8 +175,9 @@ and verify it stays inside your base directory:
 
 `safe_join` catches symlink escapes, `..` sequences, and absolute-path
 tricks that a simple string check would miss. If the resolved path
-escapes `DOCS_ROOT`, it raises `PathEscapeError`, which surfaces to the
-client as a `ResourceError`.
+escapes `DOCS_ROOT` or the joined path exceeds 4,096 characters, it
+raises `PathEscapeError`, which surfaces to the client as a
+`ResourceError`.
 
 ### When the defaults get in the way
 

@@ -20,6 +20,9 @@ from pathlib import Path
 
 __all__ = ["PathEscapeError", "contains_path_traversal", "is_absolute_path", "safe_join"]
 
+# Linux PATH_MAX; longer joined paths cannot be opened on POSIX and make resolve()/is_relative_to() costly.
+_MAX_JOINED_LENGTH = 4096
+
 
 class PathEscapeError(ValueError):
     """Raised by :func:`safe_join` when the resolved path escapes the base."""
@@ -144,7 +147,8 @@ def safe_join(base: str | Path, *parts: str) -> Path:
     Args:
         base: The sandbox root. May be relative; it will be resolved.
         parts: Path components to join. Each is checked for null bytes
-            and absolute form before joining.
+            and absolute form before joining, and the joined relative
+            path may not exceed 4096 characters.
 
     Returns:
         The resolved path, verified to be within ``base`` at resolution
@@ -152,9 +156,15 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     Raises:
         PathEscapeError: If any part contains a null byte, any part is
-            absolute, or the resolved path is not contained within the
-            resolved base.
+            absolute, the joined parts exceed 4096 characters, or the
+            resolved path is not contained within the resolved base.
     """
+    joined_length = sum(len(part) for part in parts) + max(len(parts) - 1, 0)
+    if joined_length > _MAX_JOINED_LENGTH:
+        raise PathEscapeError(
+            f"Joined path components exceed {_MAX_JOINED_LENGTH} characters ({joined_length}); refusing to resolve"
+        )
+
     base_resolved = Path(base).resolve()
 
     for part in parts:

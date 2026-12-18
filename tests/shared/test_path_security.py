@@ -165,3 +165,22 @@ def test_safe_join_base_equals_target(tmp_path: Path):
 def test_path_escape_error_is_value_error():
     with pytest.raises(ValueError):
         safe_join("/tmp", "/etc")
+
+
+def test_safe_join_accepts_joined_parts_at_length_limit(tmp_path: Path):
+    """SDK-defined: joined relative components up to 4096 characters are resolved normally."""
+    at_limit = "/".join(["a"] * 2048)  # 4095 characters
+    assert len(at_limit) == 4095
+    assert safe_join(tmp_path, at_limit) == tmp_path.resolve().joinpath(at_limit)
+
+
+def test_safe_join_rejects_oversized_single_part(tmp_path: Path):
+    """SDK-defined: joined relative components longer than 4096 characters fail before path resolution."""
+    with pytest.raises(PathEscapeError, match="exceed 4096 characters"):
+        safe_join(tmp_path, "a" * 4097)
+
+
+def test_safe_join_rejects_oversized_multi_part_total(tmp_path: Path):
+    """SDK-defined: the 4096-character cap counts separators between multiple parts."""
+    with pytest.raises(PathEscapeError, match="exceed 4096 characters"):
+        safe_join(tmp_path, "a" * 2048, "b" * 2048)
