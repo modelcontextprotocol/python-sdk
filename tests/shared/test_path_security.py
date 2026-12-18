@@ -138,19 +138,23 @@ def test_safe_join_rejects_null_byte_in_later_part(tmp_path: Path):
         safe_join(tmp_path, "docs", "file\0.txt")
 
 
-def test_safe_join_rejects_symlink_escape(tmp_path: Path):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    sandbox = tmp_path / "sandbox"
-    sandbox.mkdir()
+def _create_dir_link(link: Path, target: Path) -> None:
     try:
-        (sandbox / "escape").symlink_to(outside)
+        link.symlink_to(target)
     except OSError as exc:  # pragma: lax no cover
         if sys.platform != "win32" or exc.winerror != 1314:  # ERROR_PRIVILEGE_NOT_HELD; a junction needs no privilege
             raise
         import _winapi
 
-        _winapi.CreateJunction(str(outside), str(sandbox / "escape"))
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def test_safe_join_rejects_symlink_escape(tmp_path: Path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    _create_dir_link(sandbox / "escape", outside)
 
     with pytest.raises(PathEscapeError, match="escapes base"):
         safe_join(sandbox, "escape", "secret.txt")
@@ -198,18 +202,25 @@ def test_safe_join_rechecks_symlinks_after_popping_missing_segments(tmp_path: Pa
     outside.mkdir()
     sandbox = tmp_path / "sandbox"
     sandbox.mkdir()
-    try:
-        (sandbox / "escape").symlink_to(outside)
-    except OSError as exc:  # pragma: lax no cover
-        if sys.platform != "win32" or exc.winerror != 1314:
-            raise
-        import _winapi
-
-        _winapi.CreateJunction(str(outside), str(sandbox / "escape"))
+    _create_dir_link(sandbox / "escape", outside)
 
     with pytest.raises(PathEscapeError) as exc_info:
         safe_join(sandbox, "missing", "..", "escape", "secret.txt")
     assert str(exc_info.value) == f"Path {outside.resolve() / 'secret.txt'} escapes base {sandbox.resolve()}"
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or sys.version_info < (3, 12),
+    reason="Windows Python 3.12+ treats any '<char>:' prefix as a drive anchor",
+)
+def test_safe_join_rejects_windows_non_letter_drive_part(tmp_path: Path):  # pragma: lax no cover
+    """Windows Python 3.12+ treats '1:' as a drive anchor that would discard earlier parts."""
+    with pytest.raises(PathEscapeError) as exc_info:
+        safe_join(tmp_path, "user_dir", "1:../other/secret.txt")
+    assert (
+        str(exc_info.value)
+        == f"Path component '1:../other/secret.txt' is absolute; refusing to join onto {tmp_path.resolve()}"
+    )
 
 
 def test_safe_join_root_base(tmp_path: Path):

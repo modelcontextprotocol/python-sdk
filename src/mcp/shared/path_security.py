@@ -16,6 +16,7 @@ The canonical safe pattern::
 """
 
 import os
+import stat
 import string
 from pathlib import Path, PurePath
 
@@ -164,14 +165,16 @@ def safe_join(base: str | Path, *parts: str) -> Path:
         # get a clear PathEscapeError instead.
         if "\0" in part:
             raise PathEscapeError(f"Path component contains a null byte; refusing to join onto {base_resolved}")
-        # Absolute parts would silently discard everything to the left
-        # in Path's / operator.
-        if is_absolute_path(part):
+        # Absolute parts (or platform-anchored parts such as Windows drive-
+        # relative "1:foo" in Python 3.12+) would silently discard everything
+        # to the left in Path's / operator.
+        if is_absolute_path(part) or PurePath(part).anchor:
             raise PathEscapeError(f"Path component {part!r} is absolute; refusing to join onto {base_resolved}")
 
-    # Walk segments linearly: delegate existing entries (including symlinks and
-    # junctions) to Path.resolve(), and stop calling lstat once an entry does not
-    # exist so deep non-existent tails avoid realpath's O(depth^2) prefix loop.
+    # Walk segments linearly: resolve symlinks and junctions via Path.resolve(),
+    # keep plain existing entries without re-walking their prefix, and stop
+    # calling lstat once an entry does not exist so deep non-existent tails
+    # avoid realpath's O(depth^2) prefix loop.
     current = base_resolved
     missing: list[str] = []
     resolved_cache: dict[tuple[Path, str], Path | None] = {}
@@ -195,11 +198,14 @@ def safe_join(base: str | Path, *parts: str) -> Path:
             sep = "" if current_str.endswith(os.sep) else os.sep
             candidate = Path(f"{current_str}{sep}{segment}")
             try:
-                os.lstat(candidate)
+                st = os.lstat(candidate)
             except OSError:
                 resolved = None
             else:
-                resolved = candidate.resolve()
+                is_link = stat.S_ISLNK(st.st_mode) or bool(
+                    getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                )
+                resolved = candidate.resolve() if is_link else candidate
             resolved_cache[key] = resolved
 
         if resolved is None:
