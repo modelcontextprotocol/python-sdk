@@ -10,6 +10,7 @@ from mcp_types import (
     EmbeddedResource,
     ImageContent,
     InputRequiredResult,
+    PromptMessage,
     TextContent,
     TextResourceContents,
 )
@@ -329,3 +330,31 @@ async def test_prompt_returning_media_with_an_unreadable_file_fails_to_render(tm
 
     with pytest.raises(ValueError):
         await Prompt.from_function(fn).render(None, Context())
+
+
+@pytest.mark.anyio
+async def test_prompt_returning_prompt_messages_preserves_role_and_content() -> None:
+    """Prompt functions returning `mcp_types.PromptMessage` objects preserve role and content."""
+
+    def single() -> PromptMessage:
+        return PromptMessage(role="assistant", content=TextContent(type="text", text="Sure, looking now."))
+
+    assert await Prompt.from_function(single).render(None, Context()) == [
+        Message(role="assistant", content=TextContent(type="text", text="Sure, looking now."))
+    ]
+
+    mcp = MCPServer("prompter")
+
+    @mcp.prompt()
+    def review(code: str) -> list[PromptMessage]:
+        return [
+            PromptMessage(role="user", content=TextContent(type="text", text=f"Review:\n{code}")),
+            PromptMessage(role="assistant", content=TextContent(type="text", text="Sure, looking now.")),
+        ]
+
+    result = await mcp.get_prompt("review", {"code": "x = 1"})
+    assert not isinstance(result, InputRequiredResult)
+    assert result.messages == [
+        PromptMessage(role="user", content=TextContent(type="text", text="Review:\nx = 1")),
+        PromptMessage(role="assistant", content=TextContent(type="text", text="Sure, looking now.")),
+    ]
