@@ -1267,14 +1267,18 @@ often combined with a trailing-slash difference. Try https://backend.lan:8000/mc
 @pytest.mark.parametrize(
     ("retry_value", "expected_delay"),
     [
-        pytest.param("9" * 400, 60.0, id="overflow-clamped-to-max"),
-        pytest.param("-500", 0.0, id="negative-clamped-to-zero"),
+        pytest.param("9" * 400, 1.0, id="overflow-falls-back-to-default"),
+        pytest.param("-500", 1.0, id="negative-falls-back-to-default"),
+        pytest.param("300000", 300.0, id="long-valid-retry-honored"),
     ],
 )
-async def test_post_reconnection_clamps_out_of_range_sse_retry_values(
+async def test_post_reconnection_handles_invalid_and_long_sse_retry_values(
     monkeypatch: pytest.MonkeyPatch, retry_value: str, expected_delay: float
 ) -> None:
-    """SDK-defined: out-of-range SSE `retry:` values on POST reconnection are clamped to `[0, 60s]`."""
+    """SDK-defined: invalid SSE `retry:` values (negative or overflowing `float`) fall back to the default delay while valid values are honoured.
+
+    Driven over `httpx2.MockTransport` with raw SSE bytes because the SDK server never emits negative or 400-digit `retry:` fields.
+    """
     recorded_delays: list[float] = []
 
     async def fake_sleep(delay: float) -> None:
@@ -1314,14 +1318,18 @@ async def test_post_reconnection_clamps_out_of_range_sse_retry_values(
 @pytest.mark.parametrize(
     ("retry_value", "expected_delay"),
     [
-        pytest.param("9" * 400, 60.0, id="overflow-clamped-to-max"),
-        pytest.param("-500", 0.0, id="negative-clamped-to-zero"),
+        pytest.param("9" * 400, 1.0, id="overflow-falls-back-to-default"),
+        pytest.param("-500", 1.0, id="negative-falls-back-to-default"),
+        pytest.param("300000", 300.0, id="long-valid-retry-honored"),
     ],
 )
-async def test_get_stream_reconnection_clamps_out_of_range_sse_retry_values(
+async def test_get_stream_reconnection_handles_invalid_and_long_sse_retry_values(
     monkeypatch: pytest.MonkeyPatch, retry_value: str, expected_delay: float
 ) -> None:
-    """SDK-defined: out-of-range SSE `retry:` values on standalone GET stream reconnection are clamped to `[0, 60s]`."""
+    """SDK-defined: standalone GET stream reconnection falls back on invalid SSE `retry:` values while honouring valid intervals.
+
+    Driven over `httpx2.MockTransport` with raw SSE bytes because the SDK server never emits negative or 400-digit `retry:` fields.
+    """
     recorded_delays: list[float] = []
     reconnected = anyio.Event()
 
