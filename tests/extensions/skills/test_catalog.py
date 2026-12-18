@@ -547,10 +547,10 @@ def test_loading_a_skill_without_pyyaml_names_the_extra(monkeypatch: pytest.Monk
 
 async def test_files_with_the_same_name_in_different_skills_can_share_a_session_group() -> None:
     """SDK-defined: a supporting file is named by its path, because `ClientSessionGroup` needs unique names."""
-    async with ClientSessionGroup() as group:
-        for name in ("refunds", "orders"):
-            skills = Skills({f"{name}/SKILL.md": skill_md(name), f"{name}/LICENSE.txt": "MIT"})
-            async with Client(MCPServer(name, extensions=[skills])) as client:
-                assert client.server_info is not None
-                await group.connect_with_session(client.server_info, client.session)
-        assert sorted(group.resources) == snapshot(["orders", "orders/LICENSE.txt", "refunds", "refunds/LICENSE.txt"])
+    group = ClientSessionGroup()
+    for name in ("refunds", "orders"):
+        skills = Skills({f"{name}/SKILL.md": skill_md(name), f"{name}/LICENSE.txt": "MIT"})
+        async with Client(MCPServer(name, extensions=[skills])) as client:
+            assert client.server_info is not None
+            await group.connect_with_session(client.server_info, client.session)
+    assert sorted(group.resources) == snapshot(["orders", "orders/LICENSE.txt", "refunds", "refunds/LICENSE.txt"])
