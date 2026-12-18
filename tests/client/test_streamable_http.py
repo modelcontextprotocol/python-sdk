@@ -1275,9 +1275,11 @@ often combined with a trailing-slash difference. Try https://backend.lan:8000/mc
 async def test_post_reconnection_handles_invalid_and_long_sse_retry_values(
     monkeypatch: pytest.MonkeyPatch, retry_value: str, expected_delay: float
 ) -> None:
-    """SDK-defined: invalid SSE `retry:` values (negative or overflowing `float`) fall back to the default delay while valid values are honoured.
+    """SDK-defined: invalid SSE `retry:` values (negative or overflowing `float`) fall back to the default
+    delay while valid values are honoured.
 
-    Driven over `httpx2.MockTransport` with raw SSE bytes because the SDK server never emits negative or 400-digit `retry:` fields.
+    Driven over `httpx2.MockTransport` with raw SSE bytes because the SDK server never emits negative or
+    400-digit `retry:` fields.
     """
     recorded_delays: list[float] = []
 
@@ -1326,9 +1328,11 @@ async def test_post_reconnection_handles_invalid_and_long_sse_retry_values(
 async def test_get_stream_reconnection_handles_invalid_and_long_sse_retry_values(
     monkeypatch: pytest.MonkeyPatch, retry_value: str, expected_delay: float
 ) -> None:
-    """SDK-defined: standalone GET stream reconnection falls back on invalid SSE `retry:` values while honouring valid intervals.
+    """SDK-defined: standalone GET stream reconnection falls back on invalid SSE `retry:` values while
+    honouring valid intervals.
 
-    Driven over `httpx2.MockTransport` with raw SSE bytes because the SDK server never emits negative or 400-digit `retry:` fields.
+    Driven over `httpx2.MockTransport` with raw SSE bytes because the SDK server never emits negative or
+    400-digit `retry:` fields.
     """
     recorded_delays: list[float] = []
     reconnected = anyio.Event()
