@@ -2209,6 +2209,8 @@ async def test_progress_with_bool_token_or_bool_progress_does_not_fire_callback(
                     for params in (
                         {"progressToken": True, "progress": 0.1},  # bool token
                         {"progressToken": rid, "progress": True},  # bool progress
+                        {"progressToken": rid, "progress": 10**400},  # oversized int progress
+                        {"progressToken": rid, "progress": 0.2, "total": 10**400},  # oversized int total
                         {"progressToken": rid, "progress": 0.5},  # valid
                     ):
                         await s2c_send.send(
