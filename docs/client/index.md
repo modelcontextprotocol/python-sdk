@@ -99,7 +99,7 @@ The second tool, `lookup_book`, was registered without a `title=`, so its `tool.
 The server's `lookup_book` returns a Pydantic `Book`. Here is what the client sees:
 
 ```python
-result.content             # [TextContent(type='text', text='{\n  "title": "Dune",\n  "author": "Frank Herbert",\n  "year": 1965\n}')]
+result.content             # [TextContent(type='text', text='{"title":"Dune","author":"Frank Herbert","year":1965}')]
 result.structured_content  # {'title': 'Dune', 'author': 'Frank Herbert', 'year': 1965}
 result.is_error            # False
 ```
