@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # 媒体 {#media}
@@ -77,6 +77,8 @@ result.structured_content  # None
 * `Audio`：`.wav`、`.mp3`、`.ogg`、`.flac`、`.aac`、`.m4a`。
 
 识别不了的后缀会回退到 `application/octet-stream`。
+
+`format=` 接受同样的后缀，只是不带点：`format="jpg"` 对应 `image/jpeg`，`format="mp3"` 对应 `audio/mpeg`。识别不了的格式会变成 `image/<format>` 或 `audio/<format>`。
 
 !!! check
     用 `data=` 时没有文件名，也就无从推断。漏掉 `format=`，SDK 就会回退到默认值：图片是 `image/png`，音频是 `audio/wav`。照这样用 MP3 字节构建一个 `Audio`，客户端会被告知 `mime_type="audio/wav"`，然后老老实实地解码失败。传 `data=` 时，就要一并传 `format=`。

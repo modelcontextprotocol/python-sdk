@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [e4cc390d56573409, f30cf8103a6e918c, 2c97b9f888398951, 048e5471dfa71aea, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, f6c0e02e6ea5a363]
+  sections: [e4cc390d56573409, 3fb34eb6fbce3498, 5f8d88741a00eb87, 242375a4fc78c87c, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, 188ad90c428ffdbf, 0207f9fc58feb7e3]
   tool: 1
 ---
 # Tools {#tools}
@@ -29,15 +29,14 @@ translation:
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"type": "integer"}
   },
-  "required": ["query", "limit"],
-  "title": "search_booksArguments"
+  "required": ["query", "limit"]
 }
 ```
 
-दोनों arguments `required` में हैं क्योंकि किसी का भी default नहीं है। इसे आप थोड़ी ही देर में ठीक करेंगे। (`title` keys Pydantic की देन हैं; properties, उनके types और `required` ही असली contract हैं।)
+दोनों arguments `required` में हैं क्योंकि किसी का भी default नहीं है। इसे आप थोड़ी ही देर में ठीक करेंगे। यहाँ `title` keys नहीं हैं: Pydantic जो titles बनाता है उन्हें SDK हटा देता है, क्योंकि वे सिर्फ़ class और field के नाम दोहराते हैं। जो title आप खुद `Field(title=...)` से set करते हैं, वह बना रहता है।
 
 `$schema` key भी नहीं है: जिस schema में यह न हो उसे MCP **JSON Schema 2020-12** मानता है, और Pydantic यही बनाता है, इसलिए चुनने को कुछ नहीं है जब तक आप **[low-level Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)** पर हाथ से schemas न लिखें।
 
@@ -84,11 +83,10 @@ schema भी साथ बदलता है:
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -96,7 +94,7 @@ schema भी साथ बदलता है:
 
 ## `Field` के साथ ज़्यादा विस्तृत schemas {#richer-schemas-with-field}
 
-type hints से काफ़ी काम चल जाता है, लेकिन कभी-कभी आप किसी argument की **description देना** चाहते हैं, या उस पर constraints लगाना।
+type hints से काफ़ी काम चल जाता है, लेकिन कभी-कभी आप किसी argument का **description देना** चाहते हैं, या उस पर constraints लगाना।
 
 type को `Annotated` में लपेटें और एक Pydantic `Field` जोड़ें:
 
@@ -106,7 +104,7 @@ type को `Annotated` में लपेटें और एक Pydantic `Fie
 
 तीन नई चीज़ें, सब parameters पर:
 
-* `Field(description=...)`: हर argument की अपनी description, जिसे model docstring के साथ पढ़ता है।
+* `Field(description=...)`: हर argument का अपना description, जिसे model docstring के साथ पढ़ता है।
 * `Field(ge=1, le=50)`: संख्या की सीमाएँ। ये schema में `"minimum": 1, "maximum": 50` बनकर पहुँचती हैं।
 * `Literal["fiction", "non-fiction", "poetry"]`: एक enum। model इन्हीं में से कोई एक चुन सकता है।
 
@@ -124,6 +122,18 @@ type को `Annotated` में लपेटें और एक Pydantic `Fie
 !!! info
     अगर आपने FastAPI या Pydantic इस्तेमाल किया है, तो यह सब आप पहले से जानते हैं। वही `Field`,
     वही `Annotated`, वही validation। यहाँ MCP से जुड़ा कुछ नया सीखने को नहीं है।
+
+### argument का नाम बदलना {#renaming-an-argument}
+
+कभी-कभी आप argument का ऐसा नाम रखना चाहते हैं जिसकी Python अनुमति नहीं देता, जैसे `from`। ऐसे में parameter को `alias` दें:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+schema में `from` लिखा होता है, model `from` भेजता है, और आपके function को यह `from_` के रूप में मिलता है।
+
+अगर आप function पर ऐसा decorator लगाते हैं जो `**kwargs` को आगे भेजता है, तो इसकी जगह `Field(validation_alias="from")` लिखें। `alias` इस्तेमाल करने पर decorator को `from` मिलता है, जिसे आपका function नहीं ले सकता।
 
 ## parameter के रूप में model {#a-model-as-a-parameter}
 
@@ -167,6 +177,22 @@ SDK जो कुछ भी अनुमान लगाता है, उसे
     अगर आप इन्हें function के नाम और docstring से नहीं निकालना चाहते, तो `@mcp.tool()` `name=` और `description=` भी
     स्वीकार करता है। ज़्यादातर वक्त आप उन्हीं से निकालना चाहेंगे।
 
+## Server instructions {#server-instructions}
+
+docstring एक tool के बारे में बताता है। model को यह बताना हो कि आपके tools **मिलकर** कैसे काम करते हैं, तो server को `instructions` दें:
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+जुड़ते समय client को यह string `client.instructions` के रूप में मिलता है। फिर **host** (वह application जिससे user बात कर रहा है) इसे model को दे सकता है, आम तौर पर system prompt में।
+
+`instructions` का इस्तेमाल वे बातें बताने के लिए करें जो कई tools से जुड़ी हों: पहले किसे call करना है, कब एक की जगह दूसरे को चुनना है, कौन-सी सीमा सब पर लागू होती है। इसे छोटा रखें, और अपने docstrings न दोहराएँ।
+
+!!! warning
+    instructions सिर्फ़ सलाह हैं। host इन्हें छोड़ सकता है, model इन्हें अनदेखा कर सकता है, और client पर
+    सबसे पहले `reserve_book` call करने की कोई रोक नहीं है। कोई नियम लागू करना हो, तो उसकी जाँच tool में करें।
+
 ## सारांश {#recap}
 
 * function पर `@mcp.tool()` उसे tool बना देता है। नाम function से, description docstring से।
@@ -175,5 +201,6 @@ SDK जो कुछ भी अनुमान लगाता है, उसे
 * structured "body" लेने का तरीका Pydantic model parameter है।
 * गलत arguments आपके लिए reject कर दिए जाते हैं, ऐसे error के साथ जिसे model पढ़ सके और संभल सके।
 * I/O के लिए `async def`, बाकी सब के लिए सादा `def`।
+* server पर `instructions=` model को बताता है कि आपके tools मिलकर कैसे काम करते हैं।
 
 जो value आप `return` करते हैं उसका क्या होता है, यह **[Structured Output](structured-output.md)** में है।

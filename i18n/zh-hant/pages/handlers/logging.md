@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 4cc0a00347c3f534, 4a0391691a674ae4, 2df5cd279eabf9f5]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # 記錄 {#logging}
@@ -49,6 +49,8 @@ MCP 有一個協定層級的 **logging 能力**：伺服器可以透過 `Context
 
 `logging.basicConfig()` 永遠不會取代已經存在的 handler。如果在建立伺服器之前就自己設定好記錄，以你的設定為準。
 
+如果不想讓伺服器設定記錄，就傳入 `log_level=None`。伺服器會略過 `logging.basicConfig()`；透過 HTTP 執行時，`run()` 也會略過 uvicorn 的記錄設定。這樣一來，SDK 和 uvicorn 的記錄訊息就會送到你設定的 handler，在建立伺服器之前或之後設定都一樣。
+
 也不需要只為了記下失敗，就在每個處理函式裡包一層 `try`/`except`。工具或資源函式引發例外時，SDK 會替你記錄下來。記錄了什麼、用哪個層級，請見 **[處理錯誤](../servers/handling-errors.md#any-other-exception)**。
 
 ## 試試看 {#try-it}
@@ -76,6 +78,6 @@ Searching for 'dune'
 * 模組層級寫 `logger = logging.getLogger(__name__)`，工具裡寫 `logger.info(...)`。整個模式就這樣。
 * 記錄輸出永遠到不了模型。只有 `return` 的值會。
 * 標準錯誤是你的；stdout 屬於協定。服務期間，SDK 會把被 flush 的零星 stdout 輸出轉向 stderr，但沒被 flush 的 `print()` 仍可能在結束時排空到線路上，而被轉向的行送達時也沒有任何標示；改用 `logging`，它的 handler 每一筆記錄都會 flush。
-* `MCPServer(..., log_level="DEBUG")` 設定層級，而你先做好的記錄設定不會被動到。
+* `MCPServer(..., log_level="DEBUG")` 設定層級，而你先做好的記錄設定不會被動到。`log_level=None` 則不做任何設定。
 
 要告訴已連線的用戶端伺服器上有東西變了（工具清單、某個資源），請見 **[訂閱](subscriptions.md)**。

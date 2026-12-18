@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # Vervollständigungen {#completions}
@@ -39,8 +39,8 @@ Füge **eine** mit `@mcp.completion()` dekorierte Funktion hinzu:
 * Du gibst eine `Completion(values=[...])` zurück, oder `None`, wenn du nichts anzubieten hast.
 
 !!! tip
-    `argument.value` ist das Präfix, das die Person getippt hat. Das SDK filtert **nicht** für dich: Was
-    immer du in `values` packst, zeigt die UI an. Das `startswith` schreibst du selbst.
+    `argument.value` ist das Präfix, das die Person getippt hat. Das SDK filtert **nicht** für dich.
+    Das `startswith` schreibst du selbst.
 
 ### Ausprobieren {#try-it}
 
@@ -114,9 +114,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 Lässt du `context_arguments=` weg, gibt derselbe Aufruf `[]` zurück. Der Handler kann nicht wissen, welche Repos er anbieten soll, solange er den Owner nicht kennt.
 
-!!! info
-    `Completion` nimmt außerdem `total=` und `has_more=` entgegen. Setze sie, wenn `values` ein Ausschnitt einer
-    längeren Liste ist, damit eine UI *„und 200 weitere“* anzeigen kann. Die meisten Handler brauchen sie nie.
+## Lange Listen {#long-lists}
+
+Eine Response enthält höchstens **100 Werte**, stelle die besten Treffer also an den Anfang. Gibst du 300 zurück, schickt das SDK die ersten 100 mit `total=300` und `has_more=True`. So kann eine UI *„und 200 weitere“* anzeigen.
+
+Wenn du die Liste selbst kürzt, etwa mit einem `LIMIT` in einer Datenbankabfrage, setze in der `Completion` `has_more=True` und, falls du die Gesamtzahl kennst, auch `total=`.
 
 ## Zusammenfassung {#recap}
 

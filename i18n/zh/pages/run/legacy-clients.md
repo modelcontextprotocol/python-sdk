@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d1663c18edc824c, 90956965ae6a1ca1, af9f398a5a8b679a, 5ce83b1f9d88da62, 0d9b5d13fffc94e5, 8e45827e6d24e8c8, 91dfd0ce98ebb03c]
+  sections: [3d1663c18edc824c, 90956965ae6a1ca1, af9f398a5a8b679a, 5ce83b1f9d88da62, 9f821c10047337d2, 8e45827e6d24e8c8, 91dfd0ce98ebb03c]
   tool: 1
 ---
 # 服务旧版客户端 {#serving-legacy-clients}
@@ -102,7 +102,7 @@ mcp.run(transport="streamable-http", session_idle_timeout=None, max_sessions=50_
 
 **它只影响旧版这一路。**请求在读取 `stateless_http` **之前**就已经按版本头路由了，所以现代路径根本看不到它。`2026-07-28` 连接本来就是无会话的，两种取值下完全一样。
 
-**它会让这一路失去两条服务器到客户端的通道。**只活一个 `POST` 的会话，没有供服务器推送请求的流，也没有供它推送通知的独立流。每个服务器发起的请求都会抛出 `NoBackChannelError`：`ctx.elicit()`、已退役的采样（sampling）和根目录（roots）调用（**[已弃用的功能](../deprecated.md)**），以及——没错——`Resolve` 向**旧版**客户端提问。通知连错误都没有；它们被悄悄丢弃。
+**它会让这一路失去两条服务器到客户端的通道。**只活一个 `POST` 的会话，没有供服务器推送请求的流，也没有供它推送通知的独立流（用来打开独立流的 `GET` 会收到 `405`）。每个服务器发起的请求都会抛出 `NoBackChannelError`：`ctx.elicit()`、已退役的采样（sampling）和根目录（roots）调用（**[已弃用的功能](../deprecated.md)**），以及——没错——`Resolve` 向**旧版**客户端提问。通知连错误都没有；它们被悄悄丢弃。
 
 !!! note
     `json_response=True` 不是那个开关，但它在**每一个**旧版会话上都要付一半同样的代价：用一个 JSON 正文回答的 `POST` 没有供请求范围通道使用的流，所以请求中途的 `ctx.elicit()` 会抛出同样的 `NoBackChannelError`，与该请求绑定的通知会被丢弃。会话的独立流不受影响：无关的通知仍然能到达。

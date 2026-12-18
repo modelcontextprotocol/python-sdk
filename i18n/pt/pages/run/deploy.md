@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # Deploy e escala {#deploy-scale}
@@ -26,9 +26,12 @@ Depois do deploy atrás de um hostname de verdade, esse mesmo padrão rejeita **
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* As entradas de `allowed_hosts` são strings exatas: `"mcp.example.com"` casa com um header `Host` sem porta e `"mcp.example.com:*"` casa com qualquer porta. Liste as duas.
+* As entradas de `allowed_hosts` precisam casar exatamente, exceto por maiúsculas e minúsculas: `"mcp.example.com"` casa com um header `Host` sem porta e `"mcp.example.com:*"` casa com qualquer porta. Liste as duas.
 * `allowed_origins` só importa para navegadores, porque nada mais envia `Origin`. É o par, do lado do servidor, da configuração de CORS em **[Adicione a um app existente](asgi.md)**.
-* Atrás de um proxy reverso que já controla o header `Host`, desligar a verificação é a configuração honesta: `TransportSecuritySettings(enable_dns_rebinding_protection=False)`.
+* A origem de uma extensão de navegador pode mudar a cada instalação, então `allowed_origins` também aceita um esquema inteiro: `"moz-extension://*"` permite todas as extensões do Firefox. Isso não funciona para `http` nem `https`. Liste a origem de cada site, como `"https://app.example.com"`.
+* Atrás de um proxy reverso que já controla o header `Host`, desligue essa verificação: troque `allowed_hosts=` por `validate_host=False`. O `Origin` continua sendo verificado.
+* `validate_origin=False` desliga só a verificação de `Origin`. A spec exige que os servidores validem o `Origin`, então nesse caso você precisa fazer isso por conta própria. Caso contrário, qualquer site pode chamar as ferramentas de um servidor com CORS permissivo e sem autenticação.
+* Se alguma outra coisa já verifica os dois headers, `enable_dns_rebinding_protection=False` desliga as duas verificações.
 * Passar um `host=` que não seja localhost (por exemplo `host="mcp.example.com"`) **não** coloca esse hostname na allowlist. Só impede que o padrão de localhost arme a proteção, o que deixa todo Host e todo Origin aceitos. Diga o que você quer dizer com `transport_security=` em vez disso.
 
 !!! check
@@ -43,8 +46,8 @@ Depois do deploy atrás de um hostname de verdade, esse mesmo padrão rejeita **
 
     Você não vai encontrar essas palavras do lado do cliente. Um `421` é uma resposta HTTP em texto puro, não um
     erro JSON-RPC, então o cliente MCP levanta um erro genérico de transporte; o hostname de que ele
-    não gostou aparece só no log do **servidor**, como um único warning. Um servidor recém-implantado
-    que recusa toda conexão é uma allowlist de Host até que se prove o contrário.
+    não gostou aparece só no log do **servidor**, como um único warning. Se um servidor recusa toda conexão
+    logo depois do deploy, a causa é a allowlist de Host até que se prove o contrário.
     **[Solução de problemas](../troubleshooting.md)** também começa por aqui.
 
 ## Atrás de um proxy que termina TLS {#behind-a-tls-terminating-proxy}

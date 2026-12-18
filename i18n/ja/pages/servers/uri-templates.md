@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # URI テンプレートとパスの安全性 {#uri-templates-and-path-safety}
@@ -62,6 +62,12 @@ translation:
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### アクセント記号とスペース {#accents-and-spaces}
+
+URI をパーセントエンコードしてから送信するクライアントもあるため、登録したものはエンコードされた形式でもマッチします。`books://café/{isbn}` は、`books://café/978` と `books://caf%C3%A9/978` の両方に応答します。`books://{+path}` のようなテンプレートが先にマッチしない限り、固定の URI でも同様です。
+
+URI を比較してアクセスを制限する場合は、許可する URI を列挙してください。ある URI をブロックしても、それをパーセントエンコードした形式はブロックされません。
 
 ### パーサーが拒否するもの {#what-the-parser-rejects}
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, c112662e61b03315, 58974ba1f489a8b4, ed4d17e894864056]
+  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, 1fc66522faaadc44, 58974ba1f489a8b4, ed4d17e894864056]
   tool: 1
 ---
 # 工作階段群組 {#session-groups}
@@ -66,6 +66,8 @@ translation:
 ## 新增與移除伺服器 {#adding-and-removing-servers}
 
 `connect_to_server` 會回傳它開啟的 `ClientSession`。如果之後可能想拿掉那台伺服器，就把它留著：`await group.disconnect_from_server(session)` 會把它的工具、資源和提示詞從群組中移除。
+
+如果某台伺服器連不上，`connect_to_server` 會引發例外，群組的其餘部分則照常運作。想讓群組在之後遇到[網路錯誤](index.md#network-errors)也能繼續運作，就在那台伺服器的 `StreamableHttpParameters` 上設定 `keep_open_on_network_error=True`。
 
 如果手上已經有一個連線中的 `ClientSession`（`Client.session` 就是一個），改把它交給 `await group.connect_with_session(server_info, session)`，不必另開新的傳輸。它彙整的方式相同。群組永遠不會關閉不是它自己開啟的工作階段。`server_info` 用來替伺服器命名，供元件前綴使用；在 2026 世代的連線上，`client.server_info` 可能是 `None`（身分是選填的），這種情況下就傳入你自己的 `Implementation(name=..., version=...)`。
 

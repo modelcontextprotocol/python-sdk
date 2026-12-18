@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [2c79b6338e09b7ac, 9d5d10a5f0405d0a, 1086e77ce561cd7f, a3f71823df5efc31, 9fc7109f72201cae, d50fe7faead8cf68, 7bf25983df655b66, 6330e1f4c6029683, 2f1749c8c133fa1c, 8db7116fc8ddd0ee, 2090d99b355bc2c7, 0fde3bcea081ba3a]
+  sections: [2c79b6338e09b7ac, 41080e094a33725a, 1086e77ce561cd7f, a3f71823df5efc31, 9fc7109f72201cae, d50fe7faead8cf68, 7bf25983df655b66, 6330e1f4c6029683, 2f1749c8c133fa1c, a00d1266ba375411, bcc0023a23b3be3f, 0fde3bcea081ba3a]
   tool: 1
 ---
 # El Server de bajo nivel {#the-low-level-server}
@@ -66,7 +66,7 @@ asyncio.run(main())
 El mismo texto que produjo la versión con `@mcp.tool()`. Dos diferencias honestas:
 
 * `result.structured_content` es `None`. El servidor de alto nivel envuelve un `-> str` en `{"result": ...}` por ti; aquí nadie construye lo que no construiste.
-* `list_tools` devuelve el esquema que escribiste **tú**, carácter por carácter. La versión de alto nivel tenía `"title": "Query"` en cada propiedad y un `"title": "search_booksArguments"` en la raíz: artefactos de Pydantic. Aquí abajo, si se transmite, es porque lo pusiste ahí.
+* `list_tools` devuelve el esquema que escribiste **tú**, carácter por carácter. Aquí abajo, si se transmite, es porque lo pusiste ahí.
 
 En una prueba te ahorras uvicorn y el puerto: `Client(server)` acepta un `Server` de bajo nivel en el mismo proceso exactamente igual que acepta un `MCPServer`, y **[Pruebas](../get-started/testing.md)** es ese patrón.
 
@@ -188,7 +188,21 @@ El constructor cubre los métodos que MCP define. `add_request_handler` cubre to
 * `params_type` es el modelo contra el que se validan los `params` entrantes **antes** de que se ejecute tu handler, así que los métodos personalizados *sí* reciben la validación que las herramientas no. Hereda de `RequestParams` para que el campo `_meta` se analice como el de cualquier otro método.
 * El handler devuelve un `BaseModel`, un `dict` o `None`. El SDK lo serializa en el resultado JSON-RPC.
 
-Una advertencia honesta: el `Client` de alto nivel solo tiene verbos para los métodos que MCP define, así que no hay `client.reindex()`. Un método de proveedor es para un par que ya sabe que existe: un cliente que también distribuyes, u otro servicio tuyo que hable JSON-RPC.
+Para llamar al método desde tu propio `Client`, por ejemplo un script de administración, descríbelo con un `Method`:
+
+```python
+from mcp import Client, Method
+
+REINDEX = Method("bookshop/reindex", ReindexParams, ReindexResult)
+
+
+async def reindex_all(client: Client) -> ReindexResult:
+    return await client.request(REINDEX, ReindexParams(full=True))
+```
+
+Si registras el handler con `server.add_method(REINDEX, reindex)`, el servidor valida también el resultado. Un `Method` sin tipo de resultado es una notificación, y un handler añadido de esta forma también se ejecuta en Streamable HTTP de `2026-07-28`.
+
+Un método personalizado es para un par que ya sabe que existe: un cliente que también distribuyes, u otro servicio tuyo que hable JSON-RPC.
 
 Un método que no puedes reclamar:
 
@@ -210,6 +224,7 @@ Cada uno de estos es una idea para la que ya tienes el vocabulario; cada uno tie
 * `on_list_resources`, `on_read_resource`, `on_list_prompts`, `on_get_prompt` y `on_completion` tienen la misma forma `(ctx, params) -> result` para las demás primitivas.
 * `on_subscriptions_listen` sirve el stream `subscriptions/listen` de 2026-07-28. Pasa un `ListenHandler` construido sobre un `SubscriptionBus` y publica eventos en el bus desde tus otros handlers; consulta **[Suscripciones](../handlers/subscriptions.md)** para la composición completa.
 * `get_tool_input_schema` mantiene `on_list_tools` fuera de la ruta de llamada; consulta **[Parámetros de encabezado](header-parameters.md#schemas-by-name)**.
+* `apply_extensions(server, [...])` registra extensiones; consulta **[Usar extensiones](extensions.md#on-the-low-level-server)**.
 * `server.streamable_http_app()` devuelve la misma app de Starlette que la de `MCPServer`; despliégala como **[Ejecutar tu servidor](../run/index.md)** despliega cualquier otra app ASGI. Aquí abajo no hay `server.run(transport=...)`: `server.run(read_stream, write_stream, server.create_initialization_options())` conduce una conexión sobre un par de streams, y esa única línea es todo lo que hay.
 
 ## Resumen {#recap}

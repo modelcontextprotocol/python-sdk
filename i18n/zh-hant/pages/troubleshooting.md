@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, 170514ce901c4139, 17d61fad0a50d62b, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, 6392596bd6df54f0, 41126fa9c4fe432f, 480b6d7897e30ab4, d83bb682e708dde0, ebbed3449c499db4, 525cdf1755e29d4c, 30fd31be74169d9a, d2e88333d4f7841f, c2dc3b1007d2e987, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cdc6d86a4dae8a34]
+  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
   tool: 1
 ---
 # 疑難排解 {#troubleshooting}
@@ -25,7 +25,7 @@ uv run mcp run server.py --transport streamable-http
 
 這不是 MCP 的錯誤，而是 anyio 的雜訊，真正的錯誤在貼出內容的**最後一行**。
 
-`Client.__aenter__` 會啟動一個 task group。anyio 會把任何離開 task group 的東西包進 `ExceptionGroup`，所以**每一個**逃出 `async with Client(...)` 區塊的例外，不管是什麼，都會包在裡面送到你手上：
+`Client.__aenter__` 會啟動一個 task group。anyio 會把任何離開 task group 的東西包進 `ExceptionGroup`，所以除了 [`OAuthError`](client/oauth.md#handling-errors) 之外，**每一個**逃出 `async with Client(...)` 區塊的例外，都會包在裡面送到你手上：
 
 ```python
 async def main() -> None:
@@ -84,6 +84,46 @@ async def main() -> None:
 ```
 
 `__aexit__` 就是斷線，這也是為什麼沒有 `client.close()` 可以忘記。**[測試](get-started/testing.md)** 正是建立在這個模式上。
+
+## `RuntimeError: Attempted to exit cancel scope in a different task than it was entered in` {#runtimeerror-attempted-to-exit-cancel-scope-in-a-different-task-than-it-was-entered-in}
+
+某個 task 開啟了 `Client`，卻由另一個 task 關閉。或者你根本沒關閉，於是 Python 試著替你清理。
+
+已開啟的 `Client` 會持有一個 anyio task group，因此有兩條規則。任何 task 都可以**呼叫**用戶端，但**由哪個 task 開啟，就必須由哪個 task 關閉**。另外，同一個 task 開啟了好幾個時，要**以相反的順序**關閉。違反第二條規則就會看到：
+
+```text
+RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope
+```
+
+同樣的規則也適用於 `ClientSession`，以及 `stdio_client` 這類傳輸方式。
+
+常見原因是自己用 `AsyncExitStack` 或 `__aenter__()` 寫了一組 `connect()` 和 `close()`。只要透過 `asyncio.gather()` 執行 `connect()`，或是在某個 Web 請求裡執行它、在另一個請求裡執行 `close()`，就變成兩個 task 了。
+
+把這一組換成單一個 `async with`，包住用到這些用戶端的程式碼。在 Web 應用程式裡，這個位置就是生命週期。
+
+```python
+async def main() -> None:
+    url = "http://localhost:8000/mcp"
+    async with Client(url) as first, Client(url) as second:
+        await first.call_tool("forecast", {"city": "London"})
+        await second.call_tool("forecast", {"city": "Cairo"})
+```
+
+如果需要各自獨立地開啟和關閉用戶端，就給每個用戶端一個專屬的 task：
+
+```python title="client.py" hl_lines="14-17 31-32 35"
+--8<-- "docs_src/troubleshooting/tutorial009.py"
+```
+
+* `tg.start()` 會在用戶端連上後回傳，連不上則引發例外。
+* 設定事件就是告訴 `keep_open` 關閉它的用戶端。從任何 task、以任何順序設定都可以。
+* `except` 可以避免某條連線中斷時，連帶取消其他用戶端。
+* task group 會等待所有用戶端關閉，所以離開之前，每個事件都要設定。
+
+!!! warning
+    長時間存活的用戶端遇到 `MCPError: Connection closed` 之後不會復原，就算伺服器重新上線也一樣。在發出呼叫的地方攔截它，再開啟新的 `Client`。
+
+    如果想改成讓用戶端保持開啟，請見 **[網路錯誤](client/index.md#network-errors)**。
 
 ## `Error executing tool <name>: <message>`、`Error executing tool <name>` 與 `Unknown tool: <name>` {#error-executing-tool-name-message-error-executing-tool-name-and-unknown-tool-name}
 
@@ -145,6 +185,8 @@ WARNING mcp.server.mcpserver.tools.tool_manager: Tool already exists: forecast
 
 `tools/list` 只回報一個 `forecast`，而且是 `forecast_today`。把其中一個改名。`MCPServer(..., warn_on_duplicate_tools=False)` 會讓警告安靜，但結果不變，所以保持開著。資源和提示詞有同樣的規則和同樣的記錄行（`Resource already exists:`、`Prompt already exists:`）。
 
+資源範本則是例外：**最後一個**勝出，記錄行是 `Resource template already exists, replacing it:`。
+
 ## 主機列出零個工具 {#my-host-lists-zero-tools}
 
 這個沒有錯誤字串，正因如此才難搜尋。SDK 從不會把已註冊的工具從 `tools/list` 丟掉，所以從內往外一層層檢查：
@@ -181,7 +223,7 @@ mcp.shared.exceptions.MCPError: Server returned an error response
 伺服器實際送出的字眼 `421` 和 `Invalid Host header` 永遠到不了你手上：421 的本文沒有 `Content-Type: application/json`，所以用戶端無法解析。它們在**伺服器的記錄**裡，那就是下一步該看的地方：
 
 ```text
-WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
+WARNING mcp.server.transport_security: Invalid Host header: 'mcp.example.com'
 ```
 
 修正是 `transport_security=`。把實際服務的主機名稱加入允許清單：
@@ -216,7 +258,7 @@ Invalid Host header
 
 修正和 `Server returned an error response` 底下示範的一樣：`transport_security=TransportSecuritySettings(allowed_hosts=[...], allowed_origins=[...])`。有兩個邊界情況值得一提：
 
-* `allowed_hosts` 的項目是完全比對的字串。`"mcp.example.com"` 比對不帶連接埠的 `Host` 標頭，`"mcp.example.com:*"` 比對任何明確寫出的連接埠。兩個都列。
+* `allowed_hosts` 的項目必須完全相符，但不分大小寫。`"mcp.example.com"` 比對不帶連接埠的 `Host` 標頭，`"mcp.example.com:*"` 比對任何明確寫出的連接埠。兩個都列。
 * 本文為 `Invalid Origin header` 的 `403` 是針對 `Origin` 標頭的姊妹檢查。它只對瀏覽器觸發（別的東西都不送 `Origin`），而 `allowed_origins=` 是它的允許清單。
 
 完整說明請見 **[部署與擴展](run/deploy.md)**，包括什麼時候把檢查關掉才是老實的設定。
@@ -257,7 +299,7 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 * `StreamableHTTPSessionManager .run() can only be called once per instance. Create a new instance if you need to run again.` 管理器只能用一次；同一個應用程式的生命週期進入兩次就會撞上它。
 * `mcp.session_manager` 要等呼叫過 `streamable_http_app()` **之後**才存在，所以先建好路由，只在生命週期裡面碰管理器。
 
-## `MCPError: Session not found` {#mcperror-session-not-found}
+## `SessionNotFoundError: Session not found` {#sessionnotfounderror-session-not-found}
 
 伺服器不認得用戶端送來的 `Mcp-Session-Id`。要嘛伺服器**重新啟動了**（或是你被導到另一個實例），要嘛工作階段**過期了**，因為在 `session_idle_timeout`（預設 30 分鐘）這段時間內沒有任何進行中的請求。請見 [工作階段的存活時間與限制](run/legacy-clients.md#session-lifetime-and-limits)。工作階段存在那一個處理程序的記憶體內。
 
@@ -267,11 +309,21 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 {"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Session not found"}}
 ```
 
-修正是重新連線：離開 `async with Client(...)` 區塊，進入一個新的，它會協商出新的工作階段。對於長時間存活的用戶端，這表示在呼叫外面攔截 `MCPError`，遇到這個訊息就重新連線，而不是在已經死掉的工作階段裡重試。
+修正是重新連線：離開 `async with Client(...)` 區塊，進入一個新的，它會協商出新的工作階段。對於長時間存活的用戶端，這表示在呼叫外面攔截 `SessionNotFoundError`（從 `mcp` 匯入）並重新連線，而不是在已經死掉的工作階段裡重試。
+
+訊息取決於伺服器 `404` 回應的本文，所以也可能看到 `SessionNotFoundError: Session terminated`。
 
 如果**沒有**重新啟動、用戶端也沒有安靜那麼久卻還是發生，代表你跑了不只一個 worker 卻沒有黏性工作階段（sticky session）：每個 worker 都有自己的工作階段表，所以導到錯誤 worker 的請求就會落到這裡。這件事和它的兩種修正（黏性路由，或 `stateless_http=True`）請見 **[部署與擴展](run/deploy.md)** 和 **[服務舊版用戶端](run/legacy-clients.md)**。
 
 對伺服器維運人員來說，對應的記錄行是 `Rejected request with unknown or expired session ID: <id>`。它以 `INFO` 層級記錄，所以在常用的 `WARNING` 門檻下看不到。剛部署完看到它一陣陣冒出來是正常的；每個已連線的用戶端都在重新連線。如果是工作階段過期，那一行前面會先出現 `Session <id> idle timeout`，同樣是 `INFO` 層級。
+
+## `MCPError: Received request before initialization was complete` {#mcperror-received-request-before-initialization-was-complete}
+
+用戶端在 `initialize` 交握之前就送出了請求。
+
+如果是直接使用 `ClientSession`，先呼叫 `await session.initialize()`。或是改用 `Client`，它會替你建立好連線。
+
+如果是在伺服器**重新啟動**後才開始出現，多半是某個 SSE 用戶端重新開啟了串流，卻沒有再交握一次。每條 SSE 串流都是新的工作階段，所以要先讓用戶端斷線，再重新連線。
 
 ## `MCPError: Method not found` {#mcperror-method-not-found}
 
@@ -299,7 +351,7 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 }
 ```
 
-把 `elicitation_callback=` 傳給 `Client(...)`。註冊回呼**就是**能力宣告；沒有第二個開關：
+把 `elicitation_callback=` 傳給 `Client(...)`。註冊回呼**就是**能力宣告，而且除非 `elicitation_capabilities=` 只宣告了 URL 模式，否則都會包含表單模式：
 
 ```python
 async def main() -> None:
@@ -317,6 +369,12 @@ async def main() -> None:
 和 `Client did not declare the form elicitation capability ...` 是同一個缺口，只是出自那些不會事先檢查的路徑：伺服器需要有人回答一個徵詢，而已連線的用戶端沒有註冊 `elicitation_callback`。
 
 在舊版連線上的 `ctx.elicit()` 會看到它；而在任何連線上，只要回傳的多輪往返（multi-round-trip）問題（**[多輪往返請求](handlers/multi-round-trip.md)**）送到了沒有回呼可以回答的用戶端，也會看到它。修正一模一樣：把 `elicitation_callback=` 傳給 `Client(...)`。沒有任何一種「使用者沒被問到」會以 `decline` 的形式送到你的工具；問不了的用戶端就是一次失敗的呼叫，所以設計工具時要考慮這點。
+
+## `MCPError: Elicitation mode 'url' not supported` {#mcperror-elicitation-mode-url-not-supported}
+
+伺服器送出的徵詢請求，用了用戶端沒有在 `elicitation_capabilities=` 裡宣告的模式。如果是表單模式，訊息會是 `MCPError: Elicitation mode 'form' not supported`。
+
+如果回呼兩種模式都能處理，移除這個引數即可。它宣告了什麼，請見 **[用戶端回呼](client/callbacks.md#declare-only-one-elicitation-mode)**。
 
 ## `MCPError: Cannot send 'elicitation/create': this transport context has no back-channel for server-initiated requests.` {#mcperror-cannot-send-elicitationcreate-this-transport-context-has-no-back-channel-for-server-initiated-requests}
 
@@ -417,9 +475,10 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 * `ExceptionGroup: unhandled errors in a TaskGroup` 永遠不是錯誤本身。讀**最後一行**；在 `async with Client(...)` 區塊**裡面**攔截 `MCPError` 就完全跳過包裝。
 * `call_tool` 不會因為工具失敗而引發例外。`Error executing tool ...` 和 `Unknown tool: ...` 是結果：檢查 `result.is_error`。工具名稱後面沒有訊息表示它當掉了，traceback 在伺服器記錄裡。
 * `Client must be used within an async context manager` -> 用 `async with`。`Use @tool() instead of @tool` -> 加上括號。
+* `Attempted to exit cancel scope in a different task` -> 每個 `Client` 都要在開啟它的 task 裡，以相反的順序關閉。
 * `has an invalid x-mcp-header annotation` -> 只有 `str`、`int` 和 `bool` 引數可以標記。
 * 伺服器記錄裡的 `Tool already exists:` 是兩個同名工具合併成一個的唯一跡象。
-* 一個 421，三種寫法：`Server returned an error response`（python `Client`）、`421 Misdirected Request` / `Invalid Host header`（其他所有東西）、`Invalid Host header: <host>`（伺服器記錄）。修正：`transport_security=TransportSecuritySettings(allowed_hosts=[...])`。
+* 一個 421，三種寫法：`Server returned an error response`（python `Client`）、`421 Misdirected Request` / `Invalid Host header`（其他所有東西）、`Invalid Host header: '<host>'`（伺服器記錄）。修正：`transport_security=TransportSecuritySettings(allowed_hosts=[...])`。
 * `Task group is not initialized` -> 掛載的應用程式，其外層生命週期從未進入 `mcp.session_manager.run()`。
 * `Session not found` -> 伺服器重新啟動了，或工作階段過期了（`session_idle_timeout`）；重新連線。
 * `Cannot send 'elicitation/create': ... no back-channel ...` -> `ctx.elicit()` 需要伺服器到用戶端的通道：`2026-07-28` 連線從來沒有，`stateless_http=True` 拿走了舊版的那條，`json_response=True` 拿走了請求範圍的那條。改用解析器（舊版用戶端還需要一個保留通道的伺服器）。它的鄰居 `Method not found` 則是請求了一個對方的協定修訂版沒有的方法。

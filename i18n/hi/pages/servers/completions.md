@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # Completions {#completions}
@@ -24,14 +24,14 @@ Completions ठीक दो चीज़ों पर लागू होते
 
 ## Completion handler {#the-completion-handler}
 
-`@mcp.completion()` से सजाया हुआ **एक** function जोड़ें:
+`@mcp.completion()` decorator वाला **एक** function जोड़ें:
 
 ```python title="server.py" hl_lines="21-29"
 --8<-- "docs_src/completions/tutorial002.py"
 ```
 
 * हर server में एक ही handler होता है। हर completion request यहीं आती है, और जो complete हो रहा है उसके हिसाब से आप branch करते हैं।
-* इसे `async def` होना ज़रूरी है: SDK इसे await करता है।
+* इसका `async def` होना ज़रूरी है: SDK इसे await करता है।
 * इसे तीन arguments मिलते हैं:
   * `ref`: **कौन-सा** prompt या resource template, `PromptReference` या `ResourceTemplateReference` के रूप में। दोनों में फ़र्क `isinstance` से पता चलता है।
   * `argument`: `argument.name` वह argument है जो complete हो रहा है, `argument.value` वह है जो user ने अब तक टाइप किया है।
@@ -39,8 +39,8 @@ Completions ठीक दो चीज़ों पर लागू होते
 * आप `Completion(values=[...])` लौटाते हैं, या जब देने को कुछ न हो तो `None`।
 
 !!! tip
-    `argument.value` वह prefix है जो user ने टाइप किया है। SDK आपके लिए filter **नहीं** करता: जो कुछ
-    आप `values` में रखते हैं, UI वही दिखाता है। `startswith` आपको खुद लिखना है।
+    `argument.value` वह prefix है जो user ने टाइप किया है। SDK आपके लिए filter **नहीं** करता।
+    `startswith` आपको खुद लिखना है।
 
 ### इसे आज़माएँ {#try-it}
 
@@ -53,7 +53,7 @@ result.completion.values  # ['python']
 ```
 
 * `ref` वही reference type है जो आपके handler को मिलता है।
-* `argument` एक सादी dict है जिसमें ठीक दो keys हैं, `name` और `value`।
+* `argument` सादा dict है जिसमें ठीक दो keys हैं, `name` और `value`।
 
 खाली `value` भेजें और आपको पूरी सूची वापस मिलती है। `lang.startswith("")` हर भाषा के लिए true है:
 
@@ -92,7 +92,7 @@ client.server_capabilities.completions  # CompletionsCapability()
 
 ## एक-दूसरे पर निर्भर arguments {#dependent-arguments}
 
-`github://repos/{owner}/{repo}` में दो parameters हैं, और `repo` के काम के values इस पर निर्भर करते हैं कि पहले कौन-सा `owner` चुना गया।
+`github://repos/{owner}/{repo}` में दो parameters हैं, और `repo` के लिए काम की values इस पर निर्भर करती हैं कि पहले कौन-सा `owner` चुना गया।
 
 `context` इसी के लिए है। इसमें वे arguments होते हैं जो user **पहले ही तय कर चुका है**:
 
@@ -101,10 +101,10 @@ client.server_capabilities.completions  # CompletionsCapability()
 ```
 
 * नई branch template के `repo` parameter के लिए चलती है।
-* `context.arguments` अब तक चुने गए values (यहाँ, `owner`) की `dict[str, str] | None` है।
-* अभी `owner` नहीं है तो कोई समझदार सुझाव भी नहीं, इसलिए handler `None` लौटाता है।
+* `context.arguments` अब तक चुनी गई values (यहाँ, `owner`) का `dict[str, str] | None` है।
+* अभी `owner` नहीं है तो कोई काम का सुझाव भी नहीं, इसलिए handler `None` लौटाता है।
 
-client ये तय हो चुके values `context_arguments=` से भेजता है। इस बार `ref` है
+client ये तय हो चुकी values `context_arguments=` से भेजता है। इस बार `ref` है
 `ResourceTemplateReference(uri="github://repos/{owner}/{repo}")`। खाली `value` के साथ
 `repo` माँगें और `context_arguments={"owner": "modelcontextprotocol"}` pass करें:
 
@@ -114,9 +114,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 `context_arguments=` हटा दें और वही call `[]` लौटाती है। जब तक handler को owner पता न हो, वह नहीं जान सकता कि कौन-से repos सुझाए।
 
-!!! info
-    `Completion` `total=` और `has_more=` भी लेता है। इन्हें तब set करें जब `values` किसी लंबी सूची का
-    एक हिस्सा हो, ताकि UI **"और 200 बाकी"** दिखा सके। ज़्यादातर handlers को इनकी कभी ज़रूरत नहीं पड़ती।
+## लंबी सूचियाँ {#long-lists}
+
+एक response में ज़्यादा से ज़्यादा **100 values** आती हैं, इसलिए सबसे अच्छे matches पहले रखें। अगर आप 300 लौटाते हैं, तो SDK पहली 100 values को `total=300` और `has_more=True` के साथ भेजता है, जिससे UI **"और 200 बाकी"** दिखा सकता है।
+
+अगर आप सूची खुद छोटी करते हैं, जैसे query में `LIMIT` लगाकर, तो `Completion` पर `has_more=True` set करें, और कुल संख्या पता हो तो `total=` भी।
 
 ## सारांश {#recap}
 

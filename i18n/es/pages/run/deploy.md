@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # Desplegar y escalar {#deploy-scale}
@@ -11,7 +11,7 @@ Casi nada de eso es asunto de MCP. Tú pones el servidor ASGI, el gestor de proc
 
 ## Antes que nada: la lista de hosts permitidos {#before-anything-else-the-host-allowlist}
 
-`streamable_http_app()` no puede saber detrás de qué nombre de host se va a servir, así que supone la respuesta más segura: localhost. Sin `transport_security=`, la app activa la **protección contra DNS rebinding** y acepta una solicitud solo si su encabezado `Host` es `127.0.0.1:<port>`, `localhost:<port>` o `[::1]:<port>`. El encabezado `Origin`, cuando lo hay, tiene que ser la forma `http://` del mismo. En tu máquina eso es exactamente lo correcto: impide que una página web maliciosa maneje tu servidor local a través de un nombre DNS que volvió a apuntar a `127.0.0.1`.
+`streamable_http_app()` no puede saber detrás de qué nombre de host se va a servir, así que supone la respuesta más segura: localhost. Sin `transport_security=`, la app activa la **protección contra DNS rebinding** y acepta una solicitud solo si su encabezado `Host` es `127.0.0.1:<port>`, `localhost:<port>` o `[::1]:<port>`. El encabezado `Origin`, cuando lo hay, tiene que ser la forma `http://` de uno de esos valores. En tu máquina eso es exactamente lo correcto: impide que una página web maliciosa maneje tu servidor local a través de un nombre DNS que volvió a apuntar a `127.0.0.1`.
 
 Desplegada detrás de un nombre de host real, esa misma configuración por defecto rechaza **todas las solicitudes** hasta que indiques lo contrario. La comprobación se ejecuta antes que cualquier cosa con forma de MCP, así que nada de lo que construiste llega siquiera a consultarse:
 
@@ -26,9 +26,12 @@ Desplegada detrás de un nombre de host real, esa misma configuración por defec
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* Las entradas de `allowed_hosts` son cadenas exactas: `"mcp.example.com"` coincide con un encabezado `Host` sin puerto y `"mcp.example.com:*"` coincide con cualquier puerto. Incluye ambas.
+* Las entradas de `allowed_hosts` deben coincidir exactamente, salvo por las mayúsculas y minúsculas: `"mcp.example.com"` coincide con un encabezado `Host` sin puerto y `"mcp.example.com:*"` coincide con cualquier puerto. Incluye ambas.
 * `allowed_origins` solo importa para los navegadores, porque nada más envía `Origin`. Es el gemelo del lado del servidor de la configuración CORS de **[Añadir a una app existente](asgi.md)**.
-* Detrás de un proxy inverso que ya controla el encabezado `Host`, desactivar la comprobación es la configuración honesta: `TransportSecuritySettings(enable_dns_rebinding_protection=False)`.
+* El origen de una extensión de navegador puede ser distinto en cada instalación, así que `allowed_origins` también acepta un esquema entero: `"moz-extension://*"` permite todas las extensiones de Firefox. Esto no funciona con `http` ni con `https`. Incluye el origen de cada sitio web, como `"https://app.example.com"`.
+* Detrás de un proxy inverso que ya controla el encabezado `Host`, desactiva esa comprobación: reemplaza `allowed_hosts=` por `validate_host=False`. `Origin` se sigue comprobando.
+* `validate_origin=False` desactiva solo la comprobación de `Origin`. La especificación exige que los servidores validen `Origin`, así que en ese caso debes hacerlo por tu cuenta. De lo contrario, cualquier sitio web puede llamar a las herramientas de un servidor con CORS permisivo y sin autenticación.
+* Si otro componente ya comprueba ambos encabezados, `enable_dns_rebinding_protection=False` desactiva las dos comprobaciones.
 * Pasar un `host=` que no sea localhost (por ejemplo `host="mcp.example.com"`) **no** añade ese nombre de host a la lista permitida. Solo evita que el valor por defecto de localhost arme la protección, lo que deja cualquier Host y Origin aceptados. Di lo que quieres decir con `transport_security=`.
 
 !!! check

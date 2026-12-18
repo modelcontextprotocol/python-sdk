@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -73,7 +73,7 @@ imagen conectada.
 
 Cuando el cliente y el servidor ejecutan ambos el SDK, esa conexión es automática. El cliente inyecta
 el [contexto de traza W3C](https://www.w3.org/TR/trace-context/) en la solicitud, y el servidor lo
-lee de vuelta, de modo que el span del servidor queda anidado bajo el span del cliente en la misma
+extrae, de modo que el span del servidor queda anidado bajo el span del cliente en la misma
 traza. Esto es [SEP-414](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/414), y lo
 obtienes sin pedirlo.
 
@@ -81,23 +81,25 @@ Si el mensaje entrante no lleva contexto de traza, por ejemplo una solicitud de 
 el SDK, el span del servidor simplemente toma como padre el span que ya esté activo en el servidor,
 en lugar de iniciar una traza huérfana nueva.
 
+Una llamada a herramienta que falla aparece en ambos extremos. Cuando el resultado tiene `is_error=True`,
+tanto el span del cliente como el del servidor quedan en estado de error, y `error.type` toma el valor `"tool_error"`.
+
 ## Desactivarlo {#turning-it-off}
 
 El trazado es un middleware, el primero de la lista de tu servidor. Si de verdad quieres un servidor
 que no emita spans, quítalo:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    Ese import lleva un guion bajo inicial, y es a propósito. La clase es provisional, igual que
-    [`Server.middleware`](../advanced/middleware.md) es provisional, así que debes contar con que la
-    ruta de importación cambie. Casi nunca necesitas esto: sin un exportador instalado los spans son
+    Esa línea quita el primer middleware, sea cual sea, así que ejecútala una sola vez, justo después de
+    crear el servidor. Si la vuelves a ejecutar, quita sin avisar el que
+    [protege `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    La [lista de middleware](../advanced/middleware.md) es provisional, así que deberías contar con
+    que cambie. Casi nunca necesitas esto: sin un exportador instalado los spans son
     gratis, así que la respuesta habitual es dejarlos activados y no instalar un exportador.
 
 ## Resumen {#recap}

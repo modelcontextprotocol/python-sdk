@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, c112662e61b03315, 58974ba1f489a8b4, ed4d17e894864056]
+  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, 1fc66522faaadc44, 58974ba1f489a8b4, ed4d17e894864056]
   tool: 1
 ---
 # Grupos de sessões {#session-groups}
@@ -68,6 +68,8 @@ Execute de novo. `print(sorted(group.tools))` agora mostra as duas:
 ## Adicionando e removendo servidores {#adding-and-removing-servers}
 
 `connect_to_server` retorna a `ClientSession` que abriu. Guarde-a se algum dia quiser tirar aquele servidor: `await group.disconnect_from_server(session)` remove do grupo as ferramentas, recursos e prompts dele.
+
+Se um servidor estiver inacessível, `connect_to_server` lança uma exceção e o resto do grupo continua funcionando. Para manter o grupo funcionando depois de um [erro de rede](index.md#network-errors) que ocorra mais tarde, defina `keep_open_on_network_error=True` no `StreamableHttpParameters` desse servidor.
 
 Se você já tem em mãos uma `ClientSession` conectada (`Client.session` é uma), entregue-a a `await group.connect_with_session(server_info, session)` em vez de abrir um novo transporte. Ela é agregada da mesma forma. O grupo nunca fecha uma sessão que não abriu. `server_info` nomeia o servidor para os prefixos dos componentes; em uma conexão da era 2026, `client.server_info` pode ser `None` (a identidade é opcional), então nesse caso passe sua própria `Implementation(name=..., version=...)`.
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # Callbacks del cliente {#client-callbacks}
@@ -83,7 +83,7 @@ Cuando un cliente se conecta declara sus `capabilities`, la imagen especular de 
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | ninguno de ellos | `{}` |
 
-Las subcapacidades de muestreo (sampling) son el único refinamiento: pasa `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` junto con `sampling_callback` cuando tu muestreador maneja los parámetros `tools` / `tool_choice`. Los servidores deben ver `sampling.tools` declarado antes de poder enviarlos.
+El muestreo (sampling) tiene subcapacidades: pasa `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` junto con `sampling_callback` cuando tu muestreador maneja los parámetros `tools` / `tool_choice`. Los servidores deben ver `sampling.tools` declarado antes de poder enviarlos.
 
 `logging_callback` y `message_handler` no están en la tabla. Manejan notificaciones, y las notificaciones no necesitan ninguna capacidad.
 
@@ -115,6 +115,22 @@ Pasa los tres callbacks y obtienes `['elicitation', 'sampling', 'roots']`. No pa
     Eso es un error de protocolo (`-32600`, *invalid request*), no un error de herramienta: no hay nada que
     el modelo pueda leer y reintentar. Por eso vale la pena tener `client_features`: un servidor bien educado
     comprueba antes de preguntar.
+
+### Declarar un solo modo de elicitación {#declare-only-one-elicitation-mode}
+
+Quizá tu cliente pueda mostrar un formulario, pero no tenga forma de abrir una URL. Indícalo con `elicitation_capabilities`:
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+Ahora el cliente declara `"elicitation": {"form": {}}`. Para declarar solo el modo URL, usa `url=UrlElicitationCapability()` en lugar de `form=`.
+
+Si un servidor envía una solicitud de elicitación en un modo que no declaraste, tu callback no se ejecuta. El SDK rechaza la solicitud por ti, con `-32602` (*invalid params*):
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## El par obsoleto {#the-deprecated-pair}
 

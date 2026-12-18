@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3c4f2f06b4e978b6, 51ea5fbcb0e93563, 32d8808606ffdae0, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, fe55370fd931815b]
+  sections: [3c4f2f06b4e978b6, c19295e0bc661208, 42a1b91c5c3a0d4a, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, 9fdda52dc8e0d1bd, b64b1378f6e24ba8]
   tool: 1
 ---
 # 連接到真正的主機 {#connect-to-a-real-host}
@@ -18,10 +18,10 @@ translation:
 兩個工具加一個資源，全在一個檔案裡。這個檔案有三件事對下面每個主機都很重要：
 
 * `mcp.run()` 不帶引數時會啟動 **stdio** 伺服器：它會阻塞，從 stdin 讀取協定訊息，並把訊息寫到 stdout。這一頁上每個主機說的都是這種傳輸方式。主機把你的檔案當成子處理程序啟動，並掌管這兩條管道，所以連接永遠只是「指令在這裡」。不需要挑連接埠，也沒有任何東西在監聽連接埠。
-* `run()` 放在 `if __name__ == "__main__":` 底下。下面所有做法都是**匯入**這個檔案而不是執行它，所以沒有這層保護的 `run()` 會在任何東西載入模組的那一刻就啟動伺服器。
+* `run()` 放在 `if __name__ == "__main__":` 底下。`mcp run` 和 `mcp install` 都是**匯入**這個檔案而不是執行它，所以沒有這層保護的 `run()` 會在任何東西載入模組的那一刻就啟動伺服器。
 * 伺服器物件是模組層級的全域變數，名稱是 `mcp`。`mcp run` 找的就是這個名稱（`server` 和 `app` 也可以）。如果取別的名字，就要明確指定：`mcp run server.py:bookshop`。
 
-這是這一頁最後一行 Python。從這裡往下全都是主機設定。
+主機需要的 Python 就這些。剩下的都是設定。
 
 ## 啟動指令 {#the-launch-command}
 
@@ -39,7 +39,7 @@ uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py
     主機用極簡的 `PATH` 產生你的伺服器處理程序，`uv` 可能不在裡面。把單獨的 `uv` 換成 `which uv`（macOS/Linux）或 `where uv`（Windows）給出的絕對路徑。`mcp install` 寫的正是這個。
 
 !!! note "這一頁講的是本機情境"
-    這裡的一切都是在主機所在的那台機器上執行伺服器：主機透過 stdio 啟動你的檔案。對個人用或單機工具來說，這完全正確。要把伺服器交給**沒有**你這個檔案的人，給出去的是 **URL** 而不是指令：同一個 `mcp` 物件，改用 Streamable HTTP 提供服務。**[執行伺服器](../run/index.md)** 用一張表講清楚這個抉擇，**[部署與擴展](../run/deploy.md)** 則是從那裡走到真正主機名稱的路。
+    這裡的一切都是在主機所在的那台機器上執行伺服器：主機透過 stdio 啟動你的檔案。對個人用或單機工具來說，這完全正確。要把伺服器交給**沒有**你這個檔案的人，可以 **[發布到 PyPI](#publish-to-pypi)**，或是讓同一個 `mcp` 物件透過 Streamable HTTP 提供服務，再把 **URL** 交給對方。**[執行伺服器](../run/index.md)** 比較了各種傳輸方式，**[部署與擴展](../run/deploy.md)** 則說明如何把伺服器架在真正的主機名稱底下。
 
     而主機不過就是內含 MCP 用戶端的應用程式，所以你自己的 Python 也能扮演主機的角色：**[用戶端傳輸方式](../client/transports.md)** 用 `Client(StdioServerParameters(...))` 把同一個檔案當成子處理程序啟動，**[測試](testing.md)** 則在記憶體內連接它，完全不需要處理程序。
 
@@ -157,12 +157,53 @@ Claude Desktop 會為每個伺服器各留一份記錄：`mcp-server-<NAME>.log`
 
 超出這三件事的問題，請見 **[疑難排解](../troubleshooting.md)**。
 
+## 發布到 PyPI {#publish-to-pypi}
+
+要讓其他人在自己的機器上執行你的伺服器，就把它發布成 Python 套件。
+
+建立專案，並把 `bookshop-mcp` 換成 PyPI 上還沒有人使用的名稱：
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+使用者不會拿到你的 lockfile，所以要保留 `<3`。這樣 SDK 推出新的主要版本時，才不會弄壞伺服器。
+
+把 `__init__.py` 的內容換成你的伺服器，並在名為 `main` 的函式裡呼叫 `mcp.run()`：
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+即使工具是 `async`，`main` 也必須是普通的 `def`。
+
+不需要 `if __name__ == "__main__":` 區塊，因為 uv 已經加好一道會呼叫 `main` 的指令：
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    如果還打算把伺服器列入 [MCP Registry](https://modelcontextprotocol.io/registry/package-types#pypi-packages)，建置之前先在 README 加上一行 `mcp-name:`。MCP Registry 會用這一行確認套件是你的。
+
+[建置並發布套件](https://docs.astral.sh/uv/guides/package/)。之後只要裝了 uv，任何人都能把下面這行當成啟動指令：
+
+```bash
+uvx <your-package>
+```
+
+`uvx` 會從 PyPI 安裝套件，再執行與套件同名的指令，所以其中一個改名時，另一個也要跟著改。
+
 ## 重點回顧 {#recap}
 
 * **主機**（Claude Desktop、IDE）執行一個 MCP 用戶端，透過 stdio 把你的伺服器當成子處理程序啟動。連接就是給它一道啟動指令。
 * 這道指令是 `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py`：不用啟用 venv，從任何目錄都能執行。
 * **Claude Desktop** 是 `mcp install` 唯一能替你設定的主機。它把同一道指令（加上 `uv` 的絕對路徑、`--frozen`，以及精確鎖定你已安裝的版本）寫進 `claude_desktop_config.json`，你永遠不必自己動手。
 * **Claude Code** 是 `claude mcp add bookshop -- <launch command>`。**Cursor** 是 `.cursor/mcp.json`，放在 `mcpServers` 底下。**VS Code** 是 `.vscode/mcp.json`，放在 `servers` 底下，每個項目都有 `type`。
+* 要分享 stdio 伺服器，就把它發布到 PyPI。啟動指令會變成 `uvx <your-package>`。
 * 到處都用絕對路徑，改完設定後重新啟動主機，而且除了 SDK 之外，絕不讓任何東西寫到 stdout。
 
 這一頁上每個主機都連到同一個檔案，用的是同一道指令。這個檔案能**公開**什麼，就是這份文件其餘的內容：**[工具](../servers/tools.md)**、**[資源](../servers/resources.md)**，以及 **[執行伺服器](../run/index.md)** 裡 stdio 以外的每一種傳輸方式。

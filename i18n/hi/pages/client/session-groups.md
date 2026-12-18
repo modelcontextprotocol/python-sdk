@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, c112662e61b03315, 58974ba1f489a8b4, ed4d17e894864056]
+  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, 1fc66522faaadc44, 58974ba1f489a8b4, ed4d17e894864056]
   tool: 1
 ---
 # Session groups {#session-groups}
@@ -68,6 +68,8 @@ translation:
 ## servers जोड़ना और हटाना {#adding-and-removing-servers}
 
 `connect_to_server` वह `ClientSession` लौटाता है जो उसने खोला। अगर कभी उस server को हटाना हो तो इसे संभालकर रखें: `await group.disconnect_from_server(session)` उसके tools, resources और prompts group से हटा देता है।
+
+अगर कोई server पहुँच से बाहर है, तो `connect_to_server` exception raise करता है और बाकी group काम करता रहता है। बाद में [network error](index.md#network-errors) आने पर भी group काम करता रहे, इसके लिए उस server के `StreamableHttpParameters` पर `keep_open_on_network_error=True` set करें।
 
 अगर आपके पास पहले से जुड़ा हुआ `ClientSession` है (`Client.session` ऐसा ही एक है), तो नया transport खोलने के बजाय उसे `await group.connect_with_session(server_info, session)` को सौंप दें। यह उसी तरह aggregate करता है। group कभी ऐसा session बंद नहीं करता जो उसने खुद नहीं खोला। `server_info` component prefixes के लिए server का नाम देता है; 2026 पीढ़ी के connection पर `client.server_info` `None` हो सकता है (identity वैकल्पिक है), इसलिए उस स्थिति में अपना `Implementation(name=..., version=...)` pass करें।
 

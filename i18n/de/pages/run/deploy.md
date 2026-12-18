@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # Bereitstellen und skalieren {#deploy-scale}
@@ -13,7 +13,7 @@ Fast nichts davon ist Sache von MCP. Du bringst den ASGI-Server, den Prozessmana
 
 `streamable_http_app()` kann nicht wissen, hinter welchem Hostnamen es einmal ausgeliefert wird, und nimmt deshalb die sicherste Antwort an: localhost. Ohne `transport_security=` schaltet die App den **DNS-Rebinding-Schutz** ein und akzeptiert einen Request nur, wenn sein `Host`-Header `127.0.0.1:<port>`, `localhost:<port>` oder `[::1]:<port>` lautet. Der `Origin`-Header muss, wenn es einen gibt, die `http://`-Form desselben sein. Auf deinem Rechner ist das genau richtig: Es verhindert, dass eine bösartige Webseite deinen lokalen Server über einen DNS-Namen steuert, den sie auf `127.0.0.1` umgebogen hat.
 
-Hinter einem echten Hostnamen bereitgestellt, weist genau dieser Standard **jeden Request** ab, bis du etwas anderes festlegst. Die Prüfung läuft, bevor irgendetwas MCP-Förmiges an die Reihe kommt – nichts von dem, was du gebaut hast, wird überhaupt gefragt:
+Hinter einem echten Hostnamen bereitgestellt, weist genau dieser Standard **jeden Request** ab, bis du etwas anderes festlegst. Die Prüfung läuft, bevor irgendetwas MCP-Spezifisches an die Reihe kommt – nichts von dem, was du gebaut hast, wird überhaupt gefragt:
 
 ```text
 421 Misdirected Request    Invalid Host header      the Host is not in the allowlist
@@ -26,9 +26,12 @@ Hinter einem echten Hostnamen bereitgestellt, weist genau dieser Standard **jede
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* Einträge in `allowed_hosts` sind exakte Strings: `"mcp.example.com"` passt auf einen `Host`-Header ohne Port und `"mcp.example.com:*"` auf jeden Port. Führe beide auf.
+* Einträge in `allowed_hosts` müssen bis auf die Groß- und Kleinschreibung exakt übereinstimmen: `"mcp.example.com"` passt auf einen `Host`-Header ohne Port und `"mcp.example.com:*"` auf jeden Port. Führe beide auf.
 * `allowed_origins` spielt nur für Browser eine Rolle, weil sonst nichts `Origin` sendet. Es ist das serverseitige Gegenstück zur CORS-Konfiguration in **[In eine bestehende App einbinden](asgi.md)**.
-* Hinter einem Reverse Proxy, der den `Host`-Header ohnehin kontrolliert, ist es die ehrliche Konfiguration, die Prüfung abzuschalten: `TransportSecuritySettings(enable_dns_rebinding_protection=False)`.
+* Der Origin einer Browser-Erweiterung kann bei jeder Installation anders sein, deshalb akzeptiert `allowed_origins` auch ein ganzes Schema: `"moz-extension://*"` lässt jede Firefox-Erweiterung zu. Für `http` oder `https` funktioniert das nicht. Führe den Origin jeder Website einzeln auf, etwa `"https://app.example.com"`.
+* Schalte diese Prüfung hinter einem Reverse Proxy ab, der den `Host`-Header ohnehin kontrolliert: Ersetze `allowed_hosts=` durch `validate_host=False`. `Origin` wird weiterhin geprüft.
+* `validate_origin=False` schaltet nur die `Origin`-Prüfung ab. Die Spezifikation verlangt, dass Server `Origin` validieren, also musst du das dann selbst tun. Sonst kann jede Website die Tools eines Servers aufrufen, der eine großzügige CORS-Konfiguration und keine Authentifizierung hat.
+* Wenn beide Header schon an anderer Stelle geprüft werden, schaltet `enable_dns_rebinding_protection=False` beide Prüfungen ab.
 * Ein `host=`, das nicht localhost ist (zum Beispiel `host="mcp.example.com"`), setzt diesen Hostnamen **nicht** auf die Allowlist. Es verhindert nur, dass der localhost-Standard den Schutz scharf schaltet – damit wird jeder Host und jeder Origin akzeptiert. Sag stattdessen mit `transport_security=` ausdrücklich, was du meinst.
 
 !!! check
@@ -42,9 +45,9 @@ Hinter einem echten Hostnamen bereitgestellt, weist genau dieser Standard **jede
     ```
 
     Diese Worte findest du auf der Client-Seite nicht. Ein `421` ist eine HTTP-Response im Klartext, kein
-    JSON-RPC-Fehler; der MCP-Client löst deshalb einen generischen Transportfehler aus. Der Hostname, der
-    ihm nicht gefiel, taucht nur im Log des **Servers** auf, als einzelne Warnung. Ein frisch
-    bereitgestellter Server, der jede Verbindung ablehnt, ist bis zum Beweis des Gegenteils eine Host-Allowlist.
+    JSON-RPC-Fehler; der MCP-Client löst deshalb einen generischen Transportfehler aus. Der beanstandete
+    Hostname taucht nur im Log des **Servers** auf, als einzelne Warnung. Lehnt ein frisch
+    bereitgestellter Server jede Verbindung ab, liegt das bis zum Beweis des Gegenteils an der Host-Allowlist.
     Auch **[Fehlerbehebung](../troubleshooting.md)** fängt hier an.
 
 ## Hinter einem TLS-terminierenden Proxy {#behind-a-tls-terminating-proxy}

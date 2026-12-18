@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b50152f05c81e786, b302059b22fb7cb4, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
+  sections: [b50152f05c81e786, e84df0575231038e, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
   tool: 1
 ---
 # Context nesnesi {#the-context}
@@ -9,7 +9,7 @@ Bir aracın argümanları modelden gelir. Geri kalan her şey (hizmet verdiğini
 
 Onu siz oluşturmazsınız, yapılandırmazsınız da. Yalnızca istersiniz.
 
-## İsteyin {#ask-for-it}
+## Context nesnesini isteme {#ask-for-it}
 
 Herhangi bir araca `Context` ile işaretlenmiş bir parametre ekleyin:
 
@@ -17,13 +17,13 @@ Herhangi bir araca `Context` ile işaretlenmiş bir parametre ekleyin:
 --8<-- "docs_src/context/tutorial001.py"
 ```
 
-* SDK her istek için yeni bir `Context` oluşturur ve onu içeri geçirir.
+* SDK her istek için yeni bir `Context` oluşturur ve fonksiyona geçirir.
 * Parametrenin **adı önemli değildir**. `ctx`, `context`, `c`: SDK onu tür işaretinden bulur.
 * Kaynaklar ve prompt'lar da aynı şekilde bir tane bildirebilir.
 * `ctx.request_id`, fonksiyonunuzun şu anda hizmet verdiği isteğin kimliğidir.
 
 !!! info
-    FastAPI kullandıysanız bu hareketi görmüşsünüzdür: bir parametreyi çatının kendi türüyle
+    FastAPI kullandıysanız bu kalıbı görmüşsünüzdür: bir parametreyi çatının kendi türüyle
     (orada `Request`, burada `Context`) bildirirsiniz ve çatı onu sağlar. Kaydedilecek bir şey yok,
     yapılandırılacak bir şey yok: mekanizmanın tamamı tür işaretinden ibarettir.
 
@@ -35,10 +35,9 @@ Herhangi bir araca `Context` ile işaretlenmiş bir parametre ekleyin:
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"}
+    "query": {"type": "string"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -52,7 +51,7 @@ Sunucuyu MCP Inspector ile çalıştırın:
 uv run mcp dev server.py
 ```
 
-`search_books` formunda tek bir `query` alanı var. Onu `dune` ile çağırın:
+`search_books` formunda tek bir `query` alanı var. Aracı `dune` ile çağırın:
 
 ```text
 [request 3] Found 3 books matching 'dune'.

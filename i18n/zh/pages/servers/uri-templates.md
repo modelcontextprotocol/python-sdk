@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # URI 模板与路径安全 {#uri-templates-and-path-safety}
@@ -62,6 +62,12 @@ translation:
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### 重音符号与空格 {#accents-and-spaces}
+
+有些客户端发送 URI 之前会先做百分号编码，所以你注册的内容在编码后也能匹配。`books://café/{isbn}` 既能响应 `books://café/978`，也能响应 `books://caf%C3%A9/978`。固定的 URI 也是如此，除非 `books://{+path}` 这样的模板先匹配到了它。
+
+如果通过比较 URI 来限制访问，请列出允许访问的 URI。屏蔽某个 URI 并不会屏蔽它的百分号编码形式。
 
 ### 解析器会拒绝什么 {#what-the-parser-rejects}
 

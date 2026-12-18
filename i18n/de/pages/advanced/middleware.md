@@ -1,22 +1,23 @@
 ---
 translation:
-  sections: [58e1103d9a323ccf, 46056f318ef205e4, 812b414557fb0c35, 4df162eea2518d38, c62422b159c6ed09, 420968f514138f43]
+  sections: [0cca7ca283e95b40, 59b883c1363f6d63, 812b414557fb0c35, 6859e3451a3d025a, a7bfc888bd48be8f, dec1de370098f8d0, c26345c1fea6dad5, a71241e595dae604, e2e37abf718ac775]
   tool: 1
 ---
 # Middleware {#middleware}
 
 Eine **Middleware** ist eine einzelne async-Funktion, die jede Nachricht umschließt, die dein Server empfängt.
 
-Du schreibst sie als `async (ctx, call_next)` und hängst sie an `server.middleware` an. Das ist die ganze API.
+Du schreibst sie als `async (ctx, call_next)` und hängst sie an `server.middleware` an.
+Um eine einzelne Methode mit typisierten Params und Ergebnissen zu umschließen, [leite eine Klasse von `MethodMiddleware` ab](#showing-different-tools-to-different-users).
+Für Clients siehe **[Client-Middleware](../client/middleware.md)**.
 
 !!! warning
     Die Middleware-Liste ist im Quellcode als **provisorisch** markiert: Signatur und Semantik können
-    sich in einem 2.x-Minor-Release ändern. Nutze sie zum *Beobachten* (Timing, Logging, Tracing) und
-    zum *Ablehnen* von Nachrichten; mache sie nicht zum Fundament, auf dem dein Server steht.
+    sich in einem 2.x-Minor-Release ändern.
 
 `MCPServer` nimmt die Liste bei der Konstruktion entgegen (`MCPServer(name, middleware=[...])`) und stellt
 sie als `mcp.middleware` bereit; der Low-Level-`Server` stellt dieselbe Liste als `server.middleware`
-bereit. Die Beispiele unten verwenden den Low-Level-`Server`; wenn `Server(name, on_call_tool=...)` neu
+bereit. Einige der Beispiele verwenden den Low-Level-`Server`; wenn `Server(name, on_call_tool=...)` neu
 für dich ist, lies zuerst **[Der Low-Level-Server](low-level-server.md)**.
 
 ## Eine Timing-Middleware {#a-timing-middleware}
@@ -55,9 +56,8 @@ Genau darum geht es. Middleware umschließt **jede** eingehende Nachricht:
   in einer Legacy-Session.
 * Jeden Request und jede Benachrichtigung, die den Server erreichen. Bei einer Benachrichtigung gilt
   `ctx.request_id is None`, `call_next(ctx)` gibt `None` zurück, und was immer du zurückgibst, wird
-  verworfen. (Auf dem Streamable-HTTP-Pfad der Revision `2026-07-28` wird der Benachrichtigungs-POST
-  eines Clients schon im Transport mit `202` quittiert und nie weitergeleitet, erreicht die Middleware
-  also ebenfalls nicht; diese Revision definiert keine Client-zu-Server-Benachrichtigungen über HTTP.)
+  verworfen. (Über Streamable HTTP erreicht eine Benachrichtigung in der Revision `2026-07-28` den Server
+  nur, wenn sie als [`Method`](writing-extensions.md#sending-notifications) registriert ist.)
 * Sogar eine Methode, für die der Server keinen Handler hat: `call_next` wirft den
   `MCPError(-32601, "Method not found")` *durch* deine Middleware hindurch auf dem Weg zum Client.
 
@@ -84,20 +84,96 @@ Ein geworfener `MCPError` geht an die Client-Anwendung, nicht an das Modell. Sol
 Meldung lesen, gib stattdessen ein Tool-Ergebnis mit `is_error=True` zurück: Das ist **Antworten**,
 weiter unten.
 
+## Verschiedenen Personen verschiedene Tools zeigen {#showing-different-tools-to-different-users}
+
+Angenommen, Kundschaft und Personal nutzen denselben Server, aber nur das Personal sollte `restock` sehen oder aufrufen können.
+
+Leite von der Klasse `MethodMiddleware` ab, die für jede Methode einen **Hook** mit typisierten Params und Ergebnissen hat. Diese
+beiden Hooks suchen im [Access-Token](../run/authorization.md#the-callers-identity) des Aufrufers
+nach dem Scope `staff`:
+
+```python title="server.py" hl_lines="18 25-28 36-39 42"
+--8<-- "docs_src/middleware/tutorial004.py"
+```
+
+* Die Liste unterscheidet sich von Person zu Person, deshalb setzt `on_list_tools` den `cache_scope` auf `"private"`. Das verhindert, dass ein
+  [gemeinsam genutzter Cache](../client/caching.md) die Liste einer Person an eine andere ausliefert.
+* Ein Client kann ein Tool aufrufen, das nicht aufgelistet ist, deshalb prüft auch `on_call_tool`. Der Hook gibt ein Fehlerergebnis zurück,
+  weil `ToolError` nur innerhalb eines Tools funktioniert.
+* Solange du die **[Autorisierung](../run/authorization.md)** nicht eingerichtet hast, hat kein Aufrufer ein Token, also
+  sehen alle nur `search_books`.
+
+Auch Prompts und Ressourcen haben Hooks. Jeder Hook kann `params` oder das Ergebnis bearbeiten, ein eigenes Ergebnis zurückgeben
+oder zum Ablehnen einen `MCPError` werfen.
+
+| Feature | Hooks |
+| --- | --- |
+| Tools | `on_list_tools`, `on_call_tool` |
+| Prompts | `on_list_prompts`, `on_get_prompt` |
+| Ressourcen | `on_list_resources`, `on_list_resource_templates`, `on_read_resource` |
+| Vervollständigungen | `on_completion` |
+| Abonnements | `on_subscriptions_listen` |
+
+!!! warning
+    Um einzuschränken, welche URIs ein Aufrufer lesen oder welche Argumente er übergeben darf, prüfe sie im Handler, denn
+    `MCPServer` dekodiert beides erst, nachdem die Middleware gelaufen ist. Ein Hook, der `files://payroll.csv` blockiert, lässt `files://payroll%2Ecsv` trotzdem durch.
+
+## Die Größe von Tool-Ergebnissen begrenzen {#limiting-the-size-of-tool-results}
+
+Eine einzige breit angelegte Suche kann genug Text liefern, um das Kontextfenster des Modells zu füllen. Um eine gemeinsame Obergrenze für alle
+deine Tools festzulegen, prüfe das Ergebnis in `on_call_tool`:
+
+```python title="server.py" hl_lines="14-20 23"
+--8<-- "docs_src/middleware/tutorial005.py"
+```
+
+Eine Suche nach `Book` findet alle 10.000 Titel. Das Modell bekommt also den Fehler und kann es mit einer enger gefassten Suche versuchen.
+
+Die `isinstance`-Prüfung steht dort, weil ein Tool-Aufruf auch ein `InputRequiredResult` oder ein
+`Result` aus einer Erweiterung zurückgeben kann. `on_get_prompt` und `on_read_resource` brauchen eine ähnliche Prüfung.
+
+!!! warning
+    Wenn du ein Ergebnis bearbeitest, statt es zu ersetzen, etwa um E-Mail-Adressen zu schwärzen, ändere sowohl
+    `content` als auch `structured_content`. Die Ausgabe des Tools steht in beiden.
+
+## Benachrichtigungen stoppen, wenn eine Person den Zugriff verliert {#stopping-notifications-when-a-user-loses-access}
+
+Ein `subscriptions/listen`-Stream kann stundenlang offen bleiben. Wenn du Berechtigungen nur
+[beim Öffnen](../handlers/subscriptions.md#deciding-who-may-watch) prüfst, erfährt eine Person, die den Zugriff auf eine
+Ressource verliert, weiterhin von jeder Änderung daran.
+
+Um vor dem Senden jeder Benachrichtigung zu prüfen, füge eine `OutgoingMiddleware` hinzu:
+
+```python title="server.py" hl_lines="17-20 23"
+--8<-- "docs_src/middleware/tutorial003.py"
+```
+
+Richte die [Autorisierung](../run/authorization.md) mit einem Token-Verifier ein, der `subject` auf den Namen der Person setzt,
+dann können Alice und Bob beide den Bericht abonnieren.
+Entferne Bob aus `READERS`, und nur Alice wird über den nächsten Verkauf benachrichtigt.
+
+* `check_access` erhält jede Nachricht, die der Server vor dem Ergebnis eines Requests sendet: Abonnement-Ereignisse,
+  Fortschrittsmeldungen und eigene Benachrichtigungen. `message.context` ist der `ctx` dieses Requests.
+* `call_next(message)` sendet die Benachrichtigung. Kehrt die Funktion ohne diesen Aufruf zurück, wird die Benachrichtigung verworfen, und
+  der Stream bleibt offen.
+* `get_access_token()` gibt das Token zurück, mit dem der Abonnent den Stream geöffnet hat. Die Scopes des Tokens können
+  überholt sein, deshalb schlägt `can_read` die aktuellen Berechtigungen der Person nach.
+
 ## Was du in einer Middleware tun kannst {#what-you-can-do-inside-one}
 
-In aufsteigender Reihenfolge danach, wie sehr du zögern solltest:
+Eine `(ctx, call_next)`-Funktion kann vier Dinge tun. In aufsteigender Reihenfolge danach, wie sehr du zögern solltest:
 
 * **Beobachten.** Miss es, zähle es, logge es. Die Timing-Middleware oben.
-* **Ablehnen.** Wirf einen `MCPError` *statt* `call_next(ctx)` aufzurufen, und diese eine Nachricht
+* **Ablehnen.** Wirf einen `MCPError`, *statt* `call_next(ctx)` aufzurufen, und diese eine Nachricht
   wird mit einem JSON-RPC-Fehler beantwortet. Die Verbindung bleibt bestehen; die nächste Nachricht
   geht durch. Die Obergrenze für gleichzeitige Aufrufe oben. So beschränkt ein Server auch
   `subscriptions/listen` pro Aufrufer:
   **[Entscheiden, wer zusehen darf](../handlers/subscriptions.md#deciding-who-may-watch)** auf der
   Seite Abonnements führt es Schritt für Schritt vor.
 * **Umschreiben.** `ctx` ist eine Dataclass: `await call_next(dataclasses.replace(ctx, params=...))`
-  reicht dem Rest der Kette andere Params weiter, als der Client geschickt hat. Tu das nie mit
-  `initialize`: Das Ergebnis, das der Client zurückbekommt, wird aus deinen umgeschriebenen Params
+  reicht dem Rest der Kette andere Params weiter, als der Client geschickt hat. Um `_meta` zu ändern, übergib
+  stattdessen `ctx.with_meta({key: value})`; der Wert `None` entfernt den Eintrag. Schreibe
+  `initialize` nie um: Das Ergebnis, das der Client zurückbekommt, wird aus deinen umgeschriebenen Params
   gebaut, aber der Server legt seinen Verbindungszustand anhand der ursprünglichen Params von der
   Leitung fest. Beide Seiten können den Handshake beenden und sich dabei uneinig sein, was sie
   ausgehandelt haben.
@@ -126,7 +202,7 @@ In aufsteigender Reihenfolge danach, wie sehr du zögern solltest:
 
 ## Die eine Middleware, die standardmäßig aktiv ist {#the-one-middleware-that-ships-on-by-default}
 
-Das SDK liefert genau eine Middleware mit, und sie steht bereits auf der Liste deines Servers: die,
+Eine Middleware steht bereits auf der Liste jedes Servers: die,
 die für jede Nachricht einen OpenTelemetry-Span ausgibt. Du hängst sie nicht an, und meistens denkst
 du gar nicht an sie. Sie tut nichts, bis du einen Exporter installierst, und sie hat ihre eigene Seite:
 **[OpenTelemetry](../run/opentelemetry.md)**.
@@ -143,12 +219,16 @@ du gar nicht an sie. Sie tut nichts, bis du einen Exporter installierst, und sie
   (oder an `mcp.middleware` angehängt) und beim Low-Level-`Server` an `server.middleware` angehängt.
 * Sie umschließt **jede** eingehende Nachricht, die den Server erreicht (`server/discover`,
   `initialize`, Requests, Benachrichtigungen, unbekannte Methoden), und läuft von außen nach innen.
+* Leite eine Klasse von `MethodMiddleware` ab, um eine einzelne Methode mit typisierten Params und Ergebnissen zu umschließen.
 * An `ctx.request_id is None` unterscheidest du eine Benachrichtigung von einem Request.
 * Wirf eine Exception, statt `call_next` aufzurufen, um eine einzelne Nachricht abzulehnen; die
   Verbindung überlebt.
+* `OutgoingMiddleware(fn)` umschließt die Nachrichten, die ein Handler vor seinem Ergebnis sendet.
+* Middleware aus Erweiterungen läuft innerhalb deiner eigenen. **[Reihenfolge der Middleware](extension-points.md#middleware-order)**
+  listet jeden Schritt auf.
 * Das OpenTelemetry-Tracing des SDK ist ebenfalls eine Middleware und steht schon auf der Liste. Siehe
   **[OpenTelemetry](../run/opentelemetry.md)**.
-* Die ganze Oberfläche ist provisorisch. Beobachte damit; baue nicht darauf.
+* Middleware ist provisorisch: Sie kann sich in einem 2.x-Minor-Release ändern.
 
 Das ist alles, was einen Request umschließt. **[Autorisierung](../run/authorization.md)** entscheidet,
 ob der Request überhaupt laufen darf.

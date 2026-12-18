@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d65c098f37f5b6c3, dd0c2724d6f2877e, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 2b984a3bf37a0ddd]
+  sections: [d65c098f37f5b6c3, 9ef9903ccd3b0b75, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 71289c4149309860, 2b984a3bf37a0ddd]
   tool: 1
 ---
 # Промпти {#prompts}
@@ -61,14 +61,14 @@ SDK зчитує ті самі три речі, що й з інструмент�
 
 !!! check
     `required` перевіряється ще до запуску вашої функції. Згенеруйте `review_code` без `code` —
-    і сам запит завершиться помилкою JSON-RPC (код `-32603`):
+    і сам запит завершиться помилкою JSON-RPC (код `-32602`, Invalid params):
 
     ```text
-    mcp.shared.exceptions.MCPError: Internal server error
+    mcp.shared.exceptions.MCPError: Missing required arguments: {'code'}
     ```
 
     Результату з помилкою на кшталт інструмента, який можна було б передати моделі, тут немає, бо моделі в цьому ланцюжку немає взагалі:
-    виклик викидає виняток. Причина (`Missing required arguments: {'code'}`) потрапляє в лог вашого сервера.
+    виклик викидає виняток. Відрізнити відсутність обов'язкових аргументів від внутрішніх помилок можна за кодом помилки.
 
 ### Спробуйте самі {#try-it}
 
@@ -187,6 +187,16 @@ uv run mcp dev server.py
 * `mcp.add_prompt(Prompt.from_function(fn, name=..., description=...))` реєструє функцію точно так, як це зробив би `@mcp.prompt()`, а `mcp.remove_prompt(name)` — зворотна дія. `add_prompt` залишає наявний запис із тим самим іменем, а не перезаписує його, тому інструмент спершу видаляє старий, щоб збереження працювало як заміна. `prompts/list` відображає зміну одразу.
 * `await ctx.notify_prompts_changed()` надсилає `notifications/prompts/list_changed` кожному клієнту `2026-07-28`, що слухає потік `subscriptions/listen` (**[Підписки](../handlers/subscriptions.md)**). `await ctx.session.send_prompt_list_changed()` надсилає його клієнту, який зробив виклик, якщо той старший за 2026 (**[Обслуговування клієнтів старого покоління](../run/legacy-clients.md)**). Викликайте обидва; кожен нічого не робить, коли сповіщати нікого.
 * Клієнт, що отримав сповіщення, знову викликає `prompts/list`. У Python-класі `Client` це `async with client.listen(prompts_list_changed=True) as sub:`, що видає подію `PromptsListChanged`.
+
+## Метадані для клієнта {#metadata-for-the-client}
+
+Клієнту можуть знадобитися додаткові відомості про промпт, наприклад у якій категорії його показувати. Передайте їх у параметрі `meta=`:
+
+```python title="server.py" hl_lines="6"
+--8<-- "docs_src/prompts/tutorial007.py"
+```
+
+Словник надсилається як поле `_meta` в записі цього промпту у відповіді на `prompts/list`. Python-клієнт читає його як `prompt.meta`.
 
 ## Підсумки {#recap}
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # Колбеки клієнта {#client-callbacks}
@@ -83,7 +83,7 @@ result.content  # [TextContent(type='text', text='Card issued to Ada Lovelace.')
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | жодного з них | `{}` |
 
-Єдине уточнення — підможливості семплювання: передавайте `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` разом із `sampling_callback`, якщо ваш семплер обробляє параметри `tools` / `tool_choice`. Сервери мають побачити оголошену `sampling.tools`, перш ніж надсилати їх.
+Семплювання має підможливості: передавайте `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` разом із `sampling_callback`, якщо ваш семплер обробляє параметри `tools` / `tool_choice`. Сервери мають побачити оголошену `sampling.tools`, перш ніж надсилати їх.
 
 `logging_callback` і `message_handler` у таблиці немає. Вони обробляють сповіщення, а сповіщенням можливість не потрібна.
 
@@ -105,7 +105,7 @@ result.structured_content  # {'result': ['elicitation']}
     Тепер зробіть неправильно: під'єднайтеся **без** `elicitation_callback` і все одно викличте `issue_card`.
 
     Запит сервера `elicitation/create` все одно доходить до клієнта, і SDK відповідає на нього за
-    вас — помилкою, бо ви ніде не сказали, що можете його обробити. Ця помилка топить весь виклик.
+    вас — помилкою, бо ви ніде не сказали, що можете його обробити. Ця помилка зриває весь виклик.
     `call_tool` не повертає результат із `is_error`; він викидає виняток:
 
     ```text
@@ -115,6 +115,22 @@ result.structured_content  # {'result': ['elicitation']}
     Це помилка протоколу (`-32600`, *invalid request*), а не помилка інструмента: моделі тут нічого
     прочитати й повторити. Саме тому `client_features` варто мати: чемний сервер
     перевіряє, перш ніж питати.
+
+### Оголошення лише одного режиму еліцитації {#declare-only-one-elicitation-mode}
+
+Буває, що клієнт уміє показати форму, але не може відкрити URL. Зазначте це в параметрі `elicitation_capabilities`:
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+Тепер клієнт оголошує `"elicitation": {"form": {}}`. Щоб оголосити лише режим URL, передайте `url=UrlElicitationCapability()` замість `form=`.
+
+Якщо сервер надсилає запит еліцитації в режимі, якого ви не оголосили, колбек не запускається. SDK відхиляє запит за вас із кодом `-32602` (*invalid params*):
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## Застаріла пара {#the-deprecated-pair}
 

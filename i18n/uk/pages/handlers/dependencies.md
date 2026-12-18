@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b0389403e98d25ad, e2cf58b43b285e86, a363e1a38e1a5971, 6cfac078feb18013, b4535bd61df337e6, e97ed44207f929fd]
+  sections: [b0389403e98d25ad, e2d97d054617ab5a, a363e1a38e1a5971, 6cfac078feb18013, b4535bd61df337e6, e97ed44207f929fd]
   tool: 1
 ---
 # Залежності {#dependencies}
@@ -25,7 +25,7 @@ translation:
     Якщо ви працювали з FastAPI, це `Depends`. Той самий хід, та сама причина: функція оголошує,
     що їй потрібно, фреймворк це надає, а зв'язування живе в анотації типу.
 
-### Невидимий для моделі {#invisible-to-the-model}
+### Невидимість для моделі {#invisible-to-the-model}
 
 Ось вхідна схема, яку `tools/list` повідомляє для `reserve_book`:
 
@@ -33,10 +33,9 @@ translation:
 {
   "type": "object",
   "properties": {
-    "title": {"title": "Title", "type": "string"}
+    "title": {"type": "string"}
   },
-  "required": ["title"],
-  "title": "reserve_bookArguments"
+  "required": ["title"]
 }
 ```
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [60a9de8a0bdaa531, 6693607ea56d8bd6, a61d660c8029e04a, 8f7e82fcb88df8a9, b165db51249ff8ed, b8bc624a627ead9b, 2139e68e36d9e621, 7c0e57030b622139, 34ab1af2b9ab5b45]
+  sections: [60a9de8a0bdaa531, 6693607ea56d8bd6, a61d660c8029e04a, 4cf6ba5efbce1d0c, b165db51249ff8ed, b8bc624a627ead9b, 2139e68e36d9e621, 7c0e57030b622139, 34ab1af2b9ab5b45]
   tool: 1
 ---
 # 订阅 {#subscriptions}
@@ -61,7 +61,7 @@ translation:
 * `ctx.params` 是原始请求，所以中间件自己把它校验成 `SubscriptionsListenRequestParams`，再读取客户端要求的过滤器。
 * 拒绝就是在 `call_next(ctx)` 之前抛出 `MCPError`：客户端收到这个错误而没有流，连接照常继续。让消息保持统一、不点名任何 URI，这样拒绝永远不会证实哪些 URI 是受保护的。
 * 一个 `can_access(user, uri)` 同时回答两个问题。资源处理函数在 `resources/read` 时问它；中间件在 `subscriptions/listen` 时问它。把这张表换成数据库或你的 RBAC 系统，两边依然保持一致。
-* 这个决定在流的整个生命周期内有效。没有逐事件的重新检查，所以如果调用方的访问权限可能在流途中失效（令牌过期），就在失效时结束该调用方的连接。
+* 这个决定在流的整个生命周期内有效。如果调用方的权限可能在流打开期间发生变化，[还要逐条检查通知](../advanced/middleware.md#stopping-notifications-when-a-user-loses-access)。如果调用方的令牌过期，就结束它的连接。
 
 完整的中间件契约，包括它还包裹了什么、为什么被标记为暂定，见 **[中间件](../advanced/middleware.md)**。
 

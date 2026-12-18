@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, c112662e61b03315, 58974ba1f489a8b4, ed4d17e894864056]
+  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, 1fc66522faaadc44, 58974ba1f489a8b4, ed4d17e894864056]
   tool: 1
 ---
 # セッショングループ {#session-groups}
@@ -66,6 +66,8 @@ translation:
 ## サーバーの追加と削除 {#adding-and-removing-servers}
 
 `connect_to_server` は開いた `ClientSession` を返します。後でそのサーバーを外したくなる場合に備えて保持しておいてください。`await group.disconnect_from_server(session)` で、そのサーバーのツール、リソース、プロンプトがグループから削除されます。
+
+サーバーに到達できない場合、`connect_to_server` は例外を送出しますが、グループの残りの部分は動作し続けます。後から[ネットワークエラー](index.md#network-errors)が発生してもグループが動作し続けるようにするには、そのサーバーの `StreamableHttpParameters` に `keep_open_on_network_error=True` を設定してください。
 
 すでに接続済みの `ClientSession` を持っている場合（`Client.session` がそうです）、新しいトランスポートを開く代わりに `await group.connect_with_session(server_info, session)` に渡してください。同じように集約されます。グループは、自分で開いていないセッションを閉じることはありません。`server_info` はコンポーネントのプレフィックスに使うサーバー名を指定します。2026 年世代の接続では `client.server_info` が `None` になることがある（識別情報は任意です）ため、その場合は自分で `Implementation(name=..., version=...)` を渡してください。
 

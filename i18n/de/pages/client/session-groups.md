@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, c112662e61b03315, 58974ba1f489a8b4, ed4d17e894864056]
+  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, 1fc66522faaadc44, 58974ba1f489a8b4, ed4d17e894864056]
   tool: 1
 ---
 # Session-Gruppen {#session-groups}
@@ -68,6 +68,8 @@ Führe es erneut aus. `print(sorted(group.tools))` zeigt jetzt beide:
 ## Server hinzufügen und entfernen {#adding-and-removing-servers}
 
 `connect_to_server` gibt die `ClientSession` zurück, die es geöffnet hat. Behalte sie, falls du diesen Server jemals wieder loswerden willst: `await group.disconnect_from_server(session)` entfernt seine Tools, Ressourcen und Prompts aus der Gruppe.
+
+Ist ein Server nicht erreichbar, löst `connect_to_server` eine Exception aus, und der Rest der Gruppe arbeitet weiter. Damit die Gruppe auch nach einem späteren [Netzwerkfehler](index.md#network-errors) weiterarbeitet, setze `keep_open_on_network_error=True` in den `StreamableHttpParameters` dieses Servers.
 
 Hältst du bereits eine verbundene `ClientSession` (`Client.session` ist eine), übergib sie an `await group.connect_with_session(server_info, session)`, statt einen neuen Transport zu öffnen. Sie wird genauso zusammengeführt. Die Gruppe schließt nie eine Session, die sie nicht selbst geöffnet hat. `server_info` benennt den Server für die Komponenten-Präfixe; auf einer Verbindung der 2026er-Generation kann `client.server_info` `None` sein (die Identität ist optional), übergib in diesem Fall also deine eigene `Implementation(name=..., version=...)`.
 

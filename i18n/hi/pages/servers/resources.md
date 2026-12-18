@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Resources {#resources}
@@ -132,7 +132,10 @@ placeholder syntax [RFC 6570](https://datatracker.ietf.org/doc/html/rfc6570) ह
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`) जिन्हें आप
     `mcp.add_resource(...)` से register करते हैं।
 
-client किसी resource को **subscribe** भी कर सकता है और उसके बदलने पर notification पा सकता है; यह कहानी का client वाला हिस्सा है और **[Client](../client/index.md)** में है।
+    `HttpResource` मानकर चलता है कि content JSON है, इसलिए जब वह कोई binary file fetch करे तो
+    `mime_type` (जैसे `image/png`) declare करें।
+
+client किसी resource को **subscribe** भी कर सकता है और उसके बदलने पर notification पा सकता है; यह client वाला हिस्सा है और इसकी जानकारी **[Client](../client/index.md)** में है।
 
 ## सारांश {#recap}
 

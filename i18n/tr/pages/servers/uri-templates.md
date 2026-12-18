@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # URI şablonları ve yol güvenliği {#uri-templates-and-path-safety}
@@ -96,6 +96,17 @@ En yaygın kalıplar:
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### Aksanlı harfler ve boşluklar {#accents-and-spaces}
+
+Bazı istemciler göndermeden önce URI'ye yüzde kodlaması uygular; bu yüzden
+kaydettikleriniz kodlanmış biçimleriyle de eşleşir. `books://café/{isbn}`,
+hem `books://café/978` hem de `books://caf%C3%A9/978` için gelen istekleri
+karşılar. Aynısı sabit bir URI için de geçerlidir; yeter ki `books://{+path}`
+gibi bir şablon onunla daha önce eşleşmesin.
+
+Erişimi URI'leri karşılaştırarak kısıtlıyorsanız izin verdiklerinizi listeleyin.
+Bir URI'yi engellemek, yüzde kodlamalı biçimini engellemez.
 
 ### Ayrıştırıcının reddettikleri {#what-the-parser-rejects}
 

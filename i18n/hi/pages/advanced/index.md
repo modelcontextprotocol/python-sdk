@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [348f8697c6b12cd0]
+  sections: [04e68739373f6079]
   tool: 1
 ---
 # Advanced {#advanced}
@@ -16,8 +16,10 @@ layer आड़े आने लगे:
   **सिर्फ़** low-level `Server` पर ही कर सकते हैं।
 * **[Header parameters](header-parameters.md)**: gateway को tool call उसके किसी एक
   argument के आधार पर route करने दें।
-* **[Extensions](extensions.md)** और **[MCP Apps](apps.md)**: protocol की
-  extension surface। extension packages को server में जोड़ें, या अपना खुद का लिखें।
+* **[extensions इस्तेमाल करना](extensions.md)**: **[MCP Apps](apps.md)**
+  और **[Skills](skills.md)** जैसे optional features चालू करें।
+* **[extension लिखना](writing-extensions.md)**: MCP में अपना खुद का feature जोड़ें।
+  **[Extension points](extension-points.md)** में उन API की सूची है जिनका इस्तेमाल extensions करते हैं।
 
 कुछ चीज़ें जिन्हें आप शायद यहाँ ढूँढें, असल में वहीं रखी गई हैं जहाँ उनका इस्तेमाल
 होता है:

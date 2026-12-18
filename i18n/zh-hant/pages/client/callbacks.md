@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # 用戶端回呼 {#client-callbacks}
@@ -75,7 +75,7 @@ result.content  # [TextContent(type='text', text='Card issued to Ada Lovelace.')
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | 一個都不傳 | `{}` |
 
-取樣的子能力是唯一需要細分的地方：如果你的取樣器會處理 `tools` / `tool_choice` 參數，就在 `sampling_callback` 旁邊一併傳入 `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())`。伺服器必須先看到 `sampling.tools` 被宣告，才能送出這些參數。
+取樣還有子能力：如果你的取樣器會處理 `tools` / `tool_choice` 參數，就在 `sampling_callback` 旁邊一併傳入 `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())`。伺服器必須先看到 `sampling.tools` 的宣告，才能送出這些參數。
 
 `logging_callback` 和 `message_handler` 不在表中。它們處理的是通知，而通知不需要能力。
 
@@ -103,6 +103,22 @@ result.structured_content  # {'result': ['elicitation']}
     ```
 
     這是協定錯誤（`-32600`，*invalid request*），不是工具錯誤：沒有任何東西可以讓模型讀了再重試。這就是 `client_features` 值得有的原因：行為良好的伺服器會先檢查再發問。
+
+### 只宣告一種徵詢模式 {#declare-only-one-elicitation-mode}
+
+也許你的用戶端能顯示表單，卻沒辦法開啟 URL。用 `elicitation_capabilities` 表明這一點即可：
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+現在用戶端宣告的是 `"elicitation": {"form": {}}`。如果只想宣告 URL 模式，就把 `form=` 換成 `url=UrlElicitationCapability()`。
+
+如果伺服器送來的徵詢請求用了你沒宣告的模式，回呼就不會執行。SDK 會替你拒絕這個請求，錯誤碼是 `-32602`（*invalid params*）：
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## 已棄用的那一對 {#the-deprecated-pair}
 

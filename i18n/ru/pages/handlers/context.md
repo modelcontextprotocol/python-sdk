@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b50152f05c81e786, b302059b22fb7cb4, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
+  sections: [b50152f05c81e786, e84df0575231038e, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
   tool: 1
 ---
 # Объект Context {#the-context}
@@ -9,7 +9,7 @@ translation:
 
 Его не нужно ни создавать, ни настраивать. Достаточно попросить.
 
-## Попросите его {#ask-for-it}
+## Как его получить {#ask-for-it}
 
 Добавьте в любой инструмент параметр с аннотацией `Context`:
 
@@ -24,10 +24,10 @@ translation:
 
 !!! info
     Если вы работали с FastAPI, этот приём вам знаком: объявляете параметр с типом самого фреймворка
-    (там `Request`, здесь `Context`), и фреймворк его подставляет. Ничего регистрировать, ничего
+    (там `Request`, здесь `Context`), и фреймворк его подставляет. Ничего не нужно ни регистрировать, ни
     настраивать: весь механизм — это аннотация типа.
 
-### Невидим для модели {#invisible-to-the-model}
+### Невидимость для модели {#invisible-to-the-model}
 
 Вот что стоит усвоить. Так выглядит входная схема, которую `tools/list` сообщает для `search_books`:
 
@@ -35,10 +35,9 @@ translation:
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"}
+    "query": {"type": "string"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 

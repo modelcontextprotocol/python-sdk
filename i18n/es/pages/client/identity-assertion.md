@@ -1,11 +1,11 @@
 ---
 translation:
-  sections: [a91322c46111d16d, 8e6fd6d6f59bb568, 7cf38181f6c99fd5, 37804d4fb36d6302, 1034c653c0bcf1b0]
+  sections: [9e64816667711e57, 8e6fd6d6f59bb568, 3e5343c02cd7cac1, 0782682bf6ef9124, 1034c653c0bcf1b0]
   tool: 1
 ---
 # Aserción de identidad {#identity-assertion}
 
-Un proveedor OAuth ordinario (**[Clientes OAuth](oauth-clients.md)**) empieza por hacerle una pregunta al servidor MCP: *¿en qué servidor de autorización confías?* Sigue la respuesta adonde apunte y, a partir de ahí, o bien una persona inicia sesión o bien un secreto compartido de antemano ocupa su lugar.
+Un proveedor OAuth ordinario (**[OAuth](oauth.md)**) empieza por hacerle una pregunta al servidor MCP: *¿en qué servidor de autorización confías?* Sigue la respuesta adonde apunte y, a partir de ahí, o bien una persona inicia sesión o bien un secreto compartido de antemano ocupa su lugar.
 
 Una empresa no quiere que ninguna de las dos cosas se decida servidor por servidor. Ya tiene un proveedor de identidad en marcha (Okta, Microsoft Entra ID, el tuyo propio); el usuario ya inició sesión en él esta mañana; y es el único lugar donde el equipo de seguridad quiere decidir quién puede acceder a qué. [SEP-990](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/990), la extensión **Enterprise-Managed Authorization**, traslada la decisión allí. El IdP firma un JWT de corta duración, un **Identity Assertion JWT Authorization Grant**, el **ID-JAG**: una declaración de que *este usuario*, a través de *este cliente*, puede acceder a *este servidor MCP*. El cliente lo intercambia por un token de acceso ordinario. Sin navegador, sin pantalla de consentimiento, sin registro dinámico.
 
@@ -24,7 +24,12 @@ Todo lo que sigue es la segunda solicitud: el cliente que la envía y el servido
 
 ## El cliente {#the-client}
 
-**`IdentityAssertionOAuthProvider`** vive en `mcp.client.auth.extensions.identity_assertion`. Como todos los proveedores de **[Clientes OAuth](oauth-clients.md)**, es un `httpx2.Auth`: construyes uno, lo pones en `auth=` y le pasas el `httpx2.AsyncClient` al transporte.
+!!! warning "Obsoleto"
+    `IdentityAssertionOAuthProvider` está obsoleto, pero sigue funcionando. Para código nuevo, usa
+    [`OAuthApp` con la concesión `jwt_bearer`](oauth-customising.md#exchanging-a-jwt-for-a-token).
+    Para actualizar el código existente, consulta la [guía de migración](oauth-migration.md#identity-assertion).
+
+**`IdentityAssertionOAuthProvider`** vive en `mcp.client.auth.extensions.identity_assertion`. Al igual que **[OAuthClientProvider](oauth-clients.md)**, es un `httpx2.Auth`: construyes uno, lo pones en `auth=` y le pasas el `httpx2.AsyncClient` al transporte.
 
 ```python title="client.py" hl_lines="49-50 53-61"
 --8<-- "docs_src/identity_assertion/tutorial001.py"
@@ -32,7 +37,7 @@ Todo lo que sigue es la segunda solicitud: el cliente que la envía y el servido
 
 Léelo desde abajo.
 
-* `main()` es el `main()` estándar de un cliente OAuth (**[Clientes OAuth](oauth-clients.md)**), sin cambiar una sola línea. Esa es la idea: una vez que existe el proveedor, nada de lo que viene después sabe qué concesión produjo el token.
+* `main()` es el `main()` estándar de un cliente OAuth (**[OAuthClientProvider](oauth-clients.md)**), sin cambiar una sola línea. Esa es la idea: una vez que existe el proveedor, nada de lo que viene después sabe qué concesión produjo el token.
 * El proveedor recibe lo que los demás proveedores no pueden descubrir: un `client_id` y un `client_secret` que alguien **registró de antemano** en el servidor de autorización, el `issuer` de ese servidor de autorización y `assertion_provider`, un callback asíncrono que devuelve un ID-JAG nuevo cuando se le pide.
 * `storage` es el mismo protocolo `TokenStorage`. Solo se llama a los dos métodos de tokens; aquí no hay registro dinámico, así que no hay ningún `client_info` que recordar.
 
@@ -45,7 +50,7 @@ Léelo desde abajo.
 !!! tip
     Se solicita un ID-JAG nuevo en cada intercambio, y esa es la idea: es una concesión de un
     solo uso que vive minutos, y el servidor de autorización de esta página se niega a aceptar el
-    mismo dos veces. No lo guardes en caché. Lo que se reutiliza es el token de acceso que te compra.
+    mismo dos veces. No lo guardes en caché. Lo que se reutiliza es el token de acceso que obtienes con él.
 
 ### El emisor es configuración {#the-issuer-is-configuration}
 
@@ -78,7 +83,7 @@ La primera solicitud sale sin autenticar, y el `401` del servidor inicia el fluj
 2. **La aserción.** Espera tu `assertion_provider`.
 3. **Intercambio.** Envía con POST la concesión `jwt-bearer` al endpoint de token, guarda el `OAuthToken` y repite tu solicitud original con `Authorization: Bearer ...`.
 
-Un `403` cuyo `WWW-Authenticate` indica `insufficient_scope` ejecuta los pasos 2 y 3 de nuevo con la unión de tu `scope` y el reclamado. (`scope` nunca es más que una petición; el servidor de autorización de esta página concede lo que dice el ID-JAG y nada más.) No hay token de actualización en ninguna parte de esto: cuando el token de acceso caduca, el siguiente `401` acuña un ID-JAG nuevo y vuelve a intercambiar, y *esa* es la palanca que tiene el IdP. Los fallos son las mismas dos excepciones que en el resto de **[Clientes OAuth](oauth-clients.md)**: `OAuthFlowError` para el descubrimiento y la validación, y su subclase `OAuthTokenError` cuando el endpoint de token dice que no.
+Un `403` cuyo `WWW-Authenticate` indica `insufficient_scope` ejecuta los pasos 2 y 3 de nuevo con la unión de tu `scope` y el reclamado. (`scope` nunca es más que una solicitud; el servidor de autorización de esta página concede lo que dice el ID-JAG y nada más.) No hay token de actualización en ninguna parte de esto: cuando el token de acceso caduca, el siguiente `401` acuña un ID-JAG nuevo y vuelve a intercambiar, y *esa* es la palanca que tiene el IdP. Los fallos son las mismas dos excepciones que con **[OAuthClientProvider](oauth-clients.md)**: `OAuthFlowError` para el descubrimiento y la validación, y su subclase `OAuthTokenError` cuando el endpoint de token dice que no.
 
 ## El servidor de autorización {#the-authorization-server}
 
@@ -92,7 +97,7 @@ El SDK también puede *ser* el servidor de autorización: `create_auth_routes` d
 
 * `identity_assertion_enabled=True` lo controla todo. Desactivado, que es el valor por defecto, `/token` responde a esta concesión con `unsupported_grant_type` aunque hayas implementado el hook, y los metadatos no la mencionan. Activado, los metadatos ganan el tipo de concesión `jwt-bearer` y listan `urn:ietf:params:oauth:grant-profile:id-jag` en `authorization_grant_profiles_supported`, el campo que la extensión usa para anunciar la compatibilidad. (El cliente de este SDK nunca lo lee: está aprovisionado para un solo emisor y simplemente pregunta.)
 * **`exchange_identity_assertion`** es el hook. Antes de que se ejecute, el SDK ha autenticado al cliente, ha rechazado los clientes públicos y ha rechazado los clientes cuyo registro no lista la concesión. Recibes un `IdentityAssertionParams` (la `assertion` sin procesar, los `scopes` solicitados y el `resource`) y devuelves un `OAuthToken` simple.
-* Rechazar los clientes públicos es una política del SDK, no un requisito de la especificación. El servidor integrado autentica a los clientes solo mediante secreto compartido: no admite `private_key_jwt` y todavía no resuelve los Client ID Metadata Documents ([#1801](https://github.com/modelcontextprotocol/python-sdk/issues/1801)), así que un cliente identificado por uno no puede usar esta concesión aquí. Un despliegue que quiera una política distinta puede sustituir la ruta `/token` que devuelve `create_auth_routes` por la suya propia.
+* Rechazar los clientes públicos es una política del SDK, no un requisito de la especificación. El servidor integrado autentica a los clientes solo mediante secreto compartido: no admite `private_key_jwt` y no resuelve los Client ID Metadata Documents ([#1801](https://github.com/modelcontextprotocol/python-sdk/issues/1801)), así que un cliente identificado por uno no puede usar esta concesión aquí. Un despliegue que quiera una política distinta puede sustituir la ruta `/token` que devuelve `create_auth_routes` por la suya propia.
 * El registro dinámico de clientes rechaza esta concesión sin excepciones, así que `get_client` aquí sirve un cliente aprovisionado a mano. Un cliente ID-JAG no puede registrarse a sí mismo para existir.
 * La mitad de la clase son rechazos. `OAuthAuthorizationServerProvider` es el servidor de autorización *completo*, así que también pide el flujo de código de autorización; un servidor que además inicia la sesión de los usuarios implementa esos de verdad, y este tiene exactamente una puerta.
 
@@ -112,7 +117,7 @@ El SDK también puede *ser* el servidor de autorización: `create_auth_routes` d
 
 Rechaza una aserción inválida con `TokenError("invalid_grant", ...)`. El otro código de error de este flujo es `invalid_target`: un ID-JAG que nombra un recurso que no sirves se rechaza con él, que es lo que impide que este servidor acuñe tokens para el de otra persona. Y los scopes concedidos salen del claim `scope` del ID-JAG (una aserción sin él también se rechaza); el tuyo podría mapear los grupos del usuario en su lugar.
 
-Y fíjate en lo que el `OAuthToken` devuelto no lleva: un token de actualización. El IdP decide cuánto tiempo conserva el acceso este usuario decidiendo si emite el siguiente ID-JAG. Un token de actualización acuñado aquí le devolvería en silencio esa decisión.
+Y fíjate en lo que el `OAuthToken` devuelto no lleva: un token de actualización. El IdP decide cuánto tiempo conserva el acceso este usuario decidiendo si emite el siguiente ID-JAG. Un token de actualización acuñado aquí le quitaría en silencio esa decisión.
 
 !!! info
     Un servidor que todavía incrusta su servidor de autorización con `auth_server_provider=` llega al

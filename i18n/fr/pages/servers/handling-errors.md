@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 1a436007f5f54779, c6b2078ed1e63ba5]
+  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 98f0434d0b39cef8, c6b2078ed1e63ba5]
   tool: 1
 ---
 # Gérer les erreurs {#handling-errors}
@@ -139,6 +139,8 @@ Un mauvais argument n’atteint jamais votre fonction.
 Envoyez à `get_author` un `title` qui n’est pas une chaîne et le SDK le rejette d’après le schéma d’entrée **avant** de vous appeler, sous la forme du même genre d’erreur d’outil `is_error=True` que le modèle peut lire et corriger. **[Outils](tools.md)** montre le même rejet avec une contrainte `Field(le=50)`.
 
 Cela représente toute une catégorie d’instructions `raise` que vous n’écrivez pas : ne revalidez pas vos propres annotations de type.
+
+L’erreur indique l’argument et la règle qu’il a enfreinte, et omet la valeur envoyée. Ce n’est pas un masquage complet : des clés de dictionnaire peuvent encore apparaître, tout comme une valeur qu’un validateur (le vôtre ou celui de Pydantic) cite dans son propre message.
 
 !!! info
     Tout ce qu’un **client** voit sur cette page, le `Client` en mémoire avec lequel vous écrirez vos

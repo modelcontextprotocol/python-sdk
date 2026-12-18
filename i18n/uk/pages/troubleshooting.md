@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, 170514ce901c4139, 17d61fad0a50d62b, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, 6392596bd6df54f0, 41126fa9c4fe432f, 480b6d7897e30ab4, d83bb682e708dde0, ebbed3449c499db4, 525cdf1755e29d4c, 30fd31be74169d9a, d2e88333d4f7841f, c2dc3b1007d2e987, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cdc6d86a4dae8a34]
+  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
   tool: 1
 ---
 # Усунення несправностей {#troubleshooting}
@@ -25,7 +25,7 @@ uv run mcp run server.py --transport streamable-http
 
 Це не помилка MCP. Це шум від anyio, а справжня помилка — **останній рядок** виводу.
 
-`Client.__aenter__` запускає групу завдань. anyio загортає все, що виходить із групи завдань, в `ExceptionGroup`, тож *кожен* виняток, що залишає блок `async with Client(...)`, хай який він, приходить усередині групи:
+`Client.__aenter__` запускає групу завдань. anyio загортає все, що виходить із групи завдань, в `ExceptionGroup`, тож *кожен* виняток, що залишає блок `async with Client(...)`, окрім [`OAuthError`](client/oauth.md#handling-errors), приходить усередині групи:
 
 ```python
 async def main() -> None:
@@ -86,6 +86,47 @@ async def main() -> None:
 ```
 
 `__aexit__` — це від'єднання, тому й немає `client.close()`, про який можна забути. Сторінка **[Тестування](get-started/testing.md)** побудована саме на цьому шаблоні.
+
+## `RuntimeError: Attempted to exit cancel scope in a different task than it was entered in` {#runtimeerror-attempted-to-exit-cancel-scope-in-a-different-task-than-it-was-entered-in}
+
+Одне завдання відкрило `Client`, а інше його закрило. Або ви так його й не закрили, і Python спробував прибрати його за вас.
+
+Відкритий `Client` тримає групу завдань anyio, і звідси випливають два правила. *Викликати* клієнт може будь-яке завдання, але **закрити його має те завдання, яке його відкрило**. А завдання, що відкриває кілька клієнтів, закриває їх **у зворотному порядку**. Порушите друге правило — отримаєте:
+
+```text
+RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope
+```
+
+Ті самі правила діють для `ClientSession` і для транспортів на зразок `stdio_client`.
+
+Звична причина — ваша власна пара `connect()` і `close()`, побудована на `AsyncExitStack` або `__aenter__()`. Досить запустити `connect()` через `asyncio.gather()` або викликати його в одному вебзапиті, а `close()` в іншому — і завдань уже два.
+
+Замініть цю пару одним `async with` навколо коду, який працює з клієнтами. У вебзастосунку місце для нього — життєвий цикл (lifespan).
+
+```python
+async def main() -> None:
+    url = "http://localhost:8000/mcp"
+    async with Client(url) as first, Client(url) as second:
+        await first.call_tool("forecast", {"city": "London"})
+        await second.call_tool("forecast", {"city": "Cairo"})
+```
+
+Якщо клієнти потрібно відкривати й закривати незалежно один від одного, виділіть кожному окреме завдання:
+
+```python title="client.py" hl_lines="14-17 31-32 35"
+--8<-- "docs_src/troubleshooting/tutorial009.py"
+```
+
+* `tg.start()` повертає керування, щойно клієнт під'єднався, і викидає виняток, якщо під'єднатися не вдалося.
+* Встановлення події дає функції `keep_open` сигнал закрити свій клієнт. Робити це можна з будь-якого завдання й у будь-якому порядку.
+* Завдяки блоку `except` втрата з'єднання не скасовує роботу інших клієнтів.
+* Група завдань чекає, доки закриються всі клієнти, тож встановіть усі події, перш ніж виходити з неї.
+
+!!! warning
+    Клієнт, що працює тривалий час, не відновлюється після `MCPError: Connection closed`, навіть коли
+    сервер знову доступний. Перехопіть цей виняток у місці виклику й відкрийте новий `Client`.
+
+    Як натомість залишити клієнт відкритим — у розділі **[Мережеві помилки](client/index.md#network-errors)**.
 
 ## `Error executing tool <name>: <message>`, `Error executing tool <name>` і `Unknown tool: <name>` {#error-executing-tool-name-message-error-executing-tool-name-and-unknown-tool-name}
 
@@ -151,6 +192,8 @@ WARNING mcp.server.mcpserver.tools.tool_manager: Tool already exists: forecast
 
 `tools/list` повідомляє про один `forecast`, і це `forecast_today`. Перейменуйте один із них. `MCPServer(..., warn_on_duplicate_tools=False)` глушить попередження, не змінюючи результату, тож залишайте його ввімкненим. Для ресурсів і промптів діє те саме правило й той самий рядок у лозі (`Resource already exists:`, `Prompt already exists:`).
 
+Шаблони ресурсів — виняток із цього правила: перемагає **останній**, а рядок у лозі — `Resource template already exists, replacing it:`.
+
 ## Мій хост показує нуль інструментів {#my-host-lists-zero-tools}
 
 Для цього немає рядка помилки, і саме тому це важко знайти пошуком. SDK ніколи не викидає зареєстрований інструмент із `tools/list`, тож рухайтеся від центру назовні:
@@ -187,7 +230,7 @@ mcp.shared.exceptions.MCPError: Server returned an error response
 Слова, які сервер насправді надіслав, — `421` і `Invalid Host header` — до вас не доходять: тіло відповіді 421 не має `Content-Type: application/json`, тому клієнт не може його розібрати. Вони є в **лозі сервера**, і саме туди варто дивитися далі:
 
 ```text
-WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
+WARNING mcp.server.transport_security: Invalid Host header: 'mcp.example.com'
 ```
 
 Виправлення — `transport_security=`. Додайте до списку дозволених ім'я хоста, яке ви справді обслуговуєте:
@@ -223,7 +266,7 @@ Invalid Host header
 
 Виправлення те саме — `transport_security=TransportSecuritySettings(allowed_hosts=[...], allowed_origins=[...])`, показане під `Server returned an error response`. Два його нюанси варто назвати:
 
-* Запис в `allowed_hosts` — це точний рядок. `"mcp.example.com"` відповідає заголовку `Host` без порту, а `"mcp.example.com:*"` — будь-якому явному порту. Вкажіть обидва.
+* Запис в `allowed_hosts` має збігатися точно, але без урахування регістру. `"mcp.example.com"` відповідає заголовку `Host` без порту, а `"mcp.example.com:*"` — будь-якому явному порту. Вкажіть обидва.
 * `403` із тілом `Invalid Origin header` — це споріднена перевірка заголовка `Origin`. Вона спрацьовує лише для браузерів (ніщо інше не надсилає `Origin`), а `allowed_origins=` — її список дозволених.
 
 Докладніше — на сторінці **[Розгортання й масштабування](run/deploy.md)**, зокрема про те, коли вимкнути перевірку — чесна конфігурація.
@@ -264,7 +307,7 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 * `StreamableHTTPSessionManager .run() can only be called once per instance. Create a new instance if you need to run again.` Менеджер одноразовий; подвійний вхід у життєвий цикл того самого застосунку натрапляє на це.
 * `mcp.session_manager` існує лише **після** виклику `streamable_http_app()`, тож спершу побудуйте маршрути й торкайтеся менеджера лише всередині життєвого циклу.
 
-## `MCPError: Session not found` {#mcperror-session-not-found}
+## `SessionNotFoundError: Session not found` {#sessionnotfounderror-session-not-found}
 
 Сервер не впізнає `Mcp-Session-Id`, який надіслав ваш клієнт. Або сервер **перезапустився** (чи вас спрямували на інший екземпляр), або **сплив строк** сесії, бо протягом `session_idle_timeout` (за замовчуванням це 30 хвилин) у ній не було жодного запиту в роботі. Див. [Час життя сесії та обмеження](run/legacy-clients.md#session-lifetime-and-limits). Сесії живуть у пам'яті того одного процесу.
 
@@ -274,11 +317,21 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 {"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Session not found"}}
 ```
 
-Виправлення — перепід'єднатися: вийдіть із блоку `async with Client(...)` і ввійдіть у новий, який узгодить свіжу сесію. Для довгоживучого клієнта це означає перехоплювати `MCPError` навколо викликів і перепід'єднуватися на це повідомлення, а не повторювати спроби всередині мертвої сесії.
+Виправлення — перепід'єднатися: вийдіть із блоку `async with Client(...)` і ввійдіть у новий, який узгодить свіжу сесію. Для клієнта, що працює тривалий час, це означає перехоплювати `SessionNotFoundError` (імпортується з `mcp`) навколо викликів і перепід'єднуватися, а не повторювати спроби всередині мертвої сесії.
+
+Повідомлення залежить від тіла відповіді `404`, яку надіслав сервер, тож може трапитися й `SessionNotFoundError: Session terminated`.
 
 Якщо це трапляється *без* перезапуску і клієнт не мовчав так довго, у вас працює більше одного робочого процесу без липких сесій: кожен робочий процес тримає власну таблицю сесій, тож запит, спрямований не на той, опиняється тут. Про це та про два виправлення (липка маршрутизація або `stateless_http=True`) — сторінки **[Розгортання й масштабування](run/deploy.md)** і **[Обслуговування клієнтів старого покоління](run/legacy-clients.md)**.
 
 Для оператора сервера відповідний рядок у лозі — `Rejected request with unknown or expired session ID: <id>`. Він пишеться на рівні `INFO`, тож за звичного порога `WARNING` його не видно. Бачити його сплесками одразу після розгортання — нормально: кожен під'єднаний клієнт перепід'єднується. Якщо ж сплив строк сесії, перед цим рядком іде `Session <id> idle timeout`, теж на рівні `INFO`.
+
+## `MCPError: Received request before initialization was complete` {#mcperror-received-request-before-initialization-was-complete}
+
+Клієнт надіслав запит ще до рукостискання `initialize`.
+
+Якщо працюєте безпосередньо з `ClientSession`, спершу викличте `await session.initialize()`. Або скористайтеся класом `Client`, який сам встановлює з'єднання.
+
+Якщо це почалося після **перезапуску** сервера, то, ймовірно, SSE-клієнт заново відкрив свій потік, не повторивши рукостискання. Кожен SSE-потік — це нова сесія, тож від'єднайте клієнт і під'єднайте його знову.
 
 ## `MCPError: Method not found` {#mcperror-method-not-found}
 
@@ -306,7 +359,7 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 }
 ```
 
-Передайте `elicitation_callback=` у `Client(...)`. Реєстрація колбека — це і *є* оголошення можливості; другого перемикача немає:
+Передайте `elicitation_callback=` у `Client(...)`. Реєстрація колбека — це і *є* оголошення можливості, і воно охоплює режим форми, хіба що в `elicitation_capabilities=` оголошено лише режим URL:
 
 ```python
 async def main() -> None:
@@ -330,6 +383,12 @@ async def main() -> None:
 Та сама прогалина, що й `Client did not declare the form elicitation capability ...`, тільки у формулюванні шляхів, які не перевіряють заздалегідь: серверу потрібна була відповідь на еліцитацію, а під'єднаний клієнт не зареєстрував `elicitation_callback`.
 
 Це повідомлення приходить від `ctx.elicit()` на з'єднанні старого покоління, а на будь-якому з'єднанні взагалі — від повернутого багатораундового (multi-round-trip) запитання (**[Багатораундові запити](handlers/multi-round-trip.md)**), що доходить до клієнта без колбека, який міг би відповісти. Виправлення ідентичне: передайте `elicitation_callback=` у `Client(...)`. Не існує варіанта «користувача не запитали», який ваш інструмент отримав би як `decline`; клієнт, якого не можна запитати, — це невдалий виклик, тож проєктуйте інструменти з огляду на це.
+
+## `MCPError: Elicitation mode 'url' not supported` {#mcperror-elicitation-mode-url-not-supported}
+
+Сервер надіслав запит еліцитації в режимі, якого клієнт не оголосив в `elicitation_capabilities=`. Для режиму форми повідомлення таке: `MCPError: Elicitation mode 'form' not supported`.
+
+Якщо ваш колбек уміє обробляти обидва режими, приберіть цей аргумент. Що саме оголошує цей аргумент, показано на сторінці **[Колбеки клієнта](client/callbacks.md#declare-only-one-elicitation-mode)**.
 
 ## `MCPError: Cannot send 'elicitation/create': this transport context has no back-channel for server-initiated requests.` {#mcperror-cannot-send-elicitationcreate-this-transport-context-has-no-back-channel-for-server-initiated-requests}
 
@@ -434,9 +493,10 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 * `ExceptionGroup: unhandled errors in a TaskGroup` ніколи не є самою помилкою. Читайте **останній рядок**; перехоплення `MCPError` *всередині* блоку `async with Client(...)` повністю оминає обгортання.
 * `call_tool` не викидає виняток для інструмента, що завершився збоєм. `Error executing tool ...` і `Unknown tool: ...` — це результати: перевіряйте `result.is_error`. Якщо після імені інструмента немає повідомлення, він упав, а трасування — у лозі сервера.
 * `Client must be used within an async context manager` -> використовуйте `async with`. `Use @tool() instead of @tool` -> додайте дужки.
+* `Attempted to exit cancel scope in a different task` -> закривайте кожен `Client` у тому завданні, яке його відкрило, у зворотному порядку.
 * `has an invalid x-mcp-header annotation` -> позначати можна лише аргументи типів `str`, `int` і `bool`.
 * `Tool already exists:` у лозі сервера — єдина ознака того, що два однойменні інструменти злилися в один.
-* Один 421, три написання: `Server returned an error response` (python `Client`), `421 Misdirected Request` / `Invalid Host header` (усе інше), `Invalid Host header: <host>` (лог сервера). Виправлення: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.
+* Один 421, три написання: `Server returned an error response` (python `Client`), `421 Misdirected Request` / `Invalid Host header` (усе інше), `Invalid Host header: '<host>'` (лог сервера). Виправлення: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.
 * `Task group is not initialized` -> змонтований застосунок, чий хост-застосунок у своєму життєвому циклі так і не ввійшов у `mcp.session_manager.run()`.
 * `Session not found` -> сервер перезапустився або сплив строк сесії (`session_idle_timeout`); перепід'єднайтеся.
 * `Cannot send 'elicitation/create': ... no back-channel ...` -> `ctx.elicit()` потребує каналу від сервера до клієнта: з'єднання `2026-07-28` його ніколи не має, `stateless_http=True` забирає канал старого покоління, а `json_response=True` — канал у межах запиту. Використовуйте резолвер (клієнту старого покоління також потрібен сервер, що зберігає канал). Сусідня помилка `Method not found` — це запит методу, якого немає в ревізії протоколу іншої сторони.

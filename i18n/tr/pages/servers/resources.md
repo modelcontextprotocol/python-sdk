@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Kaynaklar {#resources}
@@ -132,7 +132,10 @@ Aynı kural JSON'a serileştirilebilen başka her şey için de geçerlidir: bir
     `Resource` sınıfları var (`TextResource`, `BinaryResource`, `FileResource`, `HttpResource`,
     `DirectoryResource`).
 
-İstemci bir kaynağa **abone** de olabilir ve kaynak değiştiğinde bildirim alabilir; bu, hikâyenin istemci tarafı ve **[İstemci](../client/index.md)** sayfasında anlatılır.
+    `HttpResource` içeriğin JSON olduğunu varsayar; bu yüzden ikili bir dosya getiriyorsa
+    `mime_type`'ı (örneğin `image/png`) bildirin.
+
+İstemci bir kaynağa **abone** de olabilir ve kaynak değiştiğinde bildirim alabilir; bu, işin istemci tarafıdır ve **[İstemci](../client/index.md)** sayfasında anlatılır.
 
 ## Özet {#recap}
 

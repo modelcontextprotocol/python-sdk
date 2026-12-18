@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [f3ca8ac5f90f2dfa, 48e478ef7bd688b1, 563346d4d5804933, 52ac6a7734d6f581]
+  sections: [f3ca8ac5f90f2dfa, 0be77463695168e9, 563346d4d5804933, 52ac6a7734d6f581]
   tool: 1
 ---
 # Cycle de vie {#lifespan}
@@ -37,10 +37,9 @@ Rien de nouveau. `ctx` est un paramètre **Context** : le SDK l’injecte et il 
 {
   "type": "object",
   "properties": {
-    "genre": {"title": "Genre", "type": "string"}
+    "genre": {"type": "string"}
   },
-  "required": ["genre"],
-  "title": "count_booksArguments"
+  "required": ["genre"]
 }
 ```
 

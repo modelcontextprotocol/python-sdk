@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # Fortschritt {#progress}
@@ -56,8 +56,8 @@ Der Callback ist eine `async`-Funktion, die genau das entgegennimmt, was der Ser
 !!! info
     `progress_callback` ist derselbe Parameter, egal was du `Client` übergeben hast: eine URL wie hier, ein
     `StdioServerParameters`-Objekt oder das Server-Objekt in einem Test. Achte über einen echten Transport
-    allerdings auf das Timing. Jede Benachrichtigung wird für sich zugestellt, neben der Response, sodass ein
-    langsamer Callback noch laufen kann, nachdem `call_tool` bereits zurückgekehrt ist. Nur die
+    allerdings auf das Timing. Jede Benachrichtigung wird für sich zugestellt, neben der Response. Langsame
+    Callbacks können sich daher [überlappen](#keep-updates-in-order) und noch laufen, nachdem `call_tool` bereits zurückgekehrt ist. Nur die
     In-Process-Testverbindung führt den Callback inline aus und garantiert, dass jede Meldung vorher eintrifft.
 
 ### Ausprobieren {#try-it}
@@ -95,6 +95,19 @@ Jedes `await ctx.report_progress(...)` auf dem Server wurde zu einem Aufruf von 
     Kein Fehler, keine Warnung, dasselbe Ergebnis. `report_progress` ist ein **No-op, wenn der Aufrufer keinen
     Fortschritt angefordert hat**. Du meldest also bedingungslos und musst dich nie fragen, ob überhaupt jemand
     zuhört.
+
+### Die Reihenfolge der Updates einhalten {#keep-updates-in-order}
+
+Der Client wartet nicht, bis ein Callback fertig ist, bevor er den nächsten startet. Wartet deiner asynchron auf etwas, z. B. auf einen Schreibvorgang in der Datenbank, kann ein älteres Update zuletzt fertig werden und ein neueres überschreiben.
+
+Verwende einen Lock, um die Callbacks nacheinander auszuführen:
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* Hole dir den Lock, bevor du im Callback auf irgendetwas anderes wartest. Die Updates laufen dann in der Reihenfolge, in der sie eingetroffen sind.
+* Hole ihn dir nach `call_tool` erneut, um auf die restlichen Updates zu warten. So wird `Done` zuletzt gespeichert.
 
 ## Wenn du die Gesamtmenge nicht kennst {#when-you-dont-know-the-total}
 

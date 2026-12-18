@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # Plantillas de URI y seguridad de rutas {#uri-templates-and-path-safety}
@@ -93,6 +93,16 @@ Los patrones más comunes:
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### Acentos y espacios {#accents-and-spaces}
+
+Algunos clientes aplican codificación porcentual a una URI antes de enviarla, así que lo que
+registras también coincide en su forma codificada. `books://café/{isbn}` sirve
+tanto `books://café/978` como `books://caf%C3%A9/978`. Lo mismo ocurre con
+una URI fija, salvo que una plantilla como `books://{+path}` coincida antes con ella.
+
+Si restringes el acceso comparando las URI, enumera las que permites.
+Bloquear una URI no bloquea su forma con codificación porcentual.
 
 ### Lo que rechaza el analizador {#what-the-parser-rejects}
 

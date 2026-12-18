@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0dbb68d8b210177b, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # Nouveautés de la v2 {#whats-new-in-v2}
@@ -26,7 +26,7 @@ from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
 mcp = MCPServer("Demo")  # v1: FastMCP("Demo")
 ```
 
-C’est aussi, pour un serveur construit avec des décorateurs, l’essentiel du portage. `@mcp.tool()`, `@mcp.resource()` et `@mcp.prompt()` acceptent ce qu’ils acceptaient en v1 (`@mcp.resource()` ajoute un mot-clé optionnel `security=`), et le schéma d’entrée provient toujours de vos annotations de type. À la marge : tout ce qui se trouvait sous `mcp.server.fastmcp.*` vit maintenant sous `mcp.server.mcpserver.*`, `ctx.fastmcp` devient `ctx.mcp_server`, `get_context()` a disparu (déclarez plutôt un paramètre `ctx: Context`) et la classe d’exception de base `FastMCPError` devient `MCPServerError`. Le **[Guide de migration](migration.md#fastmcp-renamed-to-mcpserver)** contient le tableau des imports.
+C’est aussi, pour un serveur construit avec des décorateurs, l’essentiel du portage. `@mcp.tool()`, `@mcp.resource()` et `@mcp.prompt()` acceptent ce qu’ils acceptaient en v1 (`@mcp.resource()` ajoute un mot-clé optionnel `security=`, et `@mcp.prompt()` un mot-clé optionnel `meta=`), et le schéma d’entrée provient toujours de vos annotations de type. À la marge : tout ce qui se trouvait sous `mcp.server.fastmcp.*` vit maintenant sous `mcp.server.mcpserver.*`, `ctx.fastmcp` devient `ctx.mcp_server`, `get_context()` a disparu (déclarez plutôt un paramètre `ctx: Context`) et la classe d’exception de base `FastMCPError` devient `MCPServerError`. Le **[Guide de migration](migration.md#fastmcp-renamed-to-mcpserver)** contient le tableau des imports.
 
 ### `Resolve` : la nouvelle façon de demander une saisie à l’utilisateur {#resolve-the-new-way-to-ask-the-user-for-input}
 

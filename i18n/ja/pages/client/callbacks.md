@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # クライアントのコールバック {#client-callbacks}
@@ -75,7 +75,7 @@ result.content  # [TextContent(type='text', text='Card issued to Ada Lovelace.')
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | どれも渡さない | `{}` |
 
-細かい指定が 1 つだけあります。サンプリングのサブケイパビリティです。サンプラーが `tools` / `tool_choice` パラメーターを扱える場合は、`sampling_callback` と一緒に `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` を渡してください。サーバーは `sampling.tools` が宣言されているのを確認してからでないと、これらを送れません。
+サンプリングにはサブケイパビリティがあります。サンプラーが `tools` / `tool_choice` パラメーターを扱える場合は、`sampling_callback` と一緒に `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` を渡してください。サーバーは `sampling.tools` が宣言されているのを確認してからでないと、これらを送れません。
 
 `logging_callback` と `message_handler` は表にありません。これらは通知を扱うもので、通知にケイパビリティは要りません。
 
@@ -103,6 +103,22 @@ result.structured_content  # {'result': ['elicitation']}
     ```
 
     これはツールのエラーではなくプロトコルエラー（`-32600`、*invalid request*）です。モデルが読んで再試行できるものは何もありません。`client_features` を用意する価値があるのはこのためです。行儀のよいサーバーは、頼む前に確認します。
+
+### エリシテーションモードを 1 つだけ宣言する {#declare-only-one-elicitation-mode}
+
+クライアントによっては、フォームは表示できても URL を開く手段がないかもしれません。その場合は、`elicitation_capabilities` でそのことを伝えてください。
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+これで、クライアントは `"elicitation": {"form": {}}` を宣言します。URL モードだけを宣言するには、`form=` の代わりに `url=UrlElicitationCapability()` を使ってください。
+
+宣言していないモードのエリシテーションリクエストをサーバーが送ってきた場合、コールバックは実行されません。SDK が代わりに、`-32602`（*invalid params*）でリクエストを拒否します。
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## 非推奨の 2 つ {#the-deprecated-pair}
 

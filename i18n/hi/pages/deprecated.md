@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, c3d1099701156881, e185a1b8e53669f6]
+  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, 55bf58577cc512cc, d1337ebb3de71db1, c7e581242422e076]
   tool: 1
 ---
 # Deprecated features {#deprecated-features}
@@ -142,17 +142,24 @@ warnings.filterwarnings("ignore", category=MCPDeprecationWarning)
 | Deprecated | इसके बजाय क्या करें |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | `FuncMetadata.validate_arguments()` और फिर `FuncMetadata.call_fn()`। इसे सिर्फ़ वही code call करता था जो `FuncMetadata` को सीधे चलाता है (जैसे कोई custom `Tool` subclass)। |
+| tool, prompt या resource template पर `*args` या positional-only parameter, या फिर tool या prompt पर `**kwargs` | हर argument को साधारण named parameter के रूप में declare करें, क्योंकि SDK इन्हें नाम से pass करता है। अगर `*args, **kwargs` किसी decorator से आता है, तो उसमें `functools.wraps` इस्तेमाल करें; अगर आप tool का function runtime पर generate करते हैं, तो उसका `__signature__` set करें। 3.0 registration के समय `InvalidSignature` raise करेगा। |
 | `validate_token_resource=` के बिना `AuthSettings(resource_server_url=...)` | इसे set करें: `True` पर server वे bearer tokens ठुकरा देता है जिन्हें आपका verifier `resource_server_url` के लिए जारी हुआ नहीं बताता, `False` का मतलब है कि आपका verifier token का audience ख़ुद जाँचता है (**[Authorization](run/authorization.md#a-token-verifier)** देखें)। set न होने पर व्यवहार `False` जैसा है; 3.0 में जब भी `resource_server_url` set हो, default `True` होगा। |
-| `issuer=` के बिना `ClientCredentialsOAuthProvider(...)` या `PrivateKeyJWTOAuthProvider(...)` | `issuer=` दें, जिसमें credentials जारी करने वाले authorization server का नाम हो (**[OAuth clients लिखना](client/oauth-clients.md#machine-to-machine)** देखें)। इसके बिना MCP server तय करता है कि credentials किस authorization server को मिलें; 3.0 में यह keyword ज़रूरी हो जाएगा। |
+| `issuer=` के बिना `ClientCredentialsOAuthProvider(...)` या `PrivateKeyJWTOAuthProvider(...)` | `issuer=` दें, जिसमें credentials जारी करने वाले authorization server का नाम हो (**[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)** देखें)। इसके बिना MCP server तय करता है कि credentials किस authorization server को मिलें; 3.0 में यह keyword ज़रूरी हो जाएगा। |
+| `MCPServer(dependencies=...)` | इसे सिर्फ़ `mcp dev` और `mcp install` पढ़ते हैं। इसके बजाय उन्हें `--with pandas` दें, या अपना project और उसकी dependencies install करने के लिए `--with-editable .` दें। अपना server share करने के लिए उसे package करें (**[PyPI पर publish करें](get-started/real-host.md#publish-to-pypi)** देखें)। |
+| MCP server के कोई scope न बताने पर OAuth client का fallback के तौर पर authorization server की list के सभी scopes माँगना | ऐसा `select_scopes=` callback दें जो आपकी ज़रूरत के scopes नाम से लौटाए (**[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)** देखें); 3.0 में callback को भी authorization server की list नहीं मिलेगी। अगर MCP server आपका है, तो इसके बजाय वहीं `scopes_supported` और `resource_server_url` set करें (**[Authorization](run/authorization.md#optional-scopes)** देखें)। |
+
+## Deprecated OAuth providers {#deprecated-oauth-providers}
+
+`OAuthClientProvider` और `mcp.client.auth` के बाकी providers deprecated हैं, और `mcp.client.oauth` इनकी जगह लेता है। ये अब भी काम करते हैं, और इस deprecation पर कोई warning नहीं आती। **[OAuthClientProvider से migrate करना](client/oauth-migration.md)** देखें।
 
 ## सारांश {#recap}
 
 * 2026-07-28 spec **roots**, server-initiated **sampling**, और protocol **logging** को deprecate करता है (तीनों [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)), **progress** को server-से-client तक सीमित करता है, और **`ping`** को हटा देता है।
 * replacement वाला column आपको आगे का रास्ता दिखाता है: sampling और roots के लिए **[Multi-round-trip requests](handlers/multi-round-trip.md)**, logging के लिए **[Logging](handlers/logging.md)**, progress के लिए **[Progress](handlers/progress.md)**। `ping` को कुछ भी नहीं चाहिए।
-* Deprecated होना बस सलाह भर है: wire में कोई बदलाव नहीं, 2026 से पहले के sessions पर सब कुछ काम करता रहता है, और आपको साफ़ दिखने वाली `MCPDeprecationWarning` मिलती है (यह `UserWarning` है, इसलिए default रूप से चालू है)।
+* deprecated होना बस सलाह भर है: wire में कोई बदलाव नहीं, 2026 से पहले के sessions पर सब कुछ काम करता रहता है, और आपको साफ़ दिखने वाली `MCPDeprecationWarning` मिलती है (यह `UserWarning` है, इसलिए default रूप से चालू है)।
 * sampling और roots को इसके अलावा back-channel चाहिए जो 2026-07-28 session के पास नहीं है। modern connection पर ये warn करते हैं और फिर raise करते हैं।
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` पूरी category को चुप कराता है; pytest में `"error::mcp.MCPDeprecationWarning"` इसे test failure में बदल देता है।
-* [SDK-level deprecations](#deprecated-sdk-helpers) पर भी यही नियम लागू है: अभी ये warn करते हैं, और 3.0 पुराना रूप हटा देता है।
+* [deprecated SDK helpers](#deprecated-sdk-helpers) पर भी यही नियम लागू है: अभी ये warn करते हैं, और 3.0 पुराना रूप हटा देता है।
 * नया code इनमें से किसी पर भी नहीं बनना चाहिए।
 
-इन docs का बाकी हर page मौजूदा API सिखाता है।
+इन docs का बाकी हर page मौजूदा API सिखाता है, जब तक उसमें कुछ और न कहा गया हो।

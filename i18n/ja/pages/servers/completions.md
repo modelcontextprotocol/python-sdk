@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # 補完 {#completions}
@@ -39,7 +39,7 @@ translation:
 * 戻り値は `Completion(values=[...])`、または提示するものがないときは `None` です。
 
 !!! tip
-    `argument.value` はユーザーが入力したプレフィックスです。SDK はフィルタリングを**しません**。`values` に入れたものがそのまま UI に表示されます。`startswith` は自分で書きます。
+    `argument.value` はユーザーが入力したプレフィックスです。SDK はフィルタリングを**しません**。`startswith` は自分で書きます。
 
 ### 試してみる {#try-it}
 
@@ -107,8 +107,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 `context_arguments=` を外すと、同じ呼び出しが `[]` を返します。ハンドラーは、オーナーがわかるまでどのリポジトリを提示すべきか知りようがありません。
 
-!!! info
-    `Completion` は `total=` と `has_more=` も受け取ります。`values` がより長いリストの一部であるときに設定すると、UI が「ほか 200 件」のように表示できます。ほとんどのハンドラーには必要ありません。
+## 長いリスト {#long-lists}
+
+1 つのレスポンスに入る値は最大 **100 件**なので、よく一致する候補から順に並べてください。300 件を返すと、SDK は最初の 100 件に `total=300` と `has_more=True` を付けて送ります。これで UI は「ほか 200 件」のように表示できます。
+
+クエリの `LIMIT` などを使って自分でリストを短くする場合は、`Completion` に `has_more=True` を設定し、総数がわかっていれば `total=` も設定してください。
 
 ## まとめ {#recap}
 

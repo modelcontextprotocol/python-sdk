@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b50152f05c81e786, b302059b22fb7cb4, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
+  sections: [b50152f05c81e786, e84df0575231038e, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
   tool: 1
 ---
 # Context {#the-context}
@@ -19,7 +19,7 @@ tool के arguments model से आते हैं। बाकी सब �
 
 * SDK हर request के लिए नया `Context` बनाता है और उसे pass करता है।
 * parameter का **नाम मायने नहीं रखता**। `ctx`, `context`, `c`: SDK इसे annotation से पहचानता है।
-* resources और prompts भी इसी तरह एक declare कर सकते हैं।
+* resources और prompts भी इसी तरह यह parameter declare कर सकते हैं।
 * `ctx.request_id` उस request की id है जिसे आपका function अभी serve कर रहा है।
 
 !!! info
@@ -35,10 +35,9 @@ tool के arguments model से आते हैं। बाकी सब �
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"}
+    "query": {"type": "string"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -58,7 +57,7 @@ uv run mcp dev server.py
 [request 3] Found 3 books matching 'dune'.
 ```
 
-संख्या वही है जो यह request संयोग से थी। tool को दोबारा call करें और यह बदल जाती है: हर request को अपना `Context` मिलता है।
+संख्या बस यह बताती है कि यह कौन-सी request थी। tool को दोबारा call करें और यह बदल जाती है: हर request को अपना `Context` मिलता है।
 
 ## यह आपको क्या देता है {#what-it-gives-you}
 

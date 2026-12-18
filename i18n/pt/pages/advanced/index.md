@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [348f8697c6b12cd0]
+  sections: [04e68739373f6079]
   tool: 1
 ---
 # Avançado {#advanced}
@@ -16,8 +16,10 @@ do `MCPServer` atrapalha:
   *só* consegue fazer no `Server` de baixo nível.
 * **[Parâmetros de cabeçalho](header-parameters.md)**: permitem que um gateway roteie uma chamada de ferramenta com base em um
   dos argumentos dela.
-* **[Extensões](extensions.md)** e **[MCP Apps](apps.md)**: a superfície de
-  extensão do protocolo. Componha pacotes de extensão em um servidor ou escreva os seus.
+* **[Usando extensões](extensions.md)**: ative funcionalidades opcionais como **[MCP Apps](apps.md)**
+  e **[Skills](skills.md)**.
+* **[Escrevendo uma extensão](writing-extensions.md)**: adicione sua própria funcionalidade ao MCP.
+  **[Pontos de extensão](extension-points.md)** lista as APIs que as extensões usam.
 
 Algumas coisas que você poderia, com razão, procurar aqui ficam onde você de fato
 as usaria:

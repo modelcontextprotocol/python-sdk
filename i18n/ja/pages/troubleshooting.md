@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, 170514ce901c4139, 17d61fad0a50d62b, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, 6392596bd6df54f0, 41126fa9c4fe432f, 480b6d7897e30ab4, d83bb682e708dde0, ebbed3449c499db4, 525cdf1755e29d4c, 30fd31be74169d9a, d2e88333d4f7841f, c2dc3b1007d2e987, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cdc6d86a4dae8a34]
+  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
   tool: 1
 ---
 # トラブルシューティング {#troubleshooting}
@@ -25,7 +25,7 @@ uv run mcp run server.py --transport streamable-http
 
 これは MCP のエラーではありません。anyio のノイズであり、本当のエラーは貼り付けたトレースバックの**最後の行**にあります。
 
-`Client.__aenter__` はタスクグループを開始します。anyio はタスクグループから抜けていくものをすべて `ExceptionGroup` に包むので、`async with Client(...)` ブロックから抜け出した例外は、種類を問わず「すべて」この形で届きます。
+`Client.__aenter__` はタスクグループを開始します。anyio はタスクグループから抜けていくものをすべて `ExceptionGroup` に包むので、`async with Client(...)` ブロックから抜け出した例外は、[`OAuthError`](client/oauth.md#handling-errors) を除いて「すべて」この形で届きます。
 
 ```python
 async def main() -> None:
@@ -84,6 +84,46 @@ async def main() -> None:
 ```
 
 `__aexit__` が切断です。だからこそ、呼び忘れる `client.close()` というものが存在しません。**[テスト](get-started/testing.md)** は、まさにこのパターンの上に組み立てられています。
+
+## `RuntimeError: Attempted to exit cancel scope in a different task than it was entered in` {#runtimeerror-attempted-to-exit-cancel-scope-in-a-different-task-than-it-was-entered-in}
+
+あるタスクが開いた `Client` を、別のタスクが閉じました。あるいは、閉じないままだったので、Python が代わりに後片付けをしようとしました。
+
+開いている `Client` は anyio のタスクグループを保持しており、これには 2 つの規則が伴います。クライアントを「呼び出す」ことはどのタスクからでもできますが、**閉じるのは開いたタスクでなければなりません**。また、複数のクライアントを開いたタスクは、**開いたときと逆の順序で**閉じます。この 2 つ目の規則を破ると、次のエラーが出ます。
+
+```text
+RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope
+```
+
+同じ規則は、`ClientSession` にも、`stdio_client` などのトランスポートにも当てはまります。
+
+よくある原因は、`AsyncExitStack` や `__aenter__()` を使って自作した `connect()` と `close()` のペアです。`connect()` を `asyncio.gather()` 経由で実行したり、`close()` とは別の Web リクエストで実行したりすると、タスクが 2 つに分かれます。
+
+このペアを、クライアントを使うコードを囲む 1 つの `async with` に置き換えてください。Web アプリなら、その場所はライフスパンです。
+
+```python
+async def main() -> None:
+    url = "http://localhost:8000/mcp"
+    async with Client(url) as first, Client(url) as second:
+        await first.call_tool("forecast", {"city": "London"})
+        await second.call_tool("forecast", {"city": "Cairo"})
+```
+
+クライアントを個別に開いたり閉じたりする必要がある場合は、それぞれに専用のタスクを用意してください。
+
+```python title="client.py" hl_lines="14-17 31-32 35"
+--8<-- "docs_src/troubleshooting/tutorial009.py"
+```
+
+* `tg.start()` はクライアントが接続した時点で戻り、接続できなければ例外を送出します。
+* イベントをセットすると、それを合図に `keep_open` がクライアントを閉じます。どのタスクからでも、どの順序でもセットできます。
+* `except` は、接続が 1 つ切れたときに他のクライアントまでキャンセルされるのを防ぎます。
+* タスクグループはすべてのクライアントが閉じるのを待つので、抜ける前にすべてのイベントをセットしてください。
+
+!!! warning
+    長く使い続けるクライアントは、サーバーが復帰した後も `MCPError: Connection closed` から回復しません。呼び出している場所でこの例外を捕まえ、新しい `Client` を開いてください。
+
+    クライアントを開いたままにしておきたい場合は、**[ネットワークエラー](client/index.md#network-errors)** を参照してください。
 
 ## `Error executing tool <name>: <message>`、`Error executing tool <name>`、`Unknown tool: <name>` {#error-executing-tool-name-message-error-executing-tool-name-and-unknown-tool-name}
 
@@ -145,6 +185,8 @@ WARNING mcp.server.mcpserver.tools.tool_manager: Tool already exists: forecast
 
 `tools/list` が報告する `forecast` は 1 つで、それは `forecast_today` のほうです。どちらかの名前を変えてください。`MCPServer(..., warn_on_duplicate_tools=False)` は結果を変えずに警告だけを黙らせるので、有効のままにしておいてください。リソースとプロンプトにも同じ規則と同じログ行があります（`Resource already exists:`、`Prompt already exists:`）。
 
+リソーステンプレートだけは別です。勝つのは**最後の**登録で、ログ行は `Resource template already exists, replacing it:` です。
+
 ## ホストに表示されるツールが 0 個 {#my-host-lists-zero-tools}
 
 これにはエラー文字列がありません。だからこそ検索しにくいのです。SDK が登録済みのツールを `tools/list` から落とすことはないので、外側に向かって確認していきます。
@@ -181,7 +223,7 @@ mcp.shared.exceptions.MCPError: Server returned an error response
 サーバーが実際に送った言葉、`421` と `Invalid Host header` は、手元には届きません。421 のボディには `Content-Type: application/json` がないので、クライアントはそれをパースできないのです。それらは**サーバーのログ**にあります。次に見るべき場所はそこです。
 
 ```text
-WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
+WARNING mcp.server.transport_security: Invalid Host header: 'mcp.example.com'
 ```
 
 直し方は `transport_security=` です。実際に提供するホスト名を許可リストに入れてください。
@@ -197,7 +239,7 @@ WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
 
 ## `421 Misdirected Request` / `Invalid Host header` {#421-misdirected-request-invalid-host-header}
 
-これは `Server returned an error response` を、python の `Client` 「以外」のもの、つまり curl、ブラウザーのネットワークタブ、リバースプロキシのアクセスログ、あるいは別の SDK から見たものです。
+これは `Server returned an error response` を、python の `Client`「以外」から見たものです。curl、ブラウザーのネットワークタブ、リバースプロキシのアクセスログ、別の SDK などが該当します。
 
 ```bash
 curl -i https://mcp.example.com/mcp \
@@ -216,7 +258,7 @@ Invalid Host header
 
 直し方は `Server returned an error response` で示したのと同じ `transport_security=TransportSecuritySettings(allowed_hosts=[...], allowed_origins=[...])` です。境界的な挙動を 2 つ挙げておきます。
 
-* `allowed_hosts` の項目は完全一致の文字列です。`"mcp.example.com"` はポートなしの `Host` ヘッダーに一致し、`"mcp.example.com:*"` は明示的なポートが付いたものすべてに一致します。両方を列挙してください。
+* `allowed_hosts` の項目は、大文字と小文字の違いを除いて完全に一致する必要があります。`"mcp.example.com"` はポートなしの `Host` ヘッダーに一致し、`"mcp.example.com:*"` は明示的なポートが付いたものすべてに一致します。両方を列挙してください。
 * ボディが `Invalid Origin header` の `403` は、`Origin` ヘッダーに対する兄弟分のチェックです。発動するのはブラウザーに対してだけで（`Origin` を送るものは他にありません）、その許可リストが `allowed_origins=` です。
 
 チェックを無効にするのが正直な設定になるのはいつか、という点も含め、詳しくは **[デプロイとスケール](run/deploy.md)** を参照してください。
@@ -257,7 +299,7 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 * `StreamableHTTPSessionManager .run() can only be called once per instance. Create a new instance if you need to run again.` マネージャーは使い切りです。同じアプリのライフスパンに 2 回入ると、これに当たります。
 * `mcp.session_manager` が存在するのは `streamable_http_app()` が呼ばれた**後**だけです。先にルートを組み立て、マネージャーにはライフスパンの中でだけ触れてください。
 
-## `MCPError: Session not found` {#mcperror-session-not-found}
+## `SessionNotFoundError: Session not found` {#sessionnotfounderror-session-not-found}
 
 クライアントが送った `Mcp-Session-Id` をサーバーが認識していません。サーバーが**再起動した**（または別のインスタンスにルーティングされた）か、`session_idle_timeout`（デフォルトで 30 分）の間に進行中のものが何もなく、セッションが**期限切れになった**かのどちらかです。[セッションの寿命と上限](run/legacy-clients.md#session-lifetime-and-limits)を参照してください。セッションは、その 1 つのプロセスのメモリの中にあります。
 
@@ -267,11 +309,21 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 {"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Session not found"}}
 ```
 
-直し方は再接続です。`async with Client(...)` ブロックを抜けて新しいブロックに入れば、新しいセッションがネゴシエートされます。長く生きるクライアントであれば、呼び出しの周りで `MCPError` を捕まえ、死んだセッションの中でリトライするのではなく、このメッセージを見たら再接続することになります。
+直し方は再接続です。`async with Client(...)` ブロックを抜けて新しいブロックに入れば、新しいセッションがネゴシエートされます。長く使い続けるクライアントであれば、呼び出しの周りで `SessionNotFoundError`（`mcp` からインポートします）を捕まえ、無効になったセッションの中でリトライするのではなく再接続してください。
+
+メッセージはサーバーの `404` レスポンスのボディによって変わるので、`SessionNotFoundError: Session terminated` と表示されることもあります。
 
 再起動「なしで」、かつクライアントがそれほど長く静かだったわけでもないのにこれが起きるなら、スティッキーセッションなしで複数のワーカーを動かしています。ワーカーごとに独自のセッションテーブルを持つので、間違ったワーカーにルーティングされたリクエストはここに行き着きます。この話とその 2 つの直し方（スティッキールーティング、または `stateless_http=True`）は、**[デプロイとスケール](run/deploy.md)** と **[レガシークライアントへの提供](run/legacy-clients.md)** が担当しています。
 
 サーバー運用者向けには、対応するログ行は `Rejected request with unknown or expired session ID: <id>` です。`INFO` で記録されるので、通常の `WARNING` のしきい値では見えません。デプロイ直後にまとまって出るのは正常です。接続中のクライアントがすべて再接続しているのです。セッションが期限切れになった場合は、その行の前に `Session <id> idle timeout` が同じく `INFO` で出ます。
+
+## `MCPError: Received request before initialization was complete` {#mcperror-received-request-before-initialization-was-complete}
+
+クライアントが、`initialize` ハンドシェイクの前にリクエストを送りました。
+
+`ClientSession` を直接使っている場合は、先に `await session.initialize()` を呼んでください。または、接続の準備を代わりに済ませてくれる `Client` を使ってください。
+
+サーバーの**再起動**後に起き始めたのなら、おそらく SSE クライアントがハンドシェイクをやり直さずにストリームを開き直しています。SSE のストリームはそれぞれが新しいセッションなので、クライアントをいったん切断して接続し直してください。
 
 ## `MCPError: Method not found` {#mcperror-method-not-found}
 
@@ -299,7 +351,7 @@ Weather サーバーの代わりにこれを提供し、`elicitation_callback` �
 }
 ```
 
-`Client(...)` に `elicitation_callback=` を渡してください。コールバックの登録「が」ケイパビリティの宣言です。2 つ目のスイッチはありません。
+`Client(...)` に `elicitation_callback=` を渡してください。コールバックの登録そのものがケイパビリティの宣言です。`elicitation_capabilities=` で URL モードだけを宣言している場合を除き、この宣言にはフォームモードが含まれます。
 
 ```python
 async def main() -> None:
@@ -317,6 +369,12 @@ async def main() -> None:
 `Client did not declare the form elicitation capability ...` と同じ欠落を、最初の時点でチェックしない経路が綴ったものです。サーバーはエリシテーションへの回答を必要としたのに、接続中のクライアントは `elicitation_callback` を登録していませんでした。
 
 これを目にするのは、レガシー接続での `ctx.elicit()` からです。また、どの接続であっても、返されたマルチラウンドトリップ（multi-round-trip）の質問（**[マルチラウンドトリップリクエスト](handlers/multi-round-trip.md)**）が、それに答えるコールバックのないクライアントに届いた場合にも目にします。直し方はまったく同じで、`Client(...)` に `elicitation_callback=` を渡してください。「ユーザーに尋ねなかった」ことをツールが `decline` として受け取る形はありません。尋ねられないクライアントは失敗した呼び出しなので、それを前提にツールを設計してください。
+
+## `MCPError: Elicitation mode 'url' not supported` {#mcperror-elicitation-mode-url-not-supported}
+
+クライアントが `elicitation_capabilities=` で宣言していないモードで、サーバーがエリシテーションのリクエストを送りました。フォームモードの場合、メッセージは `MCPError: Elicitation mode 'form' not supported` です。
+
+コールバックが両方のモードを処理できるなら、この引数を削除してください。この引数が何を宣言するかは **[クライアントのコールバック](client/callbacks.md#declare-only-one-elicitation-mode)** で説明しています。
 
 ## `MCPError: Cannot send 'elicitation/create': this transport context has no back-channel for server-initiated requests.` {#mcperror-cannot-send-elicitationcreate-this-transport-context-has-no-back-channel-for-server-initiated-requests}
 
@@ -417,9 +475,10 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 * `ExceptionGroup: unhandled errors in a TaskGroup` がエラーであることは決してありません。**最後の行**を読んでください。`async with Client(...)` ブロックの「内側」で `MCPError` を捕まえれば、包まれること自体を完全に避けられます。
 * `call_tool` は、ツールが失敗しても例外を送出しません。`Error executing tool ...` と `Unknown tool: ...` は結果です。`result.is_error` を確認してください。ツール名の後にメッセージがなければクラッシュしたという意味で、トレースバックはサーバーログにあります。
 * `Client must be used within an async context manager` -> `async with` を使ってください。`Use @tool() instead of @tool` -> 括弧を付けてください。
+* `Attempted to exit cancel scope in a different task` -> 各 `Client` は、それを開いたタスクの中で、開いたときと逆の順序で閉じてください。
 * `has an invalid x-mcp-header annotation` -> マークできるのは `str`、`int`、`bool` の引数だけです。
 * サーバーログの `Tool already exists:` は、同名の 2 つのツールが 1 つに潰れた唯一の合図です。
-* 1 つの 421、3 つの綴り：`Server returned an error response`（python の `Client`）、`421 Misdirected Request` / `Invalid Host header`（それ以外すべて）、`Invalid Host header: <host>`（サーバーログ）。直し方：`transport_security=TransportSecuritySettings(allowed_hosts=[...])`。
+* 1 つの 421、3 つの綴り：`Server returned an error response`（python の `Client`）、`421 Misdirected Request` / `Invalid Host header`（それ以外すべて）、`Invalid Host header: '<host>'`（サーバーログ）。直し方：`transport_security=TransportSecuritySettings(allowed_hosts=[...])`。
 * `Task group is not initialized` -> マウントされたアプリで、ホストのライフスパンが `mcp.session_manager.run()` に入っていません。
 * `Session not found` -> サーバーが再起動したか、セッションが期限切れになりました（`session_idle_timeout`）。再接続してください。
 * `Cannot send 'elicitation/create': ... no back-channel ...` -> `ctx.elicit()` にはサーバーからクライアントへのチャネルが必要です。`2026-07-28` の接続にはそれが決してなく、`stateless_http=True` はレガシーのチャネルを奪い、`json_response=True` はリクエストスコープのチャネルを奪います。リゾルバーを使ってください（レガシークライアントには、チャネルを保持するサーバーも必要です）。隣の `Method not found` は、相手側のプロトコルリビジョンにないメソッドへのリクエストです。

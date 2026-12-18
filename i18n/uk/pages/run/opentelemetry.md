@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -80,22 +80,24 @@ uv add opentelemetry-sdk opentelemetry-exporter-otlp
 SDK, спан сервера просто стає дочірнім до того спана, який уже є поточним на сервері, замість
 того щоб починати нове осиротіле трасування.
 
+Невдалий виклик інструмента видно з обох боків. Коли результат містить `is_error=True`, і спан клієнта,
+і спан сервера отримують статус помилки, а `error.type` набуває значення `"tool_error"`.
+
 ## Вимкнення {#turning-it-off}
 
 Трасування — це middleware, перше у списку вашого сервера. Якщо справді потрібен сервер, що
 не генерує жодних спанів, приберіть його:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    Цей імпорт починається з підкреслення, і це навмисно. Клас попередній, так само як
-    попереднім є [`Server.middleware`](../advanced/middleware.md), тож варто очікувати, що шлях імпорту
+    Цей рядок видаляє будь-який шар middleware, що стоїть першим, тож виконайте його один раз, одразу
+    після створення сервера. Повторне виконання без попередження видалить шар, який
+    [захищає `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    [Список middleware](../advanced/middleware.md) ще не остаточний, тож варто очікувати, що він
     зміниться. Це майже ніколи не потрібно: без встановленого експортера спани безкоштовні, тому
     звична відповідь — залишити їх увімкненими й не встановлювати експортер.
 

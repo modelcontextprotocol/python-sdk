@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # 补全 {#completions}
@@ -39,7 +39,7 @@ translation:
 * 返回一个 `Completion(values=[...])`；没有可提供的建议时返回 `None`。
 
 !!! tip
-    `argument.value` 是用户已输入的前缀。SDK **不会**替你过滤：放进 `values` 的是什么，UI 显示的就是什么。`startswith` 得你自己写。
+    `argument.value` 是用户已输入的前缀。SDK **不会**替你过滤。`startswith` 得你自己写。
 
 ### 试一试 {#try-it}
 
@@ -107,8 +107,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 去掉 `context_arguments=`，同样的调用会返回 `[]`。不知道 owner，处理函数就无从知道该提供哪些仓库。
 
-!!! info
-    `Completion` 还接受 `total=` 和 `has_more=`。当 `values` 只是更长列表中的一段时设置它们，这样 UI 就能显示“另有 200 项”。大多数处理函数用不到它们。
+## 长列表 {#long-lists}
+
+一个响应最多包含 **100 个值**，所以要把最匹配的放在前面。如果返回 300 个，SDK 会发送前 100 个，并带上 `total=300` 和 `has_more=True`，这样 UI 就能显示“另有 200 项”。
+
+如果是你自己截短了列表，比如在查询里用了 `LIMIT`，就在 `Completion` 上设置 `has_more=True`；知道总数的话，再设置 `total=`。
 
 ## 回顾 {#recap}
 

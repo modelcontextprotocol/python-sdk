@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 9fd2357154a5b7e7, 9adc400e8c88e854, 318893ad8e2e9924, 6b63ab96b34476c0]
+  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 17ccf3dcf2e8574d, 2d59658a4d32e47c, 318893ad8e2e9924, 6b63ab96b34476c0]
   tool: 1
 ---
 # 執行伺服器 {#running-your-server}
@@ -69,6 +69,7 @@ Inspector 做的事和真正的主機一模一樣：把 `server.py` 當成子處
 * `host` / `port`：在哪裡監聽。預設為 `127.0.0.1` 和 `8000`。
 * `streamable_http_path`：MCP 端點的位置。預設為 `/mcp`。
 * `json_response=True`：每個 POST 都用單一 JSON 本體回應，而不是 SSE 串流。那個本體只裝得下回應本身，別的都沒有，所以在請求中途回頭呼叫用戶端的工具（`ctx.elicit()`、取樣（sampling））在這一段會引發 `NoBackChannelError`，而綁在進行中呼叫上的通知（`ctx.report_progress()` 的進度、每次呼叫的記錄訊息）會被丟棄；獨立的 `GET` 串流仍會承載不相關的那些。
+* `json_cancel_on_disconnect=True`：搭配 `json_response=True` 使用，會在 `2026-07-28` 用戶端中斷連線時取消處理函式，和預設的 SSE 模式一樣。請見 **[取消](../handlers/cancellation.md)**。
 * `stateless_http=True`：每個請求一個全新的傳輸，不追蹤工作階段（session）。
 * `max_request_body_size`：可接受的最大請求本體，以位元組計。預設為 4 MiB；更大的請求在解析或建立工作階段之前就會收到 HTTP 413。只有在合法的 MCP 訊息超過這個大小時才調高它。
 * `session_idle_timeout`：舊版工作階段在沒有任何進行中的請求時可以閒置的秒數，超過後伺服器就把它關掉。預設為 1800。`None` 會停用它。請見 [工作階段存留時間與限制](legacy-clients.md#session-lifetime-and-limits)。
@@ -76,7 +77,7 @@ Inspector 做的事和真正的主機一模一樣：把 `server.py` 當成子處
 * `event_store`、`retry_interval`、`transport_security`：可續傳性與 DNS 重新綁定防護。這些可以先放著，等到部署到 localhost 以外的地方再說；`transport_security` 在 **[部署與擴展](deploy.md)** 有說明。
 
 !!! warning
-    傳輸選項是給 `run()` 的，**不是**給 `MCPServer(...)`。建構子描述伺服器**是什麼**：名稱、版本、說明文字（instructions）。`run()` 描述它怎麼被提供服務。弄反了，Python 在 MCP 根本還沒介入之前就會回你：
+    傳輸選項是給 `run()` 的，**不是**給 `MCPServer(...)`。建構子描述伺服器**是什麼**：名稱、版本、說明文字（instructions）。`run()` 描述的則是如何提供服務。弄反了，Python 在 MCP 根本還沒介入之前就會回你：
 
     ```text
     TypeError: MCPServer.__init__() got an unexpected keyword argument 'port'
@@ -92,7 +93,7 @@ Inspector 做的事和真正的主機一模一樣：把 `server.py` 當成子處
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level`：在建構 `MCPServer(...)` 的當下就交給 `logging.basicConfig()`。那會設定 **root** logger，所以也會設定你自己 logger 的層級，不只是 SDK 的。預設為 `"INFO"`。
+* `log_level`：在建構 `MCPServer(...)` 的當下就交給 `logging.basicConfig()`。那會設定 **root** logger，所以也會設定你自己 logger 的層級，不只是 SDK 的。預設為 `"INFO"`。想自己設定記錄，就傳入 `None`（請見 **[記錄](../handlers/logging.md#the-level)**）。
 * `debug`：轉交給 HTTP 傳輸建立的 Starlette 應用程式。預設為 `False`。
 
 兩者都會落在 `mcp.settings` 上，執行時可以讀回來。

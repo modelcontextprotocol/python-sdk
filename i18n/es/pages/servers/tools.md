@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [e4cc390d56573409, f30cf8103a6e918c, 2c97b9f888398951, 048e5471dfa71aea, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, f6c0e02e6ea5a363]
+  sections: [e4cc390d56573409, 3fb34eb6fbce3498, 5f8d88741a00eb87, 242375a4fc78c87c, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, 188ad90c428ffdbf, 0207f9fc58feb7e3]
   tool: 1
 ---
 # Herramientas {#tools}
@@ -29,15 +29,14 @@ A partir de esas anotaciones de tipo, el SDK genera un JSON Schema y lo envía a
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"type": "integer"}
   },
-  "required": ["query", "limit"],
-  "title": "search_booksArguments"
+  "required": ["query", "limit"]
 }
 ```
 
-Ambos argumentos están en `required` porque ninguno tiene valor por defecto. Lo arreglarás en un momento. (Las claves `title` son artefactos de Pydantic; las propiedades, sus tipos y `required` son el contrato.)
+Ambos argumentos están en `required` porque ninguno tiene valor por defecto. Lo arreglarás en un momento. No hay claves `title`: el SDK quita los títulos que genera Pydantic, porque solo repiten los nombres de la clase y de los campos. Si defines tu propio título con `Field(title=...)`, se conserva.
 
 Tampoco hay una clave `$schema`: MCP trata un esquema que no la tiene como **JSON Schema 2020-12**, que es lo que genera Pydantic, así que no hay nada que elegir hasta que escribas esquemas a mano en el **[Server de bajo nivel](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)**.
 
@@ -84,11 +83,10 @@ El esquema lo refleja:
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -124,6 +122,18 @@ Tres cosas nuevas, todas en los parámetros:
 !!! info
     Si has usado FastAPI o Pydantic, ya sabes todo esto. Es el mismo `Field`,
     el mismo `Annotated`, la misma validación. No hay nada específico de MCP que aprender aquí.
+
+### Renombrar un argumento {#renaming-an-argument}
+
+A veces quieres ponerle a un argumento un nombre que Python no permite, como `from`. Dale un `alias` al parámetro:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+El esquema dice `from`, el modelo envía `from` y tu función lo recibe como `from_`.
+
+Si envuelves la función en un decorador que reenvía `**kwargs`, escribe `Field(validation_alias="from")` en su lugar. Con `alias`, el decorador recibe `from`, que tu función no puede aceptar.
 
 ## Un modelo como parámetro {#a-model-as-a-parameter}
 
@@ -167,6 +177,22 @@ Un cliente bien hecho las usa para decidir cosas como *"¿tengo que preguntarle 
     `@mcp.tool()` también acepta `name=` y `description=` si no quieres derivarlos
     del nombre de la función y del docstring. La mayoría de las veces sí quieres.
 
+## Instrucciones del servidor {#server-instructions}
+
+Un docstring describe una sola herramienta. Para decirle al modelo cómo funcionan tus herramientas **en conjunto**, pásale `instructions` al servidor:
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+El cliente recibe esa cadena al conectarse, como `client.instructions`. Luego, el **host** (la aplicación con la que habla el usuario) puede dársela al modelo, normalmente en el prompt del sistema.
+
+Usa `instructions` para las pautas que abarcan varias herramientas: a cuál llamar primero, cuándo elegir una en lugar de otra, un límite que todas comparten. Sé breve y no repitas los docstrings.
+
+!!! warning
+    Las instrucciones son recomendaciones. Un host puede omitirlas, un modelo puede ignorarlas y nada impide
+    que un cliente llame primero a `reserve_book`. Para hacer cumplir una regla, compruébala en la herramienta.
+
 ## Resumen {#recap}
 
 * `@mcp.tool()` sobre una función la convierte en herramienta. El nombre sale de la función, la descripción del docstring.
@@ -175,5 +201,6 @@ Un cliente bien hecho las usa para decidir cosas como *"¿tengo que preguntarle 
 * Un parámetro que es un modelo de Pydantic es la forma de recibir un "cuerpo" estructurado.
 * Los argumentos incorrectos se rechazan por ti, con un error que el modelo puede leer y del que puede recuperarse.
 * `async def` para E/S, `def` normal para todo lo demás.
+* `instructions=` en el servidor le dice al modelo cómo funcionan tus herramientas en conjunto.
 
 **[Salida estructurada](structured-output.md)** es lo que le ocurre al valor que devuelves con `return`.

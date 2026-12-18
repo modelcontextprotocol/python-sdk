@@ -1,19 +1,23 @@
 ---
 translation:
-  sections: [c6899d3892bd9fa0, 79372cff3cc48a88, c2dae1ebe2ebd543, 13175843d3588af4, df06056fb16b3846, 758f06399b513c1f, a05d7278487d610b]
+  sections: [816faf914657884c, e9cdafe473ce700f, a9fc800843674cd8, 9ce6dad829b7c640, 13175843d3588af4, 252e717889ee2f9c, 1ca0a92153792d95, 758f06399b513c1f, 501acfa2aaf4e2ed]
   tool: 1
 ---
-# OAuth clients {#oauth-clients}
+# OAuthClientProvider {#oauthclientprovider}
+
+!!! warning "Deprecated"
+    इस page के providers deprecated हैं, लेकिन अब भी काम करते हैं। नए code के लिए **[OAuth](oauth.md)** देखें।
+    मौजूदा code update करने के लिए **[OAuthClientProvider से migrate करना](oauth-migration.md)** देखें।
 
 कुछ MCP servers सुरक्षित होते हैं। उन्हें बिना token के request भेजें तो जवाब `401 Unauthorized` आता है।
 
-token पाने का तरीका **`OAuthClientProvider`** है। यह कोई MCP object है ही नहीं। यह `httpx2.Auth` है, "हर request के साथ कुछ करो" वाला httpx2 का standard hook। इसे `httpx2.AsyncClient` पर लगाएँ, वह client Streamable HTTP transport को दें, और इसके बारे में सोचना बंद कर दें।
+token पाने का एक तरीका **`OAuthClientProvider`** है। यह कोई MCP object है ही नहीं। यह `httpx2.Auth` है, "हर request के साथ कुछ करने" वाला httpx2 का standard hook। इसे `httpx2.AsyncClient` पर लगाएँ, वह client Streamable HTTP transport को दें, और इसके बारे में सोचना बंद कर दें।
 
 यह page client वाला हिस्सा है। अपने server से token की माँग करवाना **[Authorization](../run/authorization.md)** में है।
 
 ## Provider {#the-provider}
 
-```python title="client.py" hl_lines="44-54"
+```python title="client.py" hl_lines="44-53"
 --8<-- "docs_src/oauth_clients/tutorial001.py"
 ```
 
@@ -30,7 +34,7 @@ file में और कहीं OAuth का ज़िक्र नहीं 
 
 `OAuthClientMetadata` असली [RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591) registration document है, Pydantic model के रूप में।
 
-आप तीन fields भरते हैं। बाकी defaults भर देते हैं: `grant_types` पहले से `["authorization_code", "refresh_token"]` है और `response_types` पहले से `["code"]` है, ठीक वही flow जो यह provider चलाता है।
+आप दो fields भरते हैं। बाकी defaults भर देते हैं: `grant_types` पहले से `["authorization_code", "refresh_token"]` है और `response_types` पहले से `["code"]` है, ठीक वही flow जो यह provider चलाता है।
 
 !!! check
     चूँकि यह Pydantic model है, यह **network पर एक भी byte जाने से पहले** validate करता है।
@@ -48,7 +52,7 @@ file में और कहीं OAuth का ज़िक्र नहीं 
 
 **`TokenStorage`** चार async methods वाला `Protocol` है। आपको किसी से inherit नहीं करना; methods लिख दें और कोई भी class token store बन जाती है:
 
-* `get_tokens` / `set_tokens` `OAuthToken` रखते हैं: access token, refresh token, expiry, scope।
+* `get_tokens` / `set_tokens` `OAuthToken` रखते हैं: access token, refresh token, expiry, scope, और यह कि उसे किसने किस client को जारी किया (`bound_issuer`, `bound_client_id`)। हर field store करें। अगर `get_tokens` ऐसा token लौटाता है जिसमें `bound_issuer` और `bound_client_id` नहीं हैं, तो provider उसे refresh नहीं करता, और उसके expire होने पर user को दोबारा sign in करना पड़ता है।
 * `get_client_info` / `set_client_info` वह `OAuthClientInformationFull` रखते हैं जो authorization server ने तब जारी किया था जब provider ने आपको register किया, आपके `client_id` समेत।
 
 ऊपर वाला in-memory version काम करता है। यह process के ख़त्म होते ही सब कुछ भूल भी जाता है, इसलिए अगला run पूरी प्रक्रिया फिर से दोहराता है। इसे किसी file या अपने platform के keyring में persist करें और अगला run चुपचाप चल जाता है।
@@ -75,9 +79,9 @@ authorization code flow को इंसान की ज़रूरत ठी�
 
 `main()` देखें। provider **httpx2 client** पर जाता है, httpx2 client `streamable_http_client(url, http_client=...)` में जाता है, और वह transport `Client` में जाता है।
 
-`streamable_http_client` में `auth=` keyword नहीं है। HTTP स्तर की हर चीज़ (auth, headers, timeouts, proxies) उस `httpx2.AsyncClient` पर होती है जो आप लाते हैं। यह layering **[Client transports](transports.md)** में है।
+`streamable_http_client` में `auth=` keyword नहीं है। HTTP स्तर की हर चीज़ (auth, headers, timeouts, proxies) उस `httpx2.AsyncClient` पर होती है जो आप लाते हैं। यह layering **[Client transports](transports.md)** में है। अगर सिर्फ़ auth set करना हो, तो `Client(url, auth=oauth)` खुद HTTP client बना देता है।
 
-## Provider आपके लिए क्या करता है {#what-the-provider-does-for-you}
+## provider आपके लिए क्या करता है {#what-the-provider-does-for-you}
 
 जब `Client` पहली बार request भेजता है, server `401` लौटाता है। provider कमान संभाल लेता है:
 
@@ -86,17 +90,41 @@ authorization code flow को इंसान की ज़रूरत ठी�
 3. **Authorization.** यह PKCE pair और `state` बनाता है, authorization URL तैयार करता है, आपके `redirect_handler` को await करता है, फिर code के लिए आपके `callback_handler` को await करता है।
 4. **Exchange.** यह code के बदले `OAuthToken` लेता है, उसे store करता है, और आपकी मूल request को `Authorization: Bearer ...` के साथ दोबारा भेजता है।
 
-उसके बाद यह शांत रहता है। tokens storage से आते हैं, expire हुआ access token refresh token से refresh हो जाता है, और सिर्फ़ तब जब इनमें से कुछ काम नहीं करता, यह flow फिर से चलाता है।
+उसके बाद यह शांत रहता है। tokens storage से आते हैं, expire हुआ access token refresh token से refresh हो जाता है, और सिर्फ़ तब जब इनमें से कुछ काम नहीं करता, यह flow फिर से चलाता है। client restart होने के बाद भी refresh काम करता है: जब MCP server किसी stored token को `401` के साथ ठुकरा देता है, तो provider discovery चलाता है, जाँचता है कि authorization server अब भी वही है जिसने token जारी किया था, और token refresh कर लेता है।
 
 इन सभी requests पर transport का एक नियम लागू होता है: जिस MCP request के अंदर ये चलती हैं उसी की तरह, ये किसी redirect को सिर्फ़ तभी follow करती हैं जब वह उसी origin पर रहे और method वही रखे (जैसे trailing-slash वाला 307/308), और किसी भी दूसरे redirect को ऐसे मानती हैं जैसे उस URL ने जवाब ही नहीं दिया।
 
-आपने इसमें से कुछ नहीं लिखा। दो keyword arguments बचते हैं (`client_metadata_url` और `validate_resource_url`), और इस file को दोनों में से किसी की ज़रूरत नहीं। `client_metadata_url` जानने लायक है; इसका अपना section नीचे है।
+इनके साथ उस MCP request का `User-Agent` भी जाता है। उससे कोई और header copy नहीं होता, क्योंकि authorization server कोई third party हो सकता है।
+
+आपने इसमें से कुछ नहीं लिखा। बाकी keyword arguments optional हैं। `select_scopes`, `client_metadata_url` और `generate_state`, तीनों का अपना-अपना section नीचे है।
 
 ### इसे आज़माएँ {#try-it}
 
 in-memory `Client(server)`, जिसे आपके tests इस्तेमाल करते हैं, यहाँ किसी काम का नहीं: इस flow का पूरा मतलब ही HTTP `401` है, और in-memory client व उसके server के बीच कोई HTTP होता ही नहीं।
 
 repository में live version मौजूद है। `examples/servers/simple-auth/` एक standalone authorization server और एक protected MCP server चलाता है; `examples/clients/simple-auth-client/` इसी page का client है, छोटी CLI में बढ़ा हुआ। उसकी README में दो commands हैं: servers शुरू करें, client को उनके सामने चलाएँ, और चारों चरण अपनी आँखों के सामने होते देखें।
+
+## scopes चुनना {#choosing-scopes}
+
+default रूप से MCP server तय करता है कि आप कौन से scopes माँगेंगे। provider वे scopes माँगता है जो `401` के `WWW-Authenticate` header में हैं, और वहाँ न हों तो server के Protected Resource Metadata में दिए गए सभी scopes। आपने जो भी `scope` configure किया हो, ये उसे overwrite कर देते हैं।
+
+खुद चुनने के लिए **`select_scopes`** दें:
+
+```python title="client.py" hl_lines="44-45 57"
+--8<-- "docs_src/oauth_clients/tutorial003.py"
+```
+
+इसे वे scopes मिलते हैं जो provider माँगने वाला है, और यह वे scopes लौटाता है जो आप चाहते हैं। अगर server `books:read`, `books:write` और `billing:admin` बताता है, तो यह client सिर्फ़ `books:read` के साथ register और sign in करता है। जो token या registration पहले से storage में है, उसके scopes वही रहते हैं।
+
+आप scopes जोड़ भी सकते हैं, या argument को अनदेखा करके कोई तय list लौटा सकते हैं। `offline_access` मौजूद हो तो उसे रहने दें: कुछ authorization servers इसके बिना refresh token जारी नहीं करते।
+
+जब server किसी request के जवाब में `403` भेजकर और scopes माँगता है, तो आपका function दोबारा चलता है। उन scopes को छोड़ दें तो request fail हो जाती है और provider अपना मौजूदा token बनाए रखता है।
+
+!!! warning
+    खाली list का मतलब "कोई access नहीं" नहीं होता। इससे `scope` भेजा ही नहीं जाता, और authorization
+    server अपने default scopes दे सकता है।
+
+अगर MCP server कोई scope नहीं बताता, तो provider fallback के तौर पर वे सभी scopes माँगता है जो **authorization server** बताता है। यह fallback **[deprecated](../deprecated.md#deprecated-sdk-helpers)** है, इसलिए ऐसे server के लिए तय list लौटाएँ।
 
 ## Client ID Metadata Documents {#client-id-metadata-documents}
 
@@ -106,13 +134,32 @@ SDK पहले से इसे समझता है: provider बनात�
 
 URL HTTPS होना चाहिए और उसका path root न हो; इसके अलावा कुछ भी construction पर `ValueError` है, किसी network गतिविधि से पहले। साथ आने वाला `examples/clients/simple-auth-client/` इसे `MCP_CLIENT_METADATA_URL` environment variable के रूप में लेता है।
 
+## आपका अपना `state` {#your-own-state}
+
+मान लें कि आपका app किताबों की कई दुकानों को एक ही redirect URI से sign in कराता है। जब कोई user वहाँ redirect होता है, तो आपको पता होना चाहिए कि कौन सी दुकान sign in कर रही है।
+
+authorization server `state` को बिना बदले वापस भेजता है, इसलिए आप उसमें दुकान की ID रख सकते हैं। इसके लिए **`generate_state`** दें:
+
+```python title="client.py" hl_lines="17-18 29"
+--8<-- "docs_src/oauth_clients/tutorial004.py"
+```
+
+provider हर sign-in पर आपका function call करता है। आपका redirect endpoint `state` से दुकान की ID पढ़ता है और `code`, `state` व `iss` उस दुकान के इंतज़ार कर रहे `callback_handler` को दे देता है। provider अब भी जाँचता है कि `state` ठीक वही है जो function ने लौटाया था।
+
+!!! warning
+    `state` ही CSRF से बचाव है, इसलिए ज़रूरी है कि इसका अंदाज़ा न लगाया जा सके और यह हर बार नया हो। इसमें हमेशा
+    कोई random हिस्सा रखें। यह URL में दिखता भी है, इसलिए इसमें secrets न रखें।
+
+    अपने redirect endpoint में जाँचें कि browser का session उसी दुकान का है जिसकी ID
+    `state` में है। वरना एक दुकान अपना authorization URL दूसरी को भेजकर उस दुकान का token पा सकती है।
+
 ## Machine to machine {#machine-to-machine}
 
 रात को चलने वाला job, CI का कोई step, कोई दूसरी service। न browser है, न "allow" पर click करने वाला कोई। यही **client credentials** grant है: आपके पास पहले से `client_id` और `client_secret` हैं, और token endpoint ही पूरा flow है।
 
 `ClientCredentialsOAuthProvider` वही `httpx2.Auth` है, बस इंसान के बिना:
 
-```python title="client.py" hl_lines="4 27-34"
+```python title="client.py" hl_lines="4 27-33"
 --8<-- "docs_src/oauth_clients/tutorial002.py"
 ```
 
@@ -120,8 +167,7 @@ URL HTTPS होना चाहिए और उसका path root न हो;
 
 * न `OAuthClientMetadata`, न handlers। आप `client_id` और `client_secret` देते हैं; provider उनके इर्द-गिर्द एक न्यूनतम `client_credentials` registration बनाता है और dynamic registration पूरी तरह छोड़ देता है।
 * `issuer` उस authorization server का नाम बताता है जिसने वे credentials जारी किए; वही `issuer` value इस्तेमाल करें जो उसका `/.well-known/oauth-authorization-server` document लौटाता है। discovery अब भी ऊपर बताए तरीके से चलती है, लेकिन token requests हमेशा सिर्फ़ **उसी** issuer के metadata से बनती हैं; अगर MCP server कहीं और इशारा करता है, तो flow इसके बजाय `OAuthFlowError` के साथ रुक जाता है। इसे छोड़ देना deprecated है और 3.0 में यह ज़रूरी हो जाएगा (**[Deprecated features](../deprecated.md#deprecated-sdk-helpers)** देखें); तब तक provider warning देता है और discovery को जो भी authorization server मिलता है, उसे इस्तेमाल करता है।
-* `scope` space से अलग की गई string है, OAuth का wire format।
-* आगे का सब कुछ बिल्कुल वही है: वही `TokenStorage`, वही `httpx2.AsyncClient(auth=...)`, वही `streamable_http_client`।
+* आगे का सब कुछ बिल्कुल वही है: वही `TokenStorage`, वही [`select_scopes`](#choosing-scopes), वही `httpx2.AsyncClient(auth=...)`, वही `streamable_http_client`।
 
 default रूप से secret token request पर HTTP Basic auth के रूप में जाता है (`client_secret_basic`)। उसे form body में डालने के लिए `token_endpoint_auth_method="client_secret_post"` दें। कुछ authorization servers दोनों में से सिर्फ़ एक ही स्वीकार करते हैं।
 
@@ -146,10 +192,12 @@ default रूप से secret token request पर HTTP Basic auth के र�
 ## सारांश {#recap}
 
 * `OAuthClientProvider` `httpx2.Auth` है। इसे `httpx2.AsyncClient` पर लगाएँ, उसे `streamable_http_client(url, http_client=...)` को दें, और `Client` को कभी पता नहीं चलता कि OAuth हुआ।
-* आप चार चीज़ें देते हैं: server URL, एक `OAuthClientMetadata`, एक `TokenStorage`, और redirect/callback handler की जोड़ी।
+* आप चार चीज़ें देते हैं: server URL, `OAuthClientMetadata`, `TokenStorage`, और redirect/callback handler की जोड़ी।
 * `TokenStorage` `Protocol` है: चार async methods, कोई base class नहीं। tokens के साथ-साथ `client_info` भी persist करें।
 * discovery, registration (dynamic, या **Client ID Metadata Document** के ज़रिए), PKCE, `state` और `iss` की जाँच, और token refresh provider का काम हैं, आपका नहीं।
+* अगर आप `select_scopes` नहीं देते, तो server तय करता है कि कौन से scopes माँगे जाएँ।
 * `ClientCredentialsOAuthProvider` बिना इंसान वाला version है: `client_id` + `client_secret`, न handlers, न browser।
+* `generate_state` आपका अपना data `state` में रखता है; यह तब काम आता है जब कई sign-ins एक ही redirect URI इस्तेमाल करते हैं।
 * हर OAuth failure `OAuthFlowError` है; `OAuthRegistrationError` और `OAuthTokenError` इसके subclasses हैं।
 
 इस handshake का दूसरा हिस्सा, अपने **server** से token की माँग करवाना, **[Authorization](../run/authorization.md)** में है।

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Ressources {#resources}
@@ -132,7 +132,10 @@ C’est à vous de déclarer `mime_type`, et sa valeur par défaut est `text/pla
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`) que vous enregistrez
     avec `mcp.add_resource(...)`.
 
-Un client peut aussi **s’abonner** à une ressource et être notifié lorsqu’elle change ; c’est la moitié de l’histoire côté client, et elle se trouve dans **[Le client](../client/index.md)**.
+    La classe `HttpResource` suppose que le contenu est du JSON. Déclarez donc le `mime_type`
+    (`image/png`, par exemple) lorsqu’elle récupère un fichier binaire.
+
+Un client peut aussi **s’abonner** à une ressource et être notifié lorsqu’elle change ; cette partie relève du client, et elle est décrite dans **[Le client](../client/index.md)**.
 
 ## Récapitulatif {#recap}
 

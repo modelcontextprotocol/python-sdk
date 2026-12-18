@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0dbb68d8b210177b, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # Що нового у v2 {#whats-new-in-v2}
@@ -26,7 +26,7 @@ from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
 mcp = MCPServer("Demo")  # v1: FastMCP("Demo")
 ```
 
-Для сервера, побудованого на декораторах, це водночас і більша частина перенесення. `@mcp.tool()`, `@mcp.resource()` і `@mcp.prompt()` приймають те саме, що й у v1 (`@mcp.resource()` додає один необов'язковий іменований аргумент `security=`), а вхідна схема, як і раніше, будується з анотацій типів. По краях: усе з `mcp.server.fastmcp.*` тепер живе в `mcp.server.mcpserver.*`, `ctx.fastmcp` став `ctx.mcp_server`, `get_context()` вилучено (натомість оголосіть параметр `ctx: Context`), а базовий клас винятків `FastMCPError` тепер `MCPServerError`. Таблиця імпортів — у **[Посібнику з міграції](migration.md#fastmcp-renamed-to-mcpserver)**.
+Для сервера, побудованого на декораторах, це водночас і більша частина перенесення. `@mcp.tool()`, `@mcp.resource()` і `@mcp.prompt()` приймають те саме, що й у v1 (`@mcp.resource()` додає необов'язковий іменований аргумент `security=`, а `@mcp.prompt()` — необов'язковий `meta=`), і вхідна схема, як і раніше, будується з анотацій типів. Дрібніші зміни: усе з `mcp.server.fastmcp.*` тепер живе в `mcp.server.mcpserver.*`, `ctx.fastmcp` став `ctx.mcp_server`, `get_context()` вилучено (натомість оголосіть параметр `ctx: Context`), а базовий клас винятків `FastMCPError` тепер `MCPServerError`. Таблиця імпортів — у **[Посібнику з міграції](migration.md#fastmcp-renamed-to-mcpserver)**.
 
 ### `Resolve`: новий спосіб запитати щось у користувача {#resolve-the-new-way-to-ask-the-user-for-input}
 

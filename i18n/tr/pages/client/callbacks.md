@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # İstemci callback'leri {#client-callbacks}
@@ -75,7 +75,7 @@ Sizden tek bir `tools/call`, sunucudan geriye tek bir `elicitation/create`, onu 
 
 İstemcinizin elicitation isteklerini yanıtlayabildiğini sunucuya hiç söylemediniz. SDK söyledi.
 
-Bir istemci bağlandığında `capabilities`'ini, yani sunucununkinin aynadaki yansımasını bildirir. O nesneyi siz yazmazsınız. **Callback'i kaydetmek bildirimin ta kendisidir.**
+Bir istemci bağlandığında `capabilities`'ini, yani sunucununkinin aynadaki yansımasını bildirir. O nesneyi siz yazmazsınız. **Callback'i kaydetmek, yeteneği bildirmenin ta kendisidir.**
 
 | geçirdiğiniz | istemcinin bildirdiği |
 | --- | --- |
@@ -84,11 +84,11 @@ Bir istemci bağlandığında `capabilities`'ini, yani sunucununkinin aynadaki y
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | hiçbiri | `{}` |
 
-Tek ince ayar örnekleme alt yetenekleridir: örnekleyiciniz `tools` / `tool_choice` parametrelerini işliyorsa `sampling_callback`'in yanında `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` geçirin. Sunucular bunları gönderebilmek için önce `sampling.tools`'un bildirildiğini görmelidir.
+Örneklemenin alt yetenekleri var: örnekleyiciniz `tools` / `tool_choice` parametrelerini işliyorsa `sampling_callback`'in yanında `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` geçirin. Sunucular bunları gönderebilmek için önce `sampling.tools`'un bildirildiğini görmelidir.
 
 `logging_callback` ve `message_handler` tabloda yok. Onlar bildirimleri işler ve bildirimler yetenek gerektirmez.
 
-Sunucu bildirimi `ctx.session.check_client_capability(...)` ile geri okur. Bunu yapan bir araç ekleyin:
+Sunucu, bildirilen yetenekleri `ctx.session.check_client_capability(...)` ile okur. Bunu yapan bir araç ekleyin:
 
 ```python title="server.py" hl_lines="23-31"
 --8<-- "docs_src/client_callbacks/tutorial003.py"
@@ -106,7 +106,7 @@ result.structured_content  # {'result': ['elicitation']}
     Şimdi yanlış olanı yapın: `elicitation_callback` **olmadan** bağlanın ve yine de `issue_card`'ı çağırın.
 
     Sunucunun `elicitation/create` isteği yine istemcinize ulaşır ve SDK onu sizin yerinize yanıtlar; ama bir hatayla,
-    çünkü bunu karşılayabileceğinizi hiç söylemediniz. O hata çağrının tamamını batırır.
+    çünkü bunu karşılayabileceğinizi hiç söylemediniz. O hata çağrının tamamını başarısız kılar.
     `call_tool` bir `is_error` sonucu döndürmez; istisna fırlatır:
 
     ```text
@@ -114,8 +114,24 @@ result.structured_content  # {'result': ['elicitation']}
     ```
 
     Bu bir araç hatası değil, bir protokol hatasıdır (`-32600`, *invalid request*): modelin okuyup yeniden
-    deneyebileceği bir şey yoktur. `client_features`'ın değerli olmasının nedeni de bu: uslu bir sunucu
+    deneyebileceği bir şey yoktur. `client_features`'ın değerli olmasının nedeni de bu: kurallara uyan bir sunucu
     sormadan önce kontrol eder.
+
+### Yalnızca bir elicitation kipini bildirme {#declare-only-one-elicitation-mode}
+
+Belki istemciniz form gösterebiliyor ama URL açamıyor. Bunu `elicitation_capabilities` ile belirtin:
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+İstemci artık `"elicitation": {"form": {}}` bildirir. Yalnızca URL kipini bildirmek için `form=` yerine `url=UrlElicitationCapability()` kullanın.
+
+Sunucu, bildirmediğiniz bir kipte elicitation isteği gönderirse callback'iniz çalışmaz. SDK isteği sizin yerinize `-32602` (*invalid params*) ile reddeder:
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## Kullanım dışı ikili {#the-deprecated-pair}
 

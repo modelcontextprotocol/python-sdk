@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -56,24 +56,24 @@ uv add opentelemetry-sdk opentelemetry-exporter-otlp
 
 trace 最有用的时候，是它能在一幅连贯的图景里跟随请求从客户端一路进入服务器。
 
-当客户端和服务器都运行本 SDK 时，这种关联是自动的。客户端把 [W3C trace context](https://www.w3.org/TR/trace-context/) 注入请求，服务器再把它读出来，于是服务器 span 嵌套在同一个 trace 的客户端 span 之下。这就是 [SEP-414](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/414)，不用开口就能得到。
+当客户端和服务器都运行本 SDK 时，这种关联是自动的。客户端把 [W3C trace context](https://www.w3.org/TR/trace-context/) 注入请求，服务器再把它读出来，于是服务器 span 嵌套在同一个 trace 的客户端 span 之下。这就是 [SEP-414](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/414)，默认就有。
 
 如果入站消息没有携带 trace context，比如请求来自一个不是本 SDK 的客户端，服务器 span 就直接以服务器上当前已有的 span 为父，而不是另起一个全新的孤立 trace。
+
+失败的工具调用在两端都能看到。结果带有 `is_error=True` 时，客户端 span 和服务器 span 的状态都会设为 error，`error.type` 则设为 `"tool_error"`。
 
 ## 关掉它 {#turning-it-off}
 
 追踪是一个中间件，排在服务器中间件列表的第一个。如果确实想要一个不发出任何 span 的服务器，把它拿掉：
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    这个导入带前导下划线，这是故意的。这个类是临时性的，和 [`Server.middleware`](../advanced/middleware.md) 一样是临时性的，所以要预期导入路径会变。你几乎永远用不到这个：没装 exporter 时 span 不花钱，所以通常的做法是让它们开着，不装 exporter 就行。
+    不管排在第一个的是哪个中间件，这行代码都会把它移除，所以要在创建服务器后立即运行，而且只运行一次。再运行一次，就会悄悄移除那个[保护 `requestState`](../handlers/multi-round-trip.md#protecting-requeststate) 的中间件。
+
+    [中间件列表](../advanced/middleware.md)是临时性的，所以要做好它会变动的准备。你几乎永远用不到这个：没装 exporter 时 span 没有开销，所以通常的做法是让它们开着，不装 exporter 就行。
 
 ## 回顾 {#recap}
 

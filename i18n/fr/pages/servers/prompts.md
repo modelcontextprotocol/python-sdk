@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d65c098f37f5b6c3, dd0c2724d6f2877e, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 2b984a3bf37a0ddd]
+  sections: [d65c098f37f5b6c3, 9ef9903ccd3b0b75, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 71289c4149309860, 2b984a3bf37a0ddd]
   tool: 1
 ---
 # Prompts {#prompts}
@@ -61,14 +61,14 @@ C’est toute la vie d’un prompt : listé par son nom, rendu à la demande, d�
 
 !!! check
     `required` est vérifié avant l’exécution de votre fonction. Rendez `review_code` sans `code` et la
-    requête elle-même échoue avec une erreur JSON-RPC (code `-32603`) :
+    requête elle-même échoue avec une erreur JSON-RPC (code `-32602`, Invalid params) :
 
     ```text
-    mcp.shared.exceptions.MCPError: Internal server error
+    mcp.shared.exceptions.MCPError: Missing required arguments: {'code'}
     ```
 
     Il n’y a pas de résultat d’erreur à la manière des outils à remettre à un modèle, car aucun modèle n’est dans la boucle :
-    l’appel lève une exception. La raison (`Missing required arguments: {'code'}`) arrive dans le journal de votre serveur.
+    l’appel lève une exception. Vous pouvez distinguer les arguments obligatoires manquants des erreurs internes grâce au code d’erreur.
 
 ### Essayer {#try-it}
 
@@ -187,6 +187,16 @@ Des prompts peuvent être ajoutés pendant que des clients sont connectés, par 
 * `mcp.add_prompt(Prompt.from_function(fn, name=..., description=...))` enregistre une fonction exactement comme le ferait `@mcp.prompt()`, et `mcp.remove_prompt(name)` fait l’inverse. `add_prompt` conserve une entrée existante du même nom au lieu de l’écraser ; l’outil supprime donc d’abord toute ancienne entrée pour que l’enregistrement soit un remplacement. `prompts/list` reflète le changement immédiatement.
 * `await ctx.notify_prompts_changed()` envoie `notifications/prompts/list_changed` à chaque client `2026-07-28` à l’écoute sur un flux `subscriptions/listen` (**[Abonnements](../handlers/subscriptions.md)**). `await ctx.session.send_prompt_list_changed()` l’envoie au client appelant lorsque celui-ci est antérieur à 2026 (**[Prendre en charge les clients historiques](../run/legacy-clients.md)**). Appelez les deux ; chacun ne fait rien quand il n’y a personne à prévenir.
 * Un client qui reçoit la notification appelle de nouveau `prompts/list`. Dans le `Client` Python, c’est `async with client.listen(prompts_list_changed=True) as sub:`, qui produit un événement `PromptsListChanged`.
+
+## Métadonnées pour le client {#metadata-for-the-client}
+
+Votre client peut vouloir en savoir plus sur un prompt, par exemple dans quelle catégorie l’afficher. Passez ces informations dans le paramètre `meta=` :
+
+```python title="server.py" hl_lines="6"
+--8<-- "docs_src/prompts/tutorial007.py"
+```
+
+Le dictionnaire est envoyé dans le champ `_meta` de l’entrée `prompts/list` du prompt. Un client Python le lit dans `prompt.meta`.
 
 ## Récapitulatif {#recap}
 

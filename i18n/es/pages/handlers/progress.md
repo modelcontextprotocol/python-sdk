@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # Progreso {#progress}
@@ -56,9 +56,9 @@ El callback es una función `async` que recibe exactamente lo que reportó el se
 !!! info
     `progress_callback` es el mismo parámetro le pases lo que le pases a `Client`: una URL como aquí, un
     `StdioServerParameters` o el objeto servidor en una prueba. Eso sí, ten en cuenta los tiempos con un
-    transporte real. Cada notificación se entrega por su cuenta, al margen de la respuesta, así que un callback
-    lento puede seguir ejecutándose después de que `call_tool` haya devuelto. Solo la conexión de prueba en el
-    mismo proceso ejecuta el callback de forma directa y garantiza que cada reporte llegue antes.
+    transporte real. Cada notificación se entrega por su cuenta, al margen de la respuesta, así que los callbacks
+    lentos pueden [superponerse](#keep-updates-in-order) y seguir ejecutándose después de que `call_tool` haya devuelto el resultado.
+    Solo la conexión de prueba en el mismo proceso ejecuta el callback de forma directa y garantiza que cada reporte llegue antes.
 
 ### Pruébalo {#try-it}
 
@@ -95,6 +95,19 @@ Cada `await ctx.report_progress(...)` en el servidor se convirtió en una llamad
     Ningún error, ningún aviso, el mismo resultado. `report_progress` **no hace nada cuando quien llama no pidió
     progreso**, así que reportas sin condiciones y nunca tienes que preguntarte si alguien está
     escuchando.
+
+### Mantén las actualizaciones en orden {#keep-updates-in-order}
+
+El cliente no espera a que termine un callback para iniciar el siguiente. Si el tuyo espera algo, como una escritura en la base de datos, una actualización más antigua puede terminar en último lugar y sobrescribir otra más reciente.
+
+Usa un bloqueo para ejecutar los callbacks uno por uno:
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* Adquiere el bloqueo antes de esperar cualquier otra cosa en el callback. Así, las actualizaciones se ejecutan en el orden en que llegaron.
+* Adquiérelo de nuevo después de `call_tool` para esperar las actualizaciones restantes, de modo que `Done` se guarde al final.
 
 ## Cuando no conoces el total {#when-you-dont-know-the-total}
 

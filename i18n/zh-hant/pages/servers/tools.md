@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [e4cc390d56573409, f30cf8103a6e918c, 2c97b9f888398951, 048e5471dfa71aea, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, f6c0e02e6ea5a363]
+  sections: [e4cc390d56573409, 3fb34eb6fbce3498, 5f8d88741a00eb87, 242375a4fc78c87c, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, 188ad90c428ffdbf, 0207f9fc58feb7e3]
   tool: 1
 ---
 # 工具 {#tools}
@@ -29,15 +29,14 @@ SDK 從這些型別提示產生一份 JSON Schema，並在 `tools/list` 時送�
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"type": "integer"}
   },
-  "required": ["query", "limit"],
-  "title": "search_booksArguments"
+  "required": ["query", "limit"]
 }
 ```
 
-兩個引數都在 `required` 裡，因為都沒有預設值。等一下就會修正這點。（`title` 鍵是 Pydantic 產生的附帶產物；屬性、它們的型別和 `required` 才是契約。）
+兩個引數都在 `required` 裡，因為都沒有預設值。等一下就會修正這點。這裡沒有 `title` 鍵：Pydantic 產生的標題只是重複類別和欄位的名稱，所以 SDK 會把它們移除。你自己用 `Field(title=...)` 設定的標題則會保留。
 
 也沒有 `$schema` 鍵：MCP 把沒有這個鍵的 schema 當作 **JSON Schema 2020-12**，而這正是 Pydantic 產生的格式，所以在你到 **[低階 Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)** 上親手寫 schema 之前，沒有什麼需要選的。
 
@@ -83,11 +82,10 @@ schema 跟著變：
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -120,6 +118,18 @@ schema 跟著變：
 
 !!! info
     如果用過 FastAPI 或 Pydantic，這些你早就會了。同一個 `Field`、同一個 `Annotated`、同一套驗證。這裡沒有任何 MCP 特有的東西要學。
+
+### 重新命名引數 {#renaming-an-argument}
+
+有時候想用的引數名稱是 Python 不允許的，例如 `from`。這時替參數加上 `alias` 就好：
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+schema 裡寫的是 `from`，模型送出的是 `from`，函式則以 `from_` 接收。
+
+如果函式外面包了一層會轉傳 `**kwargs` 的裝飾器，請改用 `Field(validation_alias="from")`。用 `alias` 的話，裝飾器拿到的會是 `from`，而你的函式無法接收這個名稱。
 
 ## 以模型作為參數 {#a-model-as-a-parameter}
 
@@ -160,6 +170,21 @@ SDK 推斷出來的所有東西，都可以在裝飾器裡覆寫：
 !!! tip
     如果不想從函式名稱和 docstring 推導，`@mcp.tool()` 也接受 `name=` 和 `description=`。大多數時候用推導的就好。
 
+## 伺服器指示 {#server-instructions}
+
+docstring 描述的是單一工具。要告訴模型各個工具如何**互相搭配**，就替伺服器加上 `instructions`：
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+用戶端連線時會收到這個字串，也就是 `client.instructions`。接著，**主機**（host，使用者正在對話的那個應用程式）就可以把它交給模型，通常是放在系統提示詞裡。
+
+涉及多個工具的指引就寫在 `instructions` 裡：該先呼叫哪一個、什麼時候該選這個而不是那個、有什麼共同的限制。寫簡短一點，不要重複 docstring 的內容。
+
+!!! warning
+    指示只是建議。主機可以省略，模型可以不理會，也沒有任何機制會阻止用戶端先呼叫 `reserve_book`。要強制執行某條規則，就在工具裡檢查。
+
 ## 重點回顧 {#recap}
 
 * 在函式上加 `@mcp.tool()` 就把它變成工具。名稱來自函式，描述來自 docstring。
@@ -168,5 +193,6 @@ SDK 推斷出來的所有東西，都可以在裝飾器裡覆寫：
 * 要接收結構化的「body」，就用 Pydantic 模型參數。
 * 不合法的引數會替你擋下來，並附上模型讀得懂、能據以修正的錯誤。
 * I/O 用 `async def`，其他一律用一般的 `def`。
+* 伺服器上的 `instructions=` 會告訴模型各個工具如何互相搭配。
 
 **[結構化輸出](structured-output.md)**講的是你 `return` 的值接下來會發生什麼事。

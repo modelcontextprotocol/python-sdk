@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 9fd2357154a5b7e7, 9adc400e8c88e854, 318893ad8e2e9924, 6b63ab96b34476c0]
+  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 17ccf3dcf2e8574d, 2d59658a4d32e47c, 318893ad8e2e9924, 6b63ab96b34476c0]
   tool: 1
 ---
 # Exécuter votre serveur {#running-your-server}
@@ -71,6 +71,8 @@ Chaque transport a ses propres arguments nommés, tous sur `run()` :
 * `host` / `port` : où écouter. Valeurs par défaut `127.0.0.1` et `8000`.
 * `streamable_http_path` : où se trouve le point de terminaison MCP. Valeur par défaut `/mcp`.
 * `json_response=True` : répondre à chaque POST par un corps JSON unique au lieu d’un flux SSE. Ce corps a de la place pour la réponse et rien d’autre : un outil qui rappelle le client en cours de requête (`ctx.elicit()`, échantillonnage (sampling)) lève donc `NoBackChannelError` sur ce tronçon, et les notifications liées à l’appel en cours (la progression de `ctx.report_progress()`, les messages de journal par appel) sont abandonnées ; le flux `GET` autonome transporte toujours celles qui n’y sont pas liées.
+* `json_cancel_on_disconnect=True` : avec `json_response=True`, annuler le gestionnaire (handler) lorsqu’un client en version `2026-07-28`
+  se déconnecte, comme le fait le mode SSE par défaut. Voir **[Annulation](../handlers/cancellation.md)**.
 * `stateless_http=True` : un transport neuf par requête, sans suivi de session.
 * `max_request_body_size` : taille maximale acceptée pour le corps d’une requête, en octets. Vaut 4 Mio par défaut ; les requêtes plus grandes
   reçoivent un HTTP 413 avant toute analyse ou création de session. Ne l’augmentez que lorsque des messages MCP légitimes
@@ -101,7 +103,7 @@ Quelques aspects de l’exécution ne concernent pas le transport. Ce sont des a
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level` : transmis à `logging.basicConfig()` au moment où `MCPServer(...)` est construit. Cela configure le logger **racine**, et fixe donc le niveau de vos propres loggers aussi, pas seulement ceux du SDK. Valeur par défaut `"INFO"`.
+* `log_level` : transmis à `logging.basicConfig()` au moment où `MCPServer(...)` est construit. Cela configure le logger **racine**, et fixe donc le niveau de vos propres loggers aussi, pas seulement ceux du SDK. Valeur par défaut `"INFO"`. Passez `None` pour configurer vous-même la journalisation (voir **[Journalisation](../handlers/logging.md#the-level)**).
 * `debug` : transmis à l’application Starlette que construisent les transports HTTP. Valeur par défaut `False`.
 
 Les deux atterrissent sur `mcp.settings`, que vous pouvez relire à l’exécution.

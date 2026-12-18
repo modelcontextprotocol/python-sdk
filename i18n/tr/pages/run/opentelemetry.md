@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -60,20 +60,20 @@ Bir iz en çok, bir isteği istemciden sunucunun içine kadar tek ve bağlantıl
 
 Gelen mesaj iz bağlamı taşımıyorsa, örneğin SDK olmayan bir istemciden gelen bir istekte, sunucu span'ı yepyeni ve sahipsiz bir iz başlatmak yerine sunucuda o an geçerli olan span'ın altına bağlanır.
 
+Başarısız bir araç çağrısı her iki uçta da görünür. Sonuç `is_error=True` içerdiğinde hem istemci span'ı hem de sunucu span'ı hata durumu alır; `error.type` ise `"tool_error"` olarak ayarlanır.
+
 ## Kapatma {#turning-it-off}
 
 İzleme bir middleware'dir (ara katman); sunucunuzun listesindeki ilk middleware. Hiç span üretmeyen bir sunucuyu gerçekten istiyorsanız onu listeden çıkarın:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    Bu içe aktarmanın başında bir alt çizgi var ve bu bilerek böyle. Sınıf, tıpkı [`Server.middleware`](../advanced/middleware.md) gibi geçicidir; bu yüzden içe aktarma yolunun değişmesini beklemelisiniz. Buna neredeyse hiç ihtiyacınız olmaz: exporter kurulu değilken span'lar bedavadır, bu yüzden olağan yanıt onları açık bırakıp exporter kurmamaktır.
+    Bu satır, ilk sırada hangi middleware varsa onu kaldırır; bu yüzden satırı, sunucuyu oluşturduktan hemen sonra bir kez çalıştırın. Yeniden çalıştırırsanız [`requestState`'i koruyan](../handlers/multi-round-trip.md#protecting-requeststate) middleware'i sessizce kaldırır.
+
+    [Middleware listesi](../advanced/middleware.md) geçicidir; bu yüzden değişmesini beklemelisiniz. Buna neredeyse hiç ihtiyacınız olmaz: exporter kurulu değilken span'ların maliyeti yoktur, yani olağan çözüm onları açık bırakıp exporter kurmamaktır.
 
 ## Özet {#recap}
 
