@@ -5,8 +5,8 @@ server. [SEP-3371](https://github.com/modelcontextprotocol/modelcontextprotocol/
 three: registration, custom methods and middleware.
 
 The SDK implements SEP-3371 for both the client and the server role, with
-[some differences](#differences-from-the-sep). To use or write an extension, see
-**[Extensions](extensions.md)**.
+[some differences](#differences-from-the-sep). For examples, see **[Using extensions](extensions.md)** and
+**[Writing an extension](writing-extensions.md)**.
 
 | | Server | Client |
 | --- | --- | --- |
@@ -35,6 +35,15 @@ provisional until SEP-3371 has the status Final:
 * `apply_extensions`, `ResourceProvider`, `MCPServer.extensions`, `ctx.extension_state()`, `ctx.with_meta()`
   and `client.extension()`.
 * An extension's `extension_lifespan`, `requires_extensions`, `requires_capabilities` and `on_extensions_registered`.
+
+Some of them have a stable alternative:
+
+| To | Use |
+| --- | --- |
+| Handle a custom request | `MethodBinding(name, params_type, handler)`, returned from `methods()` |
+| Send a custom request | `client.session.send_request()` with a `Request` subclass |
+| Handle a custom notification on the client | A `NotificationBinding`, returned from `notifications()` |
+| Run code before and after a tool call on the server | An override of `Extension.intercept_tool_call()` |
 
 ## Middleware order
 

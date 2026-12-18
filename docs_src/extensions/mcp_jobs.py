@@ -27,9 +27,6 @@ GET_JOB = Method("com.example/jobs/get", JobParams, JobStatus)
 class Jobs(ClientExtension):
     identifier = "com.example/jobs"
 
-    def claims(self) -> list[ResultClaim[JobStarted]]:
-        return [ResultClaim(result_type="com.example/job", model=JobStarted, resolve=self.wait)]
-
     async def wait(self, job: JobStarted, ctx: ClaimContext) -> CallToolResult:
         params = JobParams(job_id=job.job_id)
         while True:
@@ -37,3 +34,7 @@ class Jobs(ClientExtension):
             status = await ctx.session.request(GET_JOB, params, read_timeout_seconds=ctx.read_timeout_seconds)
             if status.result is not None:
                 return status.result
+
+    # Overrides ClientExtension.claims().
+    def claims(self) -> list[ResultClaim[JobStarted]]:
+        return [ResultClaim(result_type="com.example/job", model=JobStarted, resolve=self.wait)]

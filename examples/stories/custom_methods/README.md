@@ -33,7 +33,7 @@ uv run python -m stories.custom_methods.client --http
 
 - The TypeScript SDK's equivalent example also shows a custom server→client
   **notification** (`acme/searchProgress`). That half is omitted here; see
-  "Sending notifications" in `docs/advanced/extensions.md`.
+  "Sending notifications" in `docs/advanced/writing-extensions.md`.
 
 ## Spec
 
