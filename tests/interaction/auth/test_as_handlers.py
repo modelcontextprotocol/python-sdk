@@ -617,20 +617,22 @@ async def test_registration_without_an_auth_method_gets_client_secret_post_and_a
 
 
 @requirement("hosting:auth:as:register-scope-normalization")
-async def test_registration_normalizes_padded_and_repeated_scopes(
-    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
-) -> None:
-    """SDK-defined: `/register` deduplicates and single-spaces `scope` before storing it."""
-    http, provider = as_app
+async def test_registration_normalizes_padded_and_repeated_scopes() -> None:
+    """SDK-defined: `/register` deduplicates and single-spaces `scope` while preserving token order."""
+    provider = InMemoryAuthorizationServerProvider()
+    settings = auth_settings(valid_scopes=["mcp", "read", "write"])
 
-    response = await http.post("/register", json={"redirect_uris": [REDIRECT_URI], "scope": "   mcp   mcp   "})
+    async with mounted_app(Server("guarded"), auth=settings, auth_server_provider=provider) as (http, _):
+        response = await http.post(
+            "/register", json={"redirect_uris": [REDIRECT_URI], "scope": "  write   read  write  "}
+        )
 
     assert response.status_code == 201
     body = response.json()
-    assert body["scope"] == "mcp"
+    assert body["scope"] == "write read"
     stored = await provider.get_client(body["client_id"])
     assert stored is not None
-    assert stored.scope == "mcp"
+    assert stored.scope == "write read"
 
 
 @requirement("hosting:auth:as:register-scope-normalization")

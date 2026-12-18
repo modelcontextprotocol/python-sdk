@@ -272,7 +272,8 @@ def test_validate_scope_accepts_registered_scopes_and_rejects_unregistered_ones(
     """SDK-defined: `validate_scope` checks membership against the client's registered scopes."""
     client = OAuthClientInformationFull(client_id="c1", scope="read write")
 
-    assert client.validate_scope("read write read") == ["read", "write", "read"]
+    assert client.validate_scope("read  write\tread") == ["read", "write", "read"]
     assert client.validate_scope(None) is None
-    with pytest.raises(InvalidScopeError):
+    with pytest.raises(InvalidScopeError) as exc_info:
         client.validate_scope("read admin")
+    assert exc_info.value.message == "Client was not registered with scope admin"

@@ -243,7 +243,7 @@ class TokenHandler:
                     )
 
                 # Parse scopes if provided
-                scopes = token_request.scope.split(" ") if token_request.scope else refresh_token.scopes
+                scopes = token_request.scope.split() if token_request.scope else refresh_token.scopes
 
                 granted_scopes = set(refresh_token.scopes)
                 for scope in scopes:
