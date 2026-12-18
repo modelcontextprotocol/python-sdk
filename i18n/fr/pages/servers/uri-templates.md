@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # Modèles d’URI et sûreté des chemins {#uri-templates-and-path-safety}
@@ -99,6 +99,17 @@ Les motifs les plus courants :
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### Accents et espaces {#accents-and-spaces}
+
+Certains clients appliquent l’encodage-pourcent à un URI avant de
+l’envoyer. Ce que vous enregistrez est donc aussi reconnu sous sa forme
+encodée. `books://café/{isbn}` sert à la fois `books://café/978` et
+`books://caf%C3%A9/978`. Il en va de même pour un URI fixe, sauf si un
+modèle comme `books://{+path}` lui correspond en premier.
+
+Si vous restreignez l’accès en comparant des URI, listez ceux que vous
+autorisez. Bloquer un URI ne bloque pas sa forme en encodage-pourcent.
 
 ### Ce que l’analyseur rejette {#what-the-parser-rejects}
 

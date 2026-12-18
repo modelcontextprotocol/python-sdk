@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # Medien {#media}
@@ -79,6 +79,8 @@ Mit `path=` gibt es nichts zu deklarieren: Die Datei wird gelesen, wenn das Erge
 * `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`.
 
 Eine Endung, die nicht erkannt wird, fällt auf `application/octet-stream` zurück.
+
+`format=` akzeptiert dieselben Endungen, nur ohne den Punkt: `format="jpg"` ergibt `image/jpeg` und `format="mp3"` ergibt `audio/mpeg`. Ein nicht erkanntes Format wird zu `image/<format>` oder `audio/<format>`.
 
 !!! check
     Mit `data=` gibt es keinen Dateinamen, also nichts, woraus sich etwas erraten ließe. Vergisst du `format=`,

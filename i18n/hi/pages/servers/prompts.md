@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d65c098f37f5b6c3, dd0c2724d6f2877e, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 2b984a3bf37a0ddd]
+  sections: [d65c098f37f5b6c3, 9ef9903ccd3b0b75, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 71289c4149309860, 2b984a3bf37a0ddd]
   tool: 1
 ---
 # Prompts {#prompts}
@@ -19,9 +19,9 @@ Prompt declare करने के लिए text लौटाने वाल�
 
 SDK वही तीन चीज़ें पढ़ता है जो वह tool से पढ़ता है:
 
-* **Name** function का नाम है: `review_code`।
-* Client जो **description** दिखाता है, वह docstring है: `Review a piece of code.`
-* **Arguments** parameters से आते हैं। `code` का कोई default नहीं है, इसलिए वह required है।
+* **name** function का नाम है: `review_code`।
+* client जो **description** दिखाता है, वह docstring है: `Review a piece of code.`
+* **arguments** parameters से आते हैं। `code` का कोई default नहीं है, इसलिए वह required है।
 
 `prompts/list` से client को यही वापस मिलता है:
 
@@ -35,11 +35,11 @@ SDK वही तीन चीज़ें पढ़ता है जो वह 
 }
 ```
 
-यहाँ कोई JSON Schema नहीं है। Prompt arguments **named string values** की एक flat list हैं: ऐसा form जिसे इंसान भरता है, ऐसा payload नहीं जिसे model बनाता है।
+यहाँ कोई JSON Schema नहीं है। prompt arguments **named string values** की flat list हैं: ऐसा form जिसे इंसान भरता है, ऐसा payload नहीं जिसे model बनाता है।
 
 ### इसे render करना {#rendering-it}
 
-Client arguments pass करते हुए `prompts/get` से template render करता है। आपका function चलता है और जो `str` आप लौटाते हैं, वह **एक user message** बन जाता है:
+client arguments pass करते हुए `prompts/get` से template render करता है। आपका function चलता है और जो `str` आप लौटाते हैं, वह **एक user message** बन जाता है:
 
 ```json
 {
@@ -57,22 +57,22 @@ Client arguments pass करते हुए `prompts/get` से template rende
 }
 ```
 
-Prompt का पूरा जीवन बस इतना ही है: नाम से list होना, माँगे जाने पर render होना, chat में डाल दिया जाना।
+prompt का पूरा जीवन बस इतना ही है: नाम से list होना, माँगे जाने पर render होना, chat में डाल दिया जाना।
 
 !!! check
     `required` आपके function के चलने से पहले ही enforce होता है। `review_code` को `code` के बिना render करें और
-    request खुद JSON-RPC error (code `-32603`) के साथ fail हो जाती है:
+    request खुद JSON-RPC error (code `-32602`, Invalid params) के साथ fail हो जाती है:
 
     ```text
-    mcp.shared.exceptions.MCPError: Internal server error
+    mcp.shared.exceptions.MCPError: Missing required arguments: {'code'}
     ```
 
-    Model को लौटाने के लिए tool जैसा कोई error result नहीं है, क्योंकि यहाँ कोई model शामिल ही नहीं है:
-    call raise करता है। वजह (`Missing required arguments: {'code'}`) आपके server के log में जाती है।
+    model को लौटाने के लिए tool जैसा कोई error result नहीं है, क्योंकि यहाँ कोई model शामिल ही नहीं है:
+    call raise करता है। error code से आप पहचान सकते हैं कि required arguments छूटे हैं या कोई internal error आया है।
 
 ### इसे आज़माएँ {#try-it}
 
-Server को MCP Inspector के साथ चलाएँ:
+server को MCP Inspector के साथ चलाएँ:
 
 ```console
 uv run mcp dev server.py
@@ -187,6 +187,16 @@ clients जुड़े रहते हुए भी prompts जोड़े �
 * `mcp.add_prompt(Prompt.from_function(fn, name=..., description=...))` किसी function को ठीक वैसे ही register करता है जैसे `@mcp.prompt()` करता, और `mcp.remove_prompt(name)` इसका उल्टा है। `add_prompt` उसी नाम की मौजूदा entry को overwrite करने के बजाय बनाए रखता है, इसलिए tool पहले कोई भी पुरानी entry हटा देता है ताकि save करना replace बन जाए। `prompts/list` बदलाव तुरंत दिखाती है।
 * `await ctx.notify_prompts_changed()` हर उस `2026-07-28` client को `notifications/prompts/list_changed` भेजता है जो `subscriptions/listen` stream पर सुन रहा हो (**[Subscriptions](../handlers/subscriptions.md)**)। `await ctx.session.send_prompt_list_changed()` इसे call करने वाले client को भेजता है, जब वह client 2026 से पहले का हो (**[legacy clients को serve करना](../run/legacy-clients.md)**)। दोनों call करें; जब बताने के लिए कोई न हो तो दोनों में से कोई कुछ नहीं करता।
 * जिस client को notification मिलता है, वह `prompts/list` फिर से call करता है। Python `Client` में यह `async with client.listen(prompts_list_changed=True) as sub:` है, जो `PromptsListChanged` event देता है।
+
+## client के लिए metadata {#metadata-for-the-client}
+
+हो सकता है आपके client को prompt के बारे में और जानकारी चाहिए हो, जैसे उसे किस category में दिखाना है। यह जानकारी `meta=` में pass करें:
+
+```python title="server.py" hl_lines="6"
+--8<-- "docs_src/prompts/tutorial007.py"
+```
+
+यह dictionary prompt की `prompts/list` entry में `_meta` के रूप में भेजी जाती है। Python client इसे `prompt.meta` से पढ़ता है।
 
 ## सारांश {#recap}
 

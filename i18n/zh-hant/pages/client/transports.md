@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [9cac816674181eb0, 5619e950d206e6c8, 40b4916d82eaf1d4, 10d151f2cc75317f, 3d0832f39b0d7059, 92742ba36533633d, 991c10e47fda2636]
+  sections: [9cac816674181eb0, eb2a7808a8afd6c5, 6993a30c9078a642, 10d151f2cc75317f, 5d4728457f10bbe0, 92742ba36533633d, 2d24a863ee28313e]
   tool: 1
 ---
 # 用戶端傳輸方式 {#client-transports}
@@ -32,7 +32,9 @@ translation:
 
 ### 自備 `httpx2.AsyncClient` {#bring-your-own-httpx2asyncclient}
 
-一旦需要 `Authorization` 標頭、cookie、proxy、mTLS，或不同的逾時，就自己建立 `httpx2.AsyncClient`，再交給 `streamable_http_client`：
+如果要用權杖或 OAuth，`Client(url, auth=...)` 就夠了：請見 **[OAuth](oauth.md)**。
+
+一旦需要自訂標頭、cookie、proxy、mTLS，或不同的逾時，就自己建立 `httpx2.AsyncClient`，再交給 `streamable_http_client`：
 
 ```python title="client.py" hl_lines="8-13"
 --8<-- "docs_src/client_transports/tutorial003.py"
@@ -58,7 +60,7 @@ translation:
 預設值是每個事件 1 MiB，以事件解析前的位元組數計算。這個上限適用於 POST 回應、GET 串流和恢復的串流。POST 回應或恢復的串流裡出現過大的事件時，該請求會失敗並回報 SSE 錯誤。在背景的 GET 串流上，用戶端會記錄這個錯誤並重試串流。信任伺服器、又需要更大的事件時，設定 `max_sse_event_size=None` 即可停用上限。JSON 回應不受影響。如果使用 `ClientSessionGroup`，請在 `StreamableHttpParameters` 上設定同一個選項。
 
 !!! warning
-    `streamable_http_client` 以前可以直接接受 `headers=` 和 `timeout=`。現在不行了：它的參數是 `url`、`http_client`、`terminate_on_close` 和 `max_sse_event_size`。如果習慣性地寫了 `headers=`，會得到：
+    `streamable_http_client` 以前可以直接接受 `headers=` 和 `timeout=`。現在不行了：它的參數是 `url`、`http_client`、`terminate_on_close`、`max_sse_event_size` 和 [`keep_open_on_network_error`](index.md#network-errors)。如果習慣性地寫了 `headers=`，會得到：
 
     ```text
     TypeError: streamable_http_client() got an unexpected keyword argument 'headers'
@@ -67,7 +69,37 @@ translation:
     標頭、驗證、proxy 和逾時都放在你傳入的那一個 `httpx2.AsyncClient` 上。`max_sse_event_size` 則是套用在 MCP 傳輸的 SSE 讀取器上。
 
 !!! info
-    `httpx2` 保留了熟悉的 `httpx` API，所以只要會用 `httpx`，就已經知道這裡的驗證、proxy、事件掛鉤、重試和連線數限制該怎麼做。SDK 沒有在上面加任何東西，也沒有拿掉任何東西，[重新導向的處理](#redirects)除外。OAuth 也是從這裡接上的：`httpx2.AsyncClient(auth=OAuthClientProvider(...))`。整個流程請見 **[OAuth 用戶端](oauth-clients.md)**。
+    `httpx2` 保留了熟悉的 `httpx` API，所以只要會用 `httpx`，就已經知道這裡的驗證、proxy、事件掛鉤、重試和連線數限制該怎麼做。SDK 沒有在上面加任何東西，也沒有拿掉任何東西，[重新導向的處理](#redirects)除外。OAuth 也是從這裡接上的：`httpx2.AsyncClient(auth=BrowserAuth(...))`。整個流程請見 **[OAuth](oauth.md)**。
+
+### 每位使用者各用不同的權杖 {#a-different-token-for-each-user}
+
+應用程式代表多位使用者呼叫伺服器時，讓每位使用者各有自己的 `Client`。這些用戶端仍然可以共用一個**連線池**，也就是一個 `httpx2.AsyncHTTPTransport`：
+
+```python title="client.py" hl_lines="9-10 17"
+--8<-- "docs_src/client_transports/tutorial006.py"
+```
+
+Alice 和 Bob 的請求會各自帶著自己的權杖。每個新的 `Client` 都要多花幾個請求，所以只要那位使用者還有呼叫要發出，就讓它保持開啟。如何取得和更新這些權杖，請見 **[多使用者的 OAuth](oauth-many-users.md)**。
+
+* 這裡的 `async with` 要用在**連線池**上，而不是每個 `httpx2.AsyncClient` 上。關閉任何一個 `httpx2.AsyncClient` 都會關閉共用的連線池，所有使用者的呼叫都會因此中斷。
+* `verify=`、`proxy=` 和 `limits=` 要設在連線池上。傳入 `transport=` 時，`httpx2` 會忽略 `HTTP_PROXY` 和 `HTTPS_PROXY`，所以需要 proxy 的話就自己傳入 `proxy=`。
+* 2026 世代之前的伺服器可能會為每個已連線的 `Client` 各保持一條連線不關閉，所以範例移除了連線池預設的 100 條連線上限。
+
+!!! warning
+    不要在同一個共用的 `Client` 上切換權杖。它只有一份 **[快取](caching.md)**，而快取不看標頭：替 Alice 讀取的資源可能會回傳給 Bob。
+
+### 個別請求的標頭 {#per-request-headers}
+
+如果標頭的值會隨每次呼叫改變，例如關聯 ID，就把值存在 `ContextVar` 裡，再由**請求掛鉤**加上去：
+
+```python title="client.py" hl_lines="9 12-14 18 24"
+--8<-- "docs_src/client_transports/tutorial007.py"
+```
+
+掛鉤看到的上下文變數來自**發出呼叫的那個任務**。兩筆訂單共用同一個 `Client`，各自送出自己的 `X-Correlation-ID`。如果你的 Web 框架已經把請求 ID 存在 `ContextVar` 裡，直接讀取那一個就好。
+
+!!! tip
+    如果只有 MCP 伺服器需要這個值，就用不著標頭。呼叫時傳入 `meta={"com.example/order": "order-1"}`，處理函式就能在 `ctx.request_context.meta` 裡找到。這個做法適用於每一種傳輸方式。
 
 ### 重新導向 {#redirects}
 
@@ -87,6 +119,14 @@ translation:
 !!! tip
     `Redirect to http://… not followed: it would downgrade this HTTPS endpoint to plain HTTP` 表示伺服器前面有一個它不知道的、負責終結 TLS 的 proxy，所以它發出的是 `http://` 重新導向。這要在伺服器端修正（**[部署與擴展](../run/deploy.md#behind-a-tls-terminating-proxy)**），或者改用訊息裡建議的那個確切的 `https://…/` URL。
 
+### 結束工作階段 {#ending-the-session}
+
+在 `2026-07-28` 之前的協定版本中，伺服器可以替用戶端保留一個工作階段（session）。離開 `async with` 區塊時，會送出 `DELETE` 請求來結束這個工作階段。
+
+即使 `anyio.fail_after()` 這類取消範圍中斷了區塊，也一樣會這麼做。這種情況下，用戶端最多等 5 秒讓伺服器回應。
+
+想略過這個請求、讓工作階段保持開啟，就把 `terminate_on_close=False` 傳給 `streamable_http_client`。
+
 ## stdio {#stdio}
 
 **stdio** 伺服器是一個子處理程序。用戶端啟動它，把 JSON-RPC 寫進它的 stdin，再從它的 stdout 讀取 JSON-RPC。桌面版 MCP 主機（host）就是這樣在你的機器上執行伺服器的：主機**就是**這段程式碼加上一個 UI，而 **[連接到真正的主機](../get-started/real-host.md)** 則是從主機那一側、以設定檔的形式看同一個關係。
@@ -101,10 +141,14 @@ translation:
 
 子處理程序的 stderr 會接到你的 stderr。想送到別的地方，就自己用 `stdio_client`（來自 `mcp`）建立傳輸，改傳入那個：`Client(stdio_client(server, errlog=log_file))`。
 
+如果結果裡有些位元組不是有效的 UTF-8，這些位置會變成替代字元（`U+FFFD`）。想讓該次呼叫改為引發 `MCPError`，就在 `StdioServerParameters` 上設定 `encoding_error_handler="strict"`。如果伺服器使用其他編碼，把 `encoding` 設成相同的編碼即可。
+
 !!! warning
     子處理程序**不會**繼承你的環境。它拿到的是一份精簡的允許清單（POSIX 上是 `HOME`、`LOGNAME`、`PATH`、`SHELL`、`TERM` 和 `USER`），這樣敏感的東西才不會洩漏到一個可能不是你寫的處理程序裡。
 
     需要 API 金鑰的伺服器在那裡是找不到的。請用 `env=` 明確傳入；這些變數會疊加在允許清單之上。上面的 `BOOKSHOP_API_KEY` 做的就是這件事。
+
+在 Windows 上，允許清單包含 `PATH`、`SYSTEMROOT` 和 `PROGRAMDATA` 等系統變數。Windows 的變數名稱不區分大小寫，所以 `env=` 裡的 `Path` 會取代整個繼承而來的 `PATH`。
 
 ## 記憶體內 {#in-memory}
 
@@ -122,6 +166,12 @@ translation:
 
 `mcp.client.sse` 裡的 `sse_client(url)` 是被 Streamable HTTP 取代的那個 HTTP 傳輸。要和還在講它的伺服器溝通，用同樣的方式包起來即可：`Client(sse_client("http://localhost:8000/sse"))`，但不要在它上面蓋任何新東西。
 
+伺服器送來的每則訊息都是一個事件，預設上限為 1 MiB。超過上限的事件會結束工作階段：`async with` 區塊會結束並引發 `ExceptionGroup`，其中的 `httpx2.SSEError` 會指出這個上限。
+
+如果預期會有更大的結果，就把 `max_sse_event_size`（以位元組為單位）傳給 `sse_client`。如果信任伺服器，傳入 `None` 即可移除上限。
+
+要在 `ClientSessionGroup` 裡調整上限，就自己開啟那條連線，再用 [`connect_with_session`](session-groups.md#adding-and-removing-servers) 加進去。
+
 ## `Transport` 協定 {#the-transport-protocol}
 
 對 `Client` 來說，上面這些全都是同一種東西。
@@ -131,8 +181,9 @@ translation:
 ## 重點回顧 {#recap}
 
 * `Client("http://.../mcp")`（URL）透過 Streamable HTTP 連線，也就是正式環境用的傳輸方式。
-* 標頭、驗證、proxy 和逾時都放在你傳給 `streamable_http_client(url, http_client=...)` 的 `httpx2.AsyncClient` 上。沒有 `headers=` 這個關鍵字引數。
+* `Client(url, auth=...)` 會加上驗證。標頭、proxy 和逾時都放在你傳給 `streamable_http_client(url, http_client=...)` 的 `httpx2.AsyncClient` 上。沒有 `headers=` 這個關鍵字引數。
 * 用 `streamable_http_client(url, max_sse_event_size=...)` 調整每個 SSE 事件的位元組上限。
+* 每位使用者各有自己的 `Client`，彼此可以共用一個連線池。用 `httpx2` 的請求掛鉤設定個別請求的標頭。
 * 重新導向只在 URL 自己的來源內跟隨（結尾斜線的 `307`/`308`），外加同一台主機上的 `http`→`https`。其他的一律失敗並出現 `Redirect to … not followed`；把最終的 URL 寫進設定即可。
 * stdio 是 `Client(StdioServerParameters(...))`。只有要把子處理程序的 stderr 導到別處時，才需要自己用 `stdio_client(...)` 包起來。
 * 子處理程序拿到的是允許清單上的環境，不是你的環境；`env=` 會往上加。

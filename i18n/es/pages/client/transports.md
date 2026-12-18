@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [9cac816674181eb0, 5619e950d206e6c8, 40b4916d82eaf1d4, 10d151f2cc75317f, 3d0832f39b0d7059, 92742ba36533633d, 991c10e47fda2636]
+  sections: [9cac816674181eb0, eb2a7808a8afd6c5, 6993a30c9078a642, 10d151f2cc75317f, 5d4728457f10bbe0, 92742ba36533633d, 2d24a863ee28313e]
   tool: 1
 ---
 # Transportes del cliente {#client-transports}
@@ -33,7 +33,9 @@ Ese es todo el cliente de producción. `Client` envuelve la URL en `streamable_h
 
 ### Trae tu propio `httpx2.AsyncClient` {#bring-your-own-httpx2asyncclient}
 
-En cuanto necesites un encabezado `Authorization`, una cookie, un proxy, mTLS o un timeout distinto, construye tú mismo el `httpx2.AsyncClient` y entrégaselo a `streamable_http_client`:
+Para un token u OAuth, basta con `Client(url, auth=...)`: consulta **[OAuth](oauth.md)**.
+
+En cuanto necesites tus propios encabezados, una cookie, un proxy, mTLS o un timeout distinto, construye tú mismo el `httpx2.AsyncClient` y entrégaselo a `streamable_http_client`:
 
 ```python title="client.py" hl_lines="8-13"
 --8<-- "docs_src/client_transports/tutorial003.py"
@@ -70,8 +72,8 @@ configura la misma opción en `StreamableHttpParameters`.
 
 !!! warning
     `streamable_http_client` antes aceptaba `headers=` y `timeout=` directamente. Ya no:
-    sus parámetros son `url`, `http_client`, `terminate_on_close` y `max_sse_event_size`. Usa `headers=` por
-    costumbre y obtienes:
+    sus parámetros son `url`, `http_client`, `terminate_on_close`, `max_sse_event_size` y
+    [`keep_open_on_network_error`](index.md#network-errors). Usa `headers=` por costumbre y obtienes:
 
     ```text
     TypeError: streamable_http_client() got an unexpected keyword argument 'headers'
@@ -84,7 +86,40 @@ configura la misma opción en `StreamableHttpParameters`.
     `httpx2` conserva la API conocida de `httpx`, así que si conoces `httpx` ya sabes cómo hacer la autenticación,
     los proxies, los event hooks, los reintentos y los límites de conexión aquí. El SDK no añade nada encima ni quita
     nada, salvo el [manejo de redirecciones](#redirects). También es donde se conecta OAuth:
-    `httpx2.AsyncClient(auth=OAuthClientProvider(...))`. Todo ese flujo está en **[Clientes OAuth](oauth-clients.md)**.
+    `httpx2.AsyncClient(auth=BrowserAuth(...))`. Todo ese flujo está en **[OAuth](oauth.md)**.
+
+### Un token distinto para cada usuario {#a-different-token-for-each-user}
+
+Cuando tu aplicación llame a un servidor en nombre de muchos usuarios, dale a cada uno su propio `Client`. Aun así, pueden compartir un mismo **pool de conexiones**, un `httpx2.AsyncHTTPTransport`:
+
+```python title="client.py" hl_lines="9-10 17"
+--8<-- "docs_src/client_transports/tutorial006.py"
+```
+
+Las solicitudes de Alice llevan su token y las de Bob, el suyo. Cada `Client` nuevo cuesta unas cuantas solicitudes adicionales, así que mantenlo abierto mientras ese usuario tenga llamadas por hacer. Para obtener y renovar esos tokens, consulta **[OAuth para muchos usuarios](oauth-many-users.md)**.
+
+* Aquí `async with` va en el **pool**, no en cada `httpx2.AsyncClient`. Al cerrar cualquier `httpx2.AsyncClient` se cierra el pool compartido, lo que interrumpe las llamadas de todos los usuarios.
+* `verify=`, `proxy=` y `limits=` van en el pool. Con `transport=`, `httpx2` ignora `HTTP_PROXY` y `HTTPS_PROXY`, así que pasa `proxy=` explícitamente si necesitas uno.
+* Un servidor anterior a 2026 puede mantener abierta una conexión por cada `Client` conectado, así que el ejemplo quita el límite de 100 conexiones que el pool tiene por defecto.
+
+!!! warning
+    No cambies de token en un mismo `Client` compartido. Tiene una sola **[caché](caching.md)**, y la caché
+    no tiene en cuenta los encabezados: un recurso leído para Alice se le puede entregar a Bob.
+
+### Encabezados por solicitud {#per-request-headers}
+
+Para un encabezado cuyo valor cambia de una llamada a otra, como un ID de correlación, guarda el valor en una `ContextVar` y añádelo desde un **hook de solicitud**:
+
+```python title="client.py" hl_lines="9 12-14 18 24"
+--8<-- "docs_src/client_transports/tutorial007.py"
+```
+
+El hook ve las variables de contexto de **la tarea que hizo la llamada**. Ambos pedidos comparten un mismo `Client`, y cada uno envía su propio `X-Correlation-ID`. Si tu framework web ya guarda un ID de solicitud en una `ContextVar`, lee esa.
+
+!!! tip
+    Si solo el servidor MCP necesita el valor, no te hace falta un encabezado. Pasa
+    `meta={"com.example/order": "order-1"}` a la llamada y el handler lo encuentra en
+    `ctx.request_context.meta`. Eso funciona en todos los transportes.
 
 ### Redirecciones {#redirects}
 
@@ -107,6 +142,14 @@ Esto vale para cualquier `httpx2.AsyncClient` que pases: su ajuste `follow_redir
     Eso se arregla en el servidor (**[Desplegar y escalar](../run/deploy.md#behind-a-tls-terminating-proxy)**),
     o usando la URL `https://…/` exacta que sugiere el mensaje.
 
+### Finalizar la sesión {#ending-the-session}
+
+En las versiones del protocolo anteriores a `2026-07-28`, un servidor puede mantener una sesión para tu cliente. Al salir del bloque `async with`, la sesión finaliza con una solicitud `DELETE`.
+
+Eso ocurre incluso cuando un ámbito de cancelación como `anyio.fail_after()` interrumpe el bloque. En ese caso, el cliente espera como máximo 5 segundos a que el servidor responda.
+
+Para omitir la solicitud y dejar la sesión abierta, pasa `terminate_on_close=False` a `streamable_http_client`.
+
 ## stdio {#stdio}
 
 Un servidor **stdio** es un subproceso. El cliente lo lanza, escribe JSON-RPC en su stdin y lee JSON-RPC de su stdout. Así es como un host de escritorio ejecuta un servidor en tu máquina: un host *es* este código más una interfaz de usuario, y **[Conectar a un host real](../get-started/real-host.md)** es la misma relación vista desde el lado del host, como archivo de configuración.
@@ -121,6 +164,8 @@ Entrar en el bloque lanza el proceso. Salir de él cierra el subproceso: cierra 
 
 El stderr del proceso hijo va al tuyo. Para enviarlo a otro sitio, construye tú mismo el transporte con `stdio_client` (de `mcp`) y pasa eso en su lugar: `Client(stdio_client(server, errlog=log_file))`.
 
+Si un resultado contiene bytes que no son UTF-8 válido, obtienes el carácter de reemplazo (`U+FFFD`) en su lugar. Si prefieres que esa llamada lance un `MCPError`, configura `encoding_error_handler="strict"` en `StdioServerParameters`. Si el servidor usa otra codificación, configura `encoding` para que coincida.
+
 !!! warning
     El proceso hijo **no** hereda tu entorno. Recibe una lista de permitidos mínima (`HOME`, `LOGNAME`,
     `PATH`, `SHELL`, `TERM` y `USER` en POSIX) para que nada sensible se filtre a un proceso que quizá
@@ -128,6 +173,8 @@ El stderr del proceso hijo va al tuyo. Para enviarlo a otro sitio, construye tú
 
     Un servidor que necesita una clave de API no la encontrará ahí. Pásala explícitamente con `env=`; esas
     variables se fusionan encima de la lista de permitidos. Eso es lo que hace `BOOKSHOP_API_KEY` arriba.
+
+En Windows, la lista de permitidos contiene variables del sistema como `PATH`, `SYSTEMROOT` y `PROGRAMDATA`. Los nombres de las variables de Windows no distinguen mayúsculas de minúsculas, así que un `Path` en `env=` reemplaza todo el `PATH` heredado.
 
 ## En memoria {#in-memory}
 
@@ -145,6 +192,12 @@ La misma forma sirve además como API de integración: una aplicación que const
 
 `sse_client(url)`, de `mcp.client.sse`, es el transporte HTTP al que reemplazó Streamable HTTP. Envuélvelo igual, `Client(sse_client("http://localhost:8000/sse"))`, para hablar con un servidor que todavía lo usa, y no construyas nada nuevo sobre él.
 
+Cada mensaje del servidor llega como un solo evento, limitado a 1 MiB por defecto. Uno más grande finaliza la sesión: el bloque `async with` termina con un `ExceptionGroup` que contiene un `httpx2.SSEError` en el que se indica el límite.
+
+Si esperas resultados más grandes, pasa `max_sse_event_size` (en bytes) a `sse_client`. Para un servidor de confianza, `None` quita el límite.
+
+Para cambiar el límite en un `ClientSessionGroup`, abre esa conexión por tu cuenta y añádela con [`connect_with_session`](session-groups.md#adding-and-removing-servers).
+
 ## El protocolo `Transport` {#the-transport-protocol}
 
 Para `Client`, todo lo anterior es lo mismo.
@@ -154,8 +207,9 @@ Un **transporte** es cualquier gestor de contexto asíncrono que produce un par 
 ## Resumen {#recap}
 
 * `Client("http://.../mcp")` (una URL) se conecta por Streamable HTTP, el transporte de producción.
-* Los encabezados, la autenticación, los proxies y los timeouts van en un `httpx2.AsyncClient` que pasas a `streamable_http_client(url, http_client=...)`. No existe el argumento nombrado `headers=`.
+* `Client(url, auth=...)` añade autenticación. Los encabezados, los proxies y los timeouts van en un `httpx2.AsyncClient` que pasas a `streamable_http_client(url, http_client=...)`. No existe el argumento nombrado `headers=`.
 * Usa `streamable_http_client(url, max_sse_event_size=...)` para cambiar el límite en bytes de cada evento SSE.
+* Cada usuario tiene su propio `Client`, y todos pueden compartir un pool de conexiones. Usa un hook de solicitud de `httpx2` para configurar encabezados por solicitud.
 * Las redirecciones se siguen solo dentro del propio origen de la URL (un `307`/`308` de barra final), más `http`→`https` en el mismo host. Cualquier otra cosa falla con `Redirect to … not followed`; configura la URL final.
 * stdio es `Client(StdioServerParameters(...))`. Envuélvelo tú mismo en `stdio_client(...)` solo para redirigir el stderr del proceso hijo.
 * El subproceso recibe un entorno con lista de permitidos, no el tuyo; `env=` se añade a él.

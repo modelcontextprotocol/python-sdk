@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, 25b49f89c9e6f9d0, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
+  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, acc04e904c1f506e, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
   tool: 1
 ---
 # Elicitation {#elicitation}
@@ -88,7 +88,9 @@ client को आपका message मिलता है और उसके �
 
 !!! warning
     elicitation schema tool के input schema जितना expressive नहीं होता। सिर्फ़ flat, primitive
-    fields: `str`, `int`, `float`, `bool`, या strings का `Literal` (यह `enum` बन जाता है)।
+    fields: `str`, `int`, `float`, `bool`, या strings का `Literal` या `Enum` (यह `enum` बन जाता है)।
+    उसी `Literal` या `Enum` की `list` हो तो user कई विकल्प चुन सकता है।
+
     model के अंदर model रखें और `ctx.elicit` client को कुछ भी भेजे जाने से पहले ही raise कर देता है।
     tool call `Error executing tool <name>` के साथ fail हो जाता है, और वजह आपके server log में मिलती है:
 

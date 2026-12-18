@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, 38552ea228b0a04f]
+  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, f18045abed4c9456]
   tool: 1
 ---
 # Pruebas {#testing}
@@ -103,9 +103,9 @@ Déjalo activado en las pruebas. No tiene ningún sentido en código de producci
     `Client(mcp)` se conecta en proceso y es **neutral respecto a la generación** por defecto: sondea
     el servidor y elige la ruta de protocolo adecuada. Fija `mode="legacy"` si tu prueba comprueba
     comportamientos específicos de las conexiones heredadas (envío de muestreo (sampling) o
-    elicitación (elicitation), `message_handler`), y quita `raise_exceptions=True` en ese caso: una
-    conexión heredada nunca depura los errores en primer lugar, y el indicador relanza el fallo
-    dentro de la tarea del servidor en lugar de en tu prueba.
+    elicitación (elicitation), `message_handler`), y quita `raise_exceptions=True` en ese caso: en una
+    conexión heredada, el indicador relanza el fallo dentro de la tarea del servidor en lugar de en
+    tu prueba. La excepción real está en el log del servidor, que pytest imprime cuando falla una prueba.
 
 Esa única línea es también la razón por la que esta documentación puede prometerte que sus ejemplos
 funcionan: cada archivo de ejemplo lo ejercita la propia suite de pruebas del SDK, casi todos a

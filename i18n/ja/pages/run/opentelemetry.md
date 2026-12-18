@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -60,20 +60,20 @@ uv add opentelemetry-sdk opentelemetry-exporter-otlp
 
 受信したメッセージにトレースコンテキストが含まれていない場合、たとえば SDK ではないクライアントからのリクエストでは、サーバーのスパンは孤立した新しいトレースを開始するのではなく、サーバー側ですでに現在のスパンになっているものを親にします。
 
+ツール呼び出しの失敗は、両側に現れます。結果が `is_error=True` の場合、クライアントのスパンとサーバーのスパンはどちらもステータスがエラーになり、`error.type` に `"tool_error"` が設定されます。
+
 ## 無効にする {#turning-it-off}
 
 トレースはミドルウェアであり、サーバーのリストの先頭にあります。スパンをまったく発行しないサーバーが本当に必要なら、取り除いてください。
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    このインポートには先頭にアンダースコアが付いていますが、これは意図的なものです。このクラスは、[`Server.middleware`](../advanced/middleware.md) が暫定的であるのと同じく暫定的なものなので、インポートパスは変わるものと考えてください。これが必要になることはほとんどありません。エクスポーターをインストールしていなければスパンはコストがかからないので、通常は有効のままにしてエクスポーターをインストールしない、というのが答えです。
+    この行は先頭にあるミドルウェアを種類に関係なく取り除くので、サーバーを作成した直後に一度だけ実行してください。もう一度実行すると、[`requestState` を保護する](../handlers/multi-round-trip.md#protecting-requeststate)ミドルウェアが警告なしに取り除かれてしまいます。
+
+    [ミドルウェアのリスト](../advanced/middleware.md)は暫定的なものなので、今後変わるものと考えてください。この操作が必要になることはほとんどありません。エクスポーターをインストールしていなければスパンはコストがかからないので、通常は有効のままにしてエクスポーターをインストールしない、というのが答えです。
 
 ## まとめ {#recap}
 

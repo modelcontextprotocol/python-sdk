@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3c4f2f06b4e978b6, 51ea5fbcb0e93563, 32d8808606ffdae0, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, fe55370fd931815b]
+  sections: [3c4f2f06b4e978b6, c19295e0bc661208, 42a1b91c5c3a0d4a, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, 9fdda52dc8e0d1bd, b64b1378f6e24ba8]
   tool: 1
 ---
 # 実際のホストに接続する {#connect-to-a-real-host}
@@ -18,10 +18,10 @@ translation:
 ツール 2 つとリソース 1 つが、1 つのファイルに収まっています。このファイルについて、以降のどのホストにも関わる点が 3 つあります。
 
 * 引数なしの `mcp.run()` は **stdio** サーバーを起動します。ブロックし、stdin でプロトコルメッセージを読み、stdout に書き出します。これが、このページのどのホストも話すトランスポートです。ホストはこのファイルを子プロセスとして起動し、その 2 本のパイプを所有します。だからこそ、接続は常に「これがコマンドです」と伝えるだけで済みます。ポートを選ぶことはなく、どこかのポートで待ち受けるものもありません。
-* `run()` は `if __name__ == "__main__":` の下にあります。以降のものはすべてこのファイルを実行するのではなく**インポート**するので、ガードのない `run()` だと、何かがモジュールを読み込んだ瞬間にサーバーが起動してしまいます。
+* `run()` は `if __name__ == "__main__":` の下にあります。`mcp run` と `mcp install` はこのファイルを実行するのではなく**インポート**するので、ガードのない `run()` だと、何かがモジュールを読み込んだ瞬間にサーバーが起動してしまいます。
 * サーバーオブジェクトは `mcp` という名前のモジュールレベルのグローバル変数です。これは `mcp run` が探す名前です（`server` と `app` でも動きます）。別の名前を付けた場合は、`mcp run server.py:bookshop` のように明示的に指定します。
 
-このページの Python はこれが最後の 1 行です。ここから下はすべてホストの設定です。
+ホストに必要な Python コードはこれだけです。残りは設定です。
 
 ## 起動コマンド {#the-launch-command}
 
@@ -39,7 +39,7 @@ uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py
     ホストは最小限の `PATH` でサーバーを起動するため、そこに `uv` が入っていないことがあります。`uv` とだけ書いた部分を、`which uv`（macOS/Linux）または `where uv`（Windows）で得られる絶対パスに置き換えてください。`mcp install` が書き込むのもまさにこの形です。
 
 !!! note "このページはローカルの話"
-    ここで扱うものはすべて、ホストと同じマシン上でサーバーを動かします。ホストがファイルを stdio 経由で起動する形です。個人用のツールや 1 台のマシンで使うツールなら、まさにこれが正解です。ファイルを持っていない人たちにサーバーを渡すには、コマンドではなく **URL** を配ります。つまり、同じ `mcp` オブジェクトを Streamable HTTP で提供します。**[サーバーの実行](../run/index.md)** はその判断を 1 つの表にまとめており、**[デプロイとスケール](../run/deploy.md)** はそこから実際のホスト名に至るまでの道のりです。
+    ここで扱うものはすべて、ホストと同じマシン上でサーバーを動かします。ホストがファイルを stdio 経由で起動する形です。個人用のツールや 1 台のマシンで使うツールなら、まさにこれが正解です。ファイルを持っていない人たちにサーバーを渡すには、**[PyPI に公開する](#publish-to-pypi)** か、同じ `mcp` オブジェクトを Streamable HTTP で提供して **URL** を配ってください。**[サーバーの実行](../run/index.md)** では各トランスポートを比較し、**[デプロイとスケール](../run/deploy.md)** では実際のホスト名でサーバーを提供する方法を説明しています。
 
     また、ホストとは内部に MCP クライアントを持つアプリケーションにすぎないので、自分の Python コードがホストの役を演じることもできます。**[クライアントのトランスポート](../client/transports.md)** ではこの同じファイルを `Client(StdioServerParameters(...))` でサブプロセスとして起動し、**[テスト](testing.md)** ではプロセスを一切使わずにメモリ内で接続します。
 
@@ -157,12 +157,53 @@ Claude Desktop はサーバーごとにログを残します。`mcp-server-<NAME
 
 この 3 つに当てはまらない場合は、**[トラブルシューティング](../troubleshooting.md)** のページを参照してください。
 
+## PyPI に公開する {#publish-to-pypi}
+
+ほかの人が各自のマシンでサーバーを実行できるようにするには、Python パッケージとして公開します。
+
+まず、`bookshop-mcp` を PyPI でまだ使われていない名前に置き換えて、プロジェクトを作成してください。
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+ロックファイルはユーザーには配布されないので、`<3` は残しておいてください。SDK の新しいメジャーバージョンでサーバーが動かなくなるのを防げます。
+
+`__init__.py` の中身をサーバーのコードに置き換え、`main` という名前の関数から `mcp.run()` を呼び出してください。
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+ツールが `async` であっても、`main` は通常の `def` でなければなりません。
+
+`main` を呼び出すコマンドを uv がすでに追加しているので、`if __name__ == "__main__":` ブロックは必要ありません。
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    サーバーを [MCP Registry](https://modelcontextprotocol.io/registry/package-types#pypi-packages) にも掲載する予定なら、ビルドする前に README に `mcp-name:` の行を追加してください。レジストリはこの行を使って、パッケージが登録者本人のものであることを確認します。
+
+[パッケージをビルドして公開](https://docs.astral.sh/uv/guides/package/)してください。これで、uv をインストールしている人なら誰でも、次のコマンドを起動コマンドとして使えます。
+
+```bash
+uvx <your-package>
+```
+
+`uvx` は PyPI からパッケージをインストールし、パッケージと同じ名前のコマンドを実行します。そのため、一方の名前を変えたら、もう一方も合わせて変えてください。
+
 ## まとめ {#recap}
 
 * **ホスト**（Claude Desktop や IDE）は MCP クライアントを動かし、そのクライアントがサーバーを子プロセスとして stdio 経由で起動します。接続とは、起動コマンドを 1 つ渡すことです。
 * そのコマンドは `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py` です。有効化する venv は不要で、どのディレクトリからでも動きます。
 * **Claude Desktop** は、`mcp install` が代わりに設定してくれる唯一のホストです。その同じコマンド（`uv` への絶対パス、`--frozen`、インストール済みバージョンへの正確な固定を加えたもの）を `claude_desktop_config.json` に書き込むので、自分で書く必要はありません。
 * **Claude Code** は `claude mcp add bookshop -- <launch command>` です。**Cursor** は `mcpServers` の下に書く `.cursor/mcp.json` です。**VS Code** は `servers` の下に書く `.vscode/mcp.json` で、各エントリに `type` を付けます。
+* stdio サーバーを共有するには、PyPI に公開します。その場合の起動コマンドは `uvx <your-package>` です。
 * どこでも絶対パスを使い、設定を編集したらホストを再起動し、SDK 以外のものには決して stdout に書き込ませないでください。
 
 このページのどのホストも、同じファイルに同じコマンドで接続しました。そのファイルが何を「公開」できるかが、このドキュメントの残りのテーマです。**[ツール](../servers/tools.md)**、**[リソース](../servers/resources.md)**、そして stdio 以外のあらゆるトランスポートを扱う **[サーバーの実行](../run/index.md)** へと続きます。

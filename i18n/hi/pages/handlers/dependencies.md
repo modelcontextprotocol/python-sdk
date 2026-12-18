@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b0389403e98d25ad, e2cf58b43b285e86, a363e1a38e1a5971, 6cfac078feb18013, b4535bd61df337e6, e97ed44207f929fd]
+  sections: [b0389403e98d25ad, e2d97d054617ab5a, a363e1a38e1a5971, 6cfac078feb18013, b4535bd61df337e6, e97ed44207f929fd]
   tool: 1
 ---
 # Dependencies {#dependencies}
@@ -9,7 +9,7 @@ tool के arguments model से आते हैं। कुछ values क�
 
 **Dependencies** वे parameters हैं जिन्हें आपके अपने functions भरते हैं। आप parameter को annotate करते हैं, function का नाम देते हैं, और tool चलने से पहले SDK उसे call करता है।
 
-## एक declare करें {#declare-one}
+## dependency declare करें {#declare-one}
 
 parameter के type को `Annotated[...]` में लपेटें और `Resolve(fn)` जोड़ें:
 
@@ -33,10 +33,9 @@ parameter के type को `Annotated[...]` में लपेटें औ�
 {
   "type": "object",
   "properties": {
-    "title": {"title": "Title", "type": "string"}
+    "title": {"type": "string"}
   },
-  "required": ["title"],
-  "title": "reserve_bookArguments"
+  "required": ["title"]
 }
 ```
 

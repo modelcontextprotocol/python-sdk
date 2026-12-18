@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [f3ca8ac5f90f2dfa, 48e478ef7bd688b1, 563346d4d5804933, 52ac6a7734d6f581]
+  sections: [f3ca8ac5f90f2dfa, 0be77463695168e9, 563346d4d5804933, 52ac6a7734d6f581]
   tool: 1
 ---
 # 生命週期 {#lifespan}
@@ -20,8 +20,8 @@ translation:
 由下往上讀：
 
 * `app_lifespan` 在 `yield` **之前**連接 `Database`，並在**之後**於 `finally` 區塊中斷開連線。這就是啟動與關閉。
-* 它 yield 出一個 `AppContext`，一個普通的 dataclass，裝著你設定好的東西。今天一個欄位，明天十個。
-* `MCPServer("Bookshop", lifespan=app_lifespan)` 就是全部的接線。
+* 它 yield 出一個 `AppContext`，一個普通的 dataclass，裝著你設定好的東西。今天 1 個欄位，明天 10 個。
+* 只要寫 `MCPServer("Bookshop", lifespan=app_lifespan)` 就串接完成。
 * 在工具內部，yield 出來的物件就是 `ctx.request_context.lifespan_context`。
 
 生命週期只會執行**一次**。伺服器啟動時（第一個請求之前）進入，伺服器停止時離開。其間的每個請求都共用同一個 `AppContext`。
@@ -31,16 +31,15 @@ translation:
 
 ### 模型看到什麼 {#what-the-model-sees}
 
-沒有新東西。`ctx` 是一個 **Context** 參數，所以 SDK 會注入它，它永遠不會進到輸入 schema：
+沒有新東西。`ctx` 是一個 **Context** 參數，所以由 SDK 注入，永遠不會進到輸入 schema：
 
 ```json
 {
   "type": "object",
   "properties": {
-    "genre": {"title": "Genre", "type": "string"}
+    "genre": {"type": "string"}
   },
-  "required": ["genre"],
-  "title": "count_booksArguments"
+  "required": ["genre"]
 }
 ```
 

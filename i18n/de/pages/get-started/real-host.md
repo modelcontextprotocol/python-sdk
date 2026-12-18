@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3c4f2f06b4e978b6, 51ea5fbcb0e93563, 32d8808606ffdae0, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, fe55370fd931815b]
+  sections: [3c4f2f06b4e978b6, c19295e0bc661208, 42a1b91c5c3a0d4a, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, 9fdda52dc8e0d1bd, b64b1378f6e24ba8]
   tool: 1
 ---
 # Mit einem echten Host verbinden {#connect-to-a-real-host}
@@ -18,10 +18,10 @@ Das heißt: Sich mit einem Host zu verbinden ist eine einzige Handlung. Du nenns
 Zwei Tools und eine Ressource, eine Datei. Drei Dinge an dieser Datei sind für jeden der folgenden Hosts wichtig:
 
 * `mcp.run()` ohne Argumente startet einen **stdio**-Server: Er blockiert, liest Protokollnachrichten von stdin und schreibt sie auf stdout. Das ist der Transport, den jeder Host auf dieser Seite spricht. Der Host startet deine Datei als Kindprozess und besitzt diese beiden Pipes – deshalb bedeutet Verbinden immer nur „hier ist der Befehl“. Du wählst nie einen Port, und nichts lauscht auf einem.
-* `run()` steht unter `if __name__ == "__main__":`. Alles Folgende **importiert** diese Datei, statt sie auszuführen. Ein ungeschütztes `run()` würde also einen Server starten, sobald irgendetwas das Modul lädt.
+* `run()` steht unter `if __name__ == "__main__":`. `mcp run` und `mcp install` **importieren** diese Datei, statt sie auszuführen. Ein ungeschütztes `run()` würde also einen Server starten, sobald irgendetwas das Modul lädt.
 * Das Server-Objekt ist eine globale Variable auf Modulebene namens `mcp`. Nach diesem Namen sucht `mcp run` (`server` und `app` funktionieren auch). Nennst du es anders, gibst du den Namen explizit an: `mcp run server.py:bookshop`.
 
-Das war die letzte Zeile Python auf dieser Seite. Ab hier geht es nur noch um Host-Konfiguration.
+Mehr Python braucht ein Host nicht. Der Rest ist Konfiguration.
 
 ## Der Startbefehl {#the-launch-command}
 
@@ -44,10 +44,10 @@ Es ist außerdem der Befehl, den `mcp install` für dich in die Konfiguration vo
     Alles hier betreibt deinen Server auf der Maschine, auf der auch der Host läuft: Der Host
     startet deine Datei, über stdio. Für ein persönliches Tool oder eines für einen einzelnen
     Rechner ist das genau richtig. Um einen Server an Leute zu geben, die deine Datei *nicht*
-    haben, verteilst du eine **URL**, keinen Befehl: dasselbe `mcp`-Objekt, ausgeliefert über
-    Streamable HTTP. **[Den Server betreiben](../run/index.md)** fasst diese Entscheidung in
-    einer Tabelle zusammen, und **[Bereitstellen und skalieren](../run/deploy.md)** ist der Weg
-    von dort zu einem echten Hostnamen.
+    haben, **[veröffentliche ihn auf PyPI](#publish-to-pypi)** oder stelle dasselbe `mcp`-Objekt
+    über Streamable HTTP bereit und gib eine **URL** weiter.
+    **[Den Server betreiben](../run/index.md)** vergleicht die Transporte, und
+    **[Bereitstellen und skalieren](../run/deploy.md)** zeigt, wie du ihn unter einem echten Hostnamen erreichbar machst.
 
     Und ein Host ist nichts weiter als eine Anwendung mit einem MCP-Client darin. Dein eigenes
     Python kann also die Rolle des Hosts übernehmen: **[Client-Transporte](../client/transports.md)**
@@ -175,12 +175,54 @@ Claude Desktop führt pro Server ein Log: `mcp-server-<NAME>.log` ist das stderr
 
 Für alles jenseits dieser drei ist **[Fehlerbehebung](../troubleshooting.md)** die richtige Seite.
 
+## Auf PyPI veröffentlichen {#publish-to-pypi}
+
+Damit andere deinen Server auf ihren eigenen Rechnern ausführen können, veröffentliche ihn als Python-Paket.
+
+Lege das Projekt an und ersetze dabei `bookshop-mcp` durch einen Namen, der auf PyPI noch frei ist:
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+Wer deinen Server nutzt, bekommt dein Lockfile nicht. Lass das `<3` also stehen. Es verhindert, dass eine neue Hauptversion des SDK deinen Server lahmlegt.
+
+Ersetze den Inhalt von `__init__.py` durch deinen Server und rufe `mcp.run()` aus einer Funktion namens `main` auf:
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+`main` muss ein normales `def` sein, auch wenn deine Tools `async` sind.
+
+Einen Block mit `if __name__ == "__main__":` brauchst du nicht, denn uv hat bereits einen Befehl angelegt, der `main` aufruft:
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    Wenn du deinen Server auch in die [MCP-Registry](https://modelcontextprotocol.io/registry/package-types#pypi-packages) eintragen willst,
+    ergänze vor dem Build in deiner README eine Zeile mit `mcp-name:`. Damit prüft die Registry, ob das Paket dir gehört.
+
+[Baue und veröffentliche das Paket](https://docs.astral.sh/uv/guides/package/). Alle, die uv installiert haben, können dann diesen Startbefehl verwenden:
+
+```bash
+uvx <your-package>
+```
+
+`uvx` installiert das Paket von PyPI und führt den gleichnamigen Befehl aus. Wenn du also das eine umbenennst, benenne auch das andere um.
+
 ## Zusammenfassung {#recap}
 
 * Ein **Host** (Claude Desktop, eine IDE) betreibt einen MCP-Client, der deinen Server als Kindprozess über stdio startet. Verbinden heißt, ihm einen einzigen Startbefehl zu geben.
 * Dieser Befehl lautet `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py`: kein venv zu aktivieren, funktioniert aus jedem Verzeichnis.
 * **Claude Desktop** ist der eine Host, den `mcp install` für dich konfiguriert. Es schreibt genau diesen Befehl (plus den absoluten Pfad zu `uv`, `--frozen` und eine exakte Festlegung auf die installierte Version) in `claude_desktop_config.json`, damit du es nie selbst tun musst.
 * **Claude Code** ist `claude mcp add bookshop -- <launch command>`. **Cursor** ist `.cursor/mcp.json` unter `mcpServers`. **VS Code** ist `.vscode/mcp.json` unter `servers`, jeder Eintrag mit einem `type`.
+* Um einen stdio-Server weiterzugeben, veröffentliche ihn auf PyPI. Sein Startbefehl lautet dann `uvx <your-package>`.
 * Überall absolute Pfade, den Host nach jeder Änderung an seiner Konfiguration neu starten, und nie etwas anderes als das SDK auf stdout schreiben lassen.
 
 Jeder Host auf dieser Seite hat sich mit derselben Datei verbunden, mit demselben Befehl. Was diese Datei *bereitstellen* kann, ist der Rest dieser Dokumentation: **[Tools](../servers/tools.md)**, **[Ressourcen](../servers/resources.md)** und jeder Transport außer stdio in **[Den Server betreiben](../run/index.md)**.

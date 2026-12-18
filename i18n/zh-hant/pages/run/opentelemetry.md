@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -60,20 +60,20 @@ uv add opentelemetry-sdk opentelemetry-exporter-otlp
 
 如果傳入訊息不帶追蹤上下文，例如來自非本 SDK 用戶端的請求，伺服器 span 就直接掛在伺服器端目前的 span 底下，而不是另起一條全新的孤立追蹤。
 
+工具呼叫失敗時，兩端都看得到。如果結果帶有 `is_error=True`，用戶端 span 和伺服器 span 的狀態都會設為 error，`error.type` 則設為 `"tool_error"`。
+
 ## 關掉它 {#turning-it-off}
 
 追蹤是一個中介軟體，排在伺服器清單的第一個。如果真的想要一個完全不發出 span 的伺服器，把它拿掉：
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    那個 import 開頭有底線，這是刻意的。這個類別是暫定的，就像 [`Server.middleware`](../advanced/middleware.md) 是暫定的一樣，所以應該預期匯入路徑會改變。你幾乎不會需要這樣做：沒安裝 exporter 時 span 是免費的，所以通常的做法是讓它開著、不安裝 exporter 就好。
+    不管排在最前面的是哪個中介軟體，那一行都會把它移除，所以要在建立伺服器後立刻執行，而且只執行一次。再執行一次，就會默默移除負責[保護 `requestState`](../handlers/multi-round-trip.md#protecting-requeststate) 的那一個。
+
+    [中介軟體清單](../advanced/middleware.md)是暫定的，所以應該預期日後會有變動。你幾乎不會需要這樣做：沒安裝 exporter 時 span 是免費的，所以通常的做法是讓它開著、不安裝 exporter 就好。
 
 ## 重點回顧 {#recap}
 

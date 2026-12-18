@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # 資源 {#resources}
@@ -123,6 +123,8 @@ result.contents  # [TextResourceContents(uri="users://42/profile", text="User 42
 
 !!! tip
     不想從函式推導時，`@mcp.resource()` 也接受 `name=`、`title=` 和 `description=`。如果根本沒有函式要寫，`mcp.server.mcpserver.resources` 裡有現成的 `Resource` 類別（`TextResource`、`BinaryResource`、`FileResource`、`HttpResource`、`DirectoryResource`），用 `mcp.add_resource(...)` 註冊即可。
+
+    `HttpResource` 會假設內容是 JSON，所以用來抓取二進位檔案時，要宣告 `mime_type`（例如 `image/png`）。
 
 用戶端也可以**訂閱**資源，在它變更時收到通知；那是用戶端那一半的事，寫在 **[用戶端](../client/index.md)** 裡。
 

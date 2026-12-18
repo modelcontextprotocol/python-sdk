@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # リソース {#resources}
@@ -123,6 +123,8 @@ JSON にシリアライズできるほかのもの、つまりリスト、Pydant
 
 !!! tip
     関数から導き出したくないときは、`@mcp.resource()` に `name=`、`title=`、`description=` も渡せます。また、書くべき関数がそもそもないときのために、`mcp.server.mcpserver.resources` には既製の `Resource` クラス（`TextResource`、`BinaryResource`、`FileResource`、`HttpResource`、`DirectoryResource`）が用意されており、`mcp.add_resource(...)` で登録します。
+
+    `HttpResource` は JSON を前提としているので、バイナリファイルを取得するときは `mime_type`（たとえば `image/png`）を宣言してください。
 
 クライアントはリソースを**購読**して、変更があったときに通知を受け取ることもできます。これはクライアント側の話なので、**[クライアント](../client/index.md)** で説明しています。
 

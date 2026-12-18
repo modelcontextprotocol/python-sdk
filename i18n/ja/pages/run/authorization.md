@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d62c13457fc4a534, 80e73abaca6e0652, 128a492d18295f64, 14ad3bc7904036bb, 54a6697833fcc1d9, fe1626fdd5aad1da, 811d083c1da8bcf6]
+  sections: [af8b459d2fd1f994, 80e73abaca6e0652, a5315d109c7b363d, e8c66530f48f7b22, 54a6697833fcc1d9, 6788d41d9204b7ed, 7f1509248a4837f4, 6d72268df19466e0]
   tool: 1
 ---
 # 認可 {#authorization}
@@ -9,7 +9,7 @@ Streamable HTTP を使うと、MCP サーバーはごく普通の Web サービ�
 
 OAuth の用語でいえば、サーバーは**リソースサーバー**です。誰かをサインインさせることはなく、トークンを発行することもありません。やることは 1 つだけです。各リクエストの `Authorization` ヘッダーを見て、そこに入っているトークンが有効かどうかを判断します。
 
-このページはサーバー側の話です。認可サーバーを見つけてトークンを取得するクライアントについては、**[OAuth クライアント](../client/oauth-clients.md)**を参照してください。
+このページはサーバー側の話です。認可サーバーを見つけてトークンを取得するクライアントについては、**[OAuth](../client/oauth.md)** を参照してください。
 
 ## 3 つの当事者 {#the-three-parties}
 
@@ -34,7 +34,7 @@ OAuth の用語でいえば、サーバーは**リソースサーバー**です�
 `AuthSettings` はリソースサーバーの表向きの顔です。
 
 * `issuer_url`：トークンを発行する認可サーバー。
-* `resource_server_url`：この MCP エンドポイントの公開 URL。トークンが「どの」リソース向けかを示す名前であり、ディスカバリードキュメントが置かれる場所でもあります。
+* `resource_server_url`：この MCP エンドポイントの公開 URL。トークンが「どの」リソース向けかを識別するもので、SDK はこの値から [Protected Resource Metadata](#discovery) の URL を組み立てます。
 * `required_scopes`：すべてのトークンがこれらをすべて持っている必要があります。
 * `validate_token_resource`：`AccessToken.resource` が `resource_server_url` でないトークンをすべて拒否します。`resource_server_url` を設定したままこれを未設定にすると警告（`MCPDeprecationWarning`）が出て、`False` として動作します。3.0 ではリソースサーバーのデフォルトが `True` になります。
   * 認可サーバーが、クライアントの要求した `resource` にトークンを結び付ける場合は有効にしてください。MCP クライアントはこれを常に送ります。`resource_server_url` は、クライアントが接続する URL と正確に一致させてください。
@@ -71,16 +71,18 @@ OAuth の用語でいえば、サーバーは**リソースサーバー**です�
 このサーバーのことを何も知らないクライアントは、このドキュメントを手がかりに入口を見つけます。`authorization_servers` を読み、そこへトークンを取りに行きます。このドキュメントは 1 行も自分では書いていません。
 
 !!! check
-    トークンなしで（あるいはベリファイアーが `None` を返したトークンで）`/mcp` を呼び出すと、リクエストは入口で止められます。
+    トークンなしで `/mcp` を呼び出すと、サーバーはリクエストを拒否します。
 
     ```text
     HTTP/1.1 401 Unauthorized
-    WWW-Authenticate: Bearer error="invalid_token", error_description="Authentication required", resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
+    WWW-Authenticate: Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
 
     {"error": "invalid_token", "error_description": "Authentication required"}
     ```
 
     何もパースされず、ツールも実行されていません。そして `WWW-Authenticate` にある `resource_metadata` のポインターこそが、ディスカバリーを自動化する仕掛けです。401 -> メタデータドキュメント -> 認可サーバー -> トークン -> 再試行、という流れです。
+
+    ベリファイアーが `None` を返したトークンにも同じ 401 が返り、この場合はヘッダーにも `error="invalid_token"` が入ります。有効でも `notes:read` を持たないトークンには 403 が返り、何を要求すればよいかが `scope="notes:read"` でクライアントに伝わります。
 
 !!! warning
     これらはどれも `stdio` を保護しません。パイプには `Authorization` ヘッダーがないので、そこで `token_verifier` が参照されることはありません。`stdio` サーバーのセキュリティ境界は、それを起動したプロセスです。テストで使うインメモリの `Client(mcp)` も同じです。サーバーオブジェクトに直接接続し、認可を含む HTTP レイヤーを丸ごと飛ばします。
@@ -103,6 +105,25 @@ OAuth の用語でいえば、サーバーは**リソースサーバー**です�
 alice (scopes: notes:read)
 ```
 
+## 省略可能なスコープ {#optional-scopes}
+
+クライアントはサインインするとき、Protected Resource Metadata に載っているスコープを要求します。デフォルトでは、`required_scopes` がそれにあたります。
+
+すべてのリクエストで必須にすることなくスコープを告知するには、**`scopes_supported`** を設定してください。
+
+```python title="server.py" hl_lines="30-31 40-42"
+--8<-- "docs_src/authorization/tutorial003.py"
+```
+
+これでクライアントは両方のスコープを要求しますが、サーバーは `notes:read` しか持たないトークンも引き続き受け付けます。SDK が確認するのは `required_scopes` だけなので、`notes:write` の有無は `add_note` が自分で確認します。
+
+SDK は `scopes_supported` を Protected Resource Metadata に載せます。401 や 403 の `WWW-Authenticate` ヘッダーにも、`scope="notes:read notes:write"` という形で入れます。
+
+SDK はこのリストに `required_scopes` を追加しません。そのため、サーバーが受け付けるトークンを得るうえでクライアントが要求しなければならないスコープは、リストに含めてください。また、リストは短く保ってください。クライアントはリストにあるスコープを**すべて**要求します。
+
+!!! tip
+    同じスコープでも、リストごとに名前が異なることがあります。Microsoft Entra では、クライアントは `api://<app-id>/read` を要求し、スコープが `read` のトークンを受け取ります。長いほうの名前を `scopes_supported` に、短いほうを `required_scopes` に入れてください。
+
 ## SDK がやらない半分 {#the-half-the-sdk-doesnt-do}
 
 SDK が提供するのはリソースサーバーの半分、つまり検証、告知、拒否です。ログインページも、同意画面も、トークンも提供しません。
@@ -111,6 +132,10 @@ SDK が提供するのはリソースサーバーの半分、つまり検証、�
 
 !!! info
     コンストラクターにはもう 1 つ、`auth_server_provider=` という引数があり、完全な認可サーバーを MCP サーバーの中に埋め込みます。これは MCP の認可仕様が土台にしている AS/RS 分離より前からあるものです。新しく作るサーバーでは使うべきではありません。
+
+    この埋め込みサーバーでは、`token_endpoint_auth_method="none"` で登録したクライアントは**パブリッククライアント**として扱われ、シークレットは発行されません。認証方式を省略したクライアントには `client_secret_post` が割り当てられ、送信が必須のシークレットも発行されます。
+
+    すでに `auth_server_provider=` を使っていて新しいスコープを告知する場合は、プロバイダーが保存している各クライアントの `scope` フィールドにそのスコープを追加してください。追加しないと、それらのクライアントのサインインが `invalid_scope` で失敗します。`ClientRegistrationOptions.valid_scopes` を設定している場合は、そちらにも追加してください。そうしないと登録が失敗します。
 
 認可サーバーは、ユーザーが同意画面をクリックして進む代わりに、企業の ID プロバイダーが署名したアサーションを受け付けることもできます。SDK はこのやり取りの両側をサポートしています。このグラントと、それを提示するクライアントについては、**[ID アサーション](../client/identity-assertion.md)**を参照してください。
 
@@ -123,4 +148,4 @@ SDK が提供するのはリソースサーバーの半分、つまり検証、�
 * どのハンドラーでも、`get_access_token()` を呼べば誰が呼び出しているかがわかります。
 * 認可は HTTP の関心事です。`stdio` とインメモリのテストクライアントがそれを目にすることはありません。
 
-クライアント側の半分（認可サーバーを見つけてトークンを取得してくれる部分）については、**[OAuth クライアント](../client/oauth-clients.md)**を参照してください。そして、ユーザーに尋ねる代わりに ID を「アサート」するクライアントについては、**[ID アサーション](../client/identity-assertion.md)**を参照してください。
+クライアント側の半分（認可サーバーを見つけてトークンを取得してくれる部分）については、**[OAuth](../client/oauth.md)** を参照してください。そして、ユーザーに尋ねる代わりに ID を「アサート」するクライアントについては、**[ID アサーション](../client/identity-assertion.md)**を参照してください。

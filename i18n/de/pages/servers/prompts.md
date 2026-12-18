@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d65c098f37f5b6c3, dd0c2724d6f2877e, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 2b984a3bf37a0ddd]
+  sections: [d65c098f37f5b6c3, 9ef9903ccd3b0b75, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 71289c4149309860, 2b984a3bf37a0ddd]
   tool: 1
 ---
 # Prompts {#prompts}
@@ -61,15 +61,15 @@ Das ist der ganze Lebenslauf eines Prompts: unter seinem Namen aufgelistet, bei 
 
 !!! check
     `required` wird durchgesetzt, bevor deine Funktion läuft. Renderst du `review_code` ohne `code`,
-    schlägt der Request selbst mit einem JSON-RPC-Fehler (Code `-32603`) fehl:
+    schlägt der Request selbst mit einem JSON-RPC-Fehler (Code `-32602`, Invalid params) fehl:
 
     ```text
-    mcp.shared.exceptions.MCPError: Internal server error
+    mcp.shared.exceptions.MCPError: Missing required arguments: {'code'}
     ```
 
     Es gibt kein Fehlerergebnis im Stil eines Tools, das man einem Modell zurückgeben könnte, denn es ist
-    kein Modell beteiligt: Der Aufruf löst eine Exception aus. Der Grund (`Missing required arguments: {'code'}`)
-    landet im Log deines Servers.
+    kein Modell beteiligt: Der Aufruf löst eine Exception aus. Anhand des Fehlercodes kannst du fehlende
+    erforderliche Argumente von internen Fehlern unterscheiden.
 
 ### Ausprobieren {#try-it}
 
@@ -188,6 +188,16 @@ Prompts lassen sich hinzufügen, während Clients verbunden sind, z. B. damit ei
 * `mcp.add_prompt(Prompt.from_function(fn, name=..., description=...))` registriert eine Funktion genau so, wie `@mcp.prompt()` es täte, und `mcp.remove_prompt(name)` ist die Umkehrung. `add_prompt` behält einen vorhandenen Eintrag gleichen Namens, statt ihn zu überschreiben; deshalb entfernt das Tool zuerst einen etwaigen alten, damit Speichern ein Ersetzen ist. `prompts/list` spiegelt die Änderung sofort wider.
 * `await ctx.notify_prompts_changed()` sendet `notifications/prompts/list_changed` an jeden `2026-07-28`-Client, der auf einem `subscriptions/listen`-Stream lauscht (**[Abonnements](../handlers/subscriptions.md)**). `await ctx.session.send_prompt_list_changed()` sendet sie an den aufrufenden Client, wenn dieser älter als 2026 ist (**[Legacy-Clients unterstützen](../run/legacy-clients.md)**). Rufe beide auf; jede tut nichts, wenn es niemanden zu benachrichtigen gibt.
 * Ein Client, der die Benachrichtigung erhält, ruft `prompts/list` erneut auf. Im Python-`Client` ist das `async with client.listen(prompts_list_changed=True) as sub:`, was ein `PromptsListChanged`-Event liefert.
+
+## Metadaten für den Client {#metadata-for-the-client}
+
+Dein Client möchte vielleicht mehr über einen Prompt wissen, etwa unter welcher Kategorie er ihn anzeigen soll. Übergib das als `meta=`:
+
+```python title="server.py" hl_lines="6"
+--8<-- "docs_src/prompts/tutorial007.py"
+```
+
+Das Dictionary wird als `_meta` im `prompts/list`-Eintrag des Prompts gesendet. Ein Python-Client liest es über `prompt.meta` aus.
 
 ## Zusammenfassung {#recap}
 

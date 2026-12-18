@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # Progression {#progress}
@@ -54,7 +54,7 @@ anyio.run(main)
 La fonction de rappel (callback) est une fonction `async` qui prend exactement ce que le serveur a signalé : `progress`, `total`, `message`.
 
 !!! info
-    `progress_callback` est le même paramètre quoi que vous ayez passé à `Client` : une URL comme ici, un `StdioServerParameters`, ou l’objet serveur dans un test. Attention toutefois au timing sur un vrai transport. Chaque notification est acheminée seule, à côté de la réponse, si bien qu’une fonction de rappel lente peut encore être en cours d’exécution après le retour de `call_tool`. Seule la connexion de test en mémoire exécute la fonction de rappel de façon synchrone et garantit que chaque signalement arrive d’abord.
+    `progress_callback` est le même paramètre quoi que vous ayez passé à `Client` : une URL comme ici, un `StdioServerParameters` ou l’objet serveur dans un test. Attention toutefois à la chronologie sur un vrai transport. Chaque notification est acheminée seule, à côté de la réponse, si bien que des fonctions de rappel lentes peuvent [se chevaucher](#keep-updates-in-order) et être encore en cours d’exécution après le retour de `call_tool`. Seule la connexion de test en mémoire exécute la fonction de rappel de façon synchrone et garantit que chaque signalement arrive d’abord.
 
 ### Essayer {#try-it}
 
@@ -87,6 +87,19 @@ Chaque `await ctx.report_progress(...)` côté serveur est devenu un appel à `s
     ```
 
     Aucune erreur, aucun avertissement, même résultat. `report_progress` **ne fait rien quand l’appelant n’a pas demandé la progression** : vous signalez donc sans condition et n’avez jamais à vous demander si quelqu’un écoute.
+
+### Garder les mises à jour dans l’ordre {#keep-updates-in-order}
+
+Le client n’attend pas qu’une fonction de rappel se termine pour lancer la suivante. Si la vôtre attend quelque chose, comme une écriture en base de données, une mise à jour plus ancienne peut se terminer en dernier et en écraser une plus récente.
+
+Utilisez un verrou pour exécuter les fonctions de rappel une par une :
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* Prenez le verrou avant d’attendre quoi que ce soit d’autre dans la fonction de rappel. Les mises à jour s’exécutent alors dans leur ordre d’arrivée.
+* Reprenez-le après `call_tool` pour attendre les mises à jour restantes, afin que `Done` soit enregistré en dernier.
 
 ## Quand vous ne connaissez pas le total {#when-you-dont-know-the-total}
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # Completions {#completions}
@@ -39,8 +39,8 @@ Adicione **uma** função decorada com `@mcp.completion()`:
 * Você retorna um `Completion(values=[...])`, ou `None` quando não tem nada a oferecer.
 
 !!! tip
-    `argument.value` é o prefixo que o usuário digitou. O SDK **não** filtra para você: o que
-    você colocar em `values` é o que a UI mostra. O `startswith` é você quem escreve.
+    `argument.value` é o prefixo que o usuário digitou. O SDK **não** filtra para você.
+    O `startswith` é você quem escreve.
 
 ### Experimente {#try-it}
 
@@ -114,9 +114,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 Tire o `context_arguments=` e a mesma chamada retorna `[]`. O handler não tem como saber quais repositórios oferecer antes de saber quem é o owner.
 
-!!! info
-    `Completion` também aceita `total=` e `has_more=`. Defina-os quando `values` for uma fatia de uma
-    lista maior, para que a UI possa mostrar *"e mais 200"*. A maioria dos handlers nunca precisa deles.
+## Listas longas {#long-lists}
+
+Uma resposta comporta no máximo **100 valores**, então coloque as melhores correspondências primeiro. Se você retornar 300, o SDK envia os 100 primeiros com `total=300` e `has_more=True`, o que permite que uma UI mostre *"e mais 200"*.
+
+Se você mesmo encurtar a lista, com um `LIMIT` em uma query, por exemplo, defina `has_more=True` no `Completion` e também `total=`, se souber o valor.
 
 ## Recapitulando {#recap}
 

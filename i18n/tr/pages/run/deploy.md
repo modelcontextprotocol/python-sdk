@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # Dağıtım ve ölçekleme {#deploy-scale}
@@ -26,9 +26,12 @@ Gerçek bir ana bilgisayar adının arkasına dağıtıldığında, aynı varsay
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* `allowed_hosts` girdileri tam eşleşen dizgelerdir: `"mcp.example.com"` yalın bir `Host` başlığıyla, `"mcp.example.com:*"` ise herhangi bir portla eşleşir. İkisini de listeleyin.
+* `allowed_hosts` girdileri, büyük/küçük harf farkı dışında birebir eşleşmek zorundadır: `"mcp.example.com"` yalın bir `Host` başlığıyla, `"mcp.example.com:*"` ise herhangi bir portla eşleşir. İkisini de listeleyin.
 * `allowed_origins` yalnızca tarayıcılar için önemlidir, çünkü başka hiçbir şey `Origin` göndermez. **[Mevcut bir uygulamaya ekleme](asgi.md)** sayfasındaki CORS yapılandırmasının sunucu tarafındaki ikizidir.
-* `Host` başlığını zaten denetleyen bir ters vekil sunucunun arkasında, dürüst yapılandırma denetimi kapatmaktır: `TransportSecuritySettings(enable_dns_rebinding_protection=False)`.
+* Bir tarayıcı uzantısının origin'i her kurulumda farklı olabilir; bu yüzden `allowed_origins` bir şemanın tamamını da kabul eder: `"moz-extension://*"` tüm Firefox uzantılarına izin verir. Bu, `http` veya `https` için çalışmaz. Her web sitesinin origin'ini ayrı ayrı listeleyin, örneğin `"https://app.example.com"`.
+* `Host` başlığını zaten denetleyen bir ters vekil sunucunun arkasında bu denetimi kapatın: `allowed_hosts=` yerine `validate_host=False` kullanın. `Origin` yine de denetlenir.
+* `validate_origin=False` yalnızca `Origin` denetimini kapatır. Spesifikasyon sunucuların `Origin` başlığını doğrulamasını zorunlu kılar; yani bu durumda doğrulamayı kendiniz yapmak zorundasınız. Aksi halde herhangi bir web sitesi, CORS ayarları gevşek olan ve kimlik doğrulaması yapmayan bir sunucunun araçlarını çağırabilir.
+* İki başlığı da zaten başka bir şey denetliyorsa, `enable_dns_rebinding_protection=False` iki denetimi birden kapatır.
 * localhost dışında bir `host=` geçirmek (örneğin `host="mcp.example.com"`) o ana bilgisayar adını izin listesine **almaz**. Yalnızca localhost varsayılanının korumayı devreye sokmasını engeller; bu da her Host ve Origin'in kabul edilmesi demektir. Bunun yerine ne demek istediğinizi `transport_security=` ile söyleyin.
 
 !!! check

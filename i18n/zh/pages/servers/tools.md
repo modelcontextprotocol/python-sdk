@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [e4cc390d56573409, f30cf8103a6e918c, 2c97b9f888398951, 048e5471dfa71aea, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, f6c0e02e6ea5a363]
+  sections: [e4cc390d56573409, 3fb34eb6fbce3498, 5f8d88741a00eb87, 242375a4fc78c87c, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, 188ad90c428ffdbf, 0207f9fc58feb7e3]
   tool: 1
 ---
 # 工具 {#tools}
@@ -29,15 +29,14 @@ SDK 根据这些类型提示生成一份 JSON Schema，并在 `tools/list` 时�
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"type": "integer"}
   },
-  "required": ["query", "limit"],
-  "title": "search_booksArguments"
+  "required": ["query", "limit"]
 }
 ```
 
-两个参数都在 `required` 里，因为都没有默认值。这一点马上就会改。（`title` 键是 Pydantic 附带生成的；属性、属性的类型和 `required` 才是契约。）
+两个参数都在 `required` 里，因为都没有默认值。这一点马上就会改。这里没有 `title` 键：SDK 会去掉 Pydantic 生成的标题，因为它们只是重复了类名和字段名。你自己用 `Field(title=...)` 设置的标题会保留。
 
 也没有 `$schema` 键：不带这个键的模式，MCP 一律按 **JSON Schema 2020-12** 处理，而 Pydantic 生成的正是它，所以在你到 **[底层 Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)** 上手写模式之前，没有什么需要选择的。
 
@@ -83,11 +82,10 @@ Inspector 会渲染出一个表单，里面有一个必填的 `query` 文本字�
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -120,6 +118,18 @@ Inspector 会渲染出一个表单，里面有一个必填的 `query` 文本字�
 
 !!! info
     如果用过 FastAPI 或 Pydantic，这些你全都已经会了。同一个 `Field`、同一个 `Annotated`、同一套校验。这里没有任何 MCP 特有的东西要学。
+
+### 重命名参数 {#renaming-an-argument}
+
+有时想用的参数名在 Python 里不合法，比如 `from`。这时给参数加一个 `alias`：
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+模式里写的是 `from`，模型发来的也是 `from`，而你的函数通过 `from_` 接收它。
+
+如果函数外面包了一层转发 `**kwargs` 的装饰器，就改用 `Field(validation_alias="from")`。用 `alias` 时，装饰器拿到的是 `from`，你的函数接收不了。
 
 ## 用模型作参数 {#a-model-as-a-parameter}
 
@@ -160,6 +170,21 @@ SDK 推断出来的一切，都可以在装饰器里覆盖：
 !!! tip
     如果不想从函数名和文档字符串推导名称和描述，`@mcp.tool()` 也接受 `name=` 和 `description=`。大多数时候，直接推导就够了。
 
+## 服务器指令 {#server-instructions}
+
+文档字符串描述的是单个工具。要告诉模型各个工具如何**配合**，就给服务器设置 `instructions`：
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+客户端连接时会收到这个字符串，也就是 `client.instructions`。之后**宿主**（与用户对话的那个应用）可以把它交给模型，通常是放在系统提示词里。
+
+涉及多个工具的指引就写在 `instructions` 里：先调用哪个，什么时候选这个而不选那个，它们有什么共同的限制。写得简短些，不要重复文档字符串里的内容。
+
+!!! warning
+    指令只是建议。宿主可以不传，模型可以忽略，也没有什么能阻止客户端先调用 `reserve_book`。要强制执行某条规则，就在工具里检查。
+
 ## 回顾 {#recap}
 
 * 在函数上加 `@mcp.tool()`，它就成了工具。名称来自函数名，描述来自文档字符串。
@@ -168,5 +193,6 @@ SDK 推断出来的一切，都可以在装饰器里覆盖：
 * 要接收结构化的“请求体”，就用 Pydantic 模型参数。
 * 错误的参数会替你拒掉，并附带一条模型能读懂、也能据此纠正的错误信息。
 * I/O 用 `async def`，其他一律用普通的 `def`。
+* 服务器上的 `instructions=` 告诉模型各个工具如何配合。
 
 **[结构化输出](structured-output.md)** 讲的是你 `return` 的值之后会怎样。

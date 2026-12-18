@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # Progress {#progress}
@@ -25,7 +25,7 @@ translation:
 
 `ctx` अपने type hint की वजह से inject होता है और model इसे कभी नहीं देखता: `import_catalog` के input schema में सिर्फ़ एक property है, `urls`। **[Context](context.md)** page पूरी तरह उसी object के बारे में है; progress उन चीज़ों में से एक है जो वह आपको देता है।
 
-## Client से सुनें {#listen-for-it-from-the-client}
+## client से सुनें {#listen-for-it-from-the-client}
 
 client **हर call पर** अलग से opt in करता है, `call_tool` को `progress_callback=` देकर:
 
@@ -56,8 +56,8 @@ callback एक `async` function है जो ठीक वही लेता 
 !!! info
     `Client` को आपने चाहे जो भी दिया हो, `progress_callback` parameter वही रहता है: यहाँ की तरह
     URL, कोई `StdioServerParameters`, या test में server object। हाँ, असली transport पर timing का
-    ध्यान रखें। हर notification अपने आप में अलग, response के साथ-साथ पहुँचता है, इसलिए एक धीमा
-    callback `call_tool` के लौटने के बाद भी चल रहा हो सकता है। सिर्फ़ in-process test connection
+    ध्यान रखें। हर notification अपने आप में अलग, response के साथ-साथ पहुँचता है, इसलिए धीमे
+    callbacks [overlap](#keep-updates-in-order) हो सकते हैं और `call_tool` के लौटने के बाद भी चलते रह सकते हैं। सिर्फ़ in-process test connection
     ही callback को inline चलाता है और यह पक्का करता है कि हर report पहले पहुँचे।
 
 ### इसे आज़माएँ {#try-it}
@@ -92,9 +92,22 @@ server पर हर `await ctx.report_progress(...)` client पर `show` क�
     {'result': 'Imported 2 records.'}
     ```
 
-    कोई error नहीं, कोई warning नहीं, वही result। जब caller ने progress नहीं माँगा हो तब
+    कोई error नहीं, कोई warning नहीं, वही result। **जब caller ने progress नहीं माँगा हो** तब
     `report_progress` **no-op** है, इसलिए आप बिना शर्त report करें और कभी यह सोचने की ज़रूरत नहीं
     कि कोई सुन भी रहा है या नहीं।
+
+### updates को क्रम में रखें {#keep-updates-in-order}
+
+client अगला callback शुरू करने से पहले पिछले के पूरा होने का इंतज़ार नहीं करता। अगर आपका callback database write जैसी किसी चीज़ को await करता है, तो कोई पुराना update सबसे बाद में पूरा होकर नए update को overwrite कर सकता है।
+
+callbacks को एक-एक करके चलाने के लिए lock इस्तेमाल करें:
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* callback में कुछ और await करने से पहले lock लें। तब updates उसी क्रम में चलते हैं जिसमें वे आए थे।
+* बचे हुए updates का इंतज़ार करने के लिए `call_tool` के बाद फिर से lock लें, ताकि `Done` सबसे बाद में save हो।
 
 ## जब total पता न हो {#when-you-dont-know-the-total}
 

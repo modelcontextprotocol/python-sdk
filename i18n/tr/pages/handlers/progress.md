@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # İlerleme {#progress}
@@ -56,9 +56,9 @@ Callback, sunucunun bildirdiklerini olduğu gibi alan `async` bir fonksiyondur: 
 !!! info
     `Client`'a ne verirseniz verin `progress_callback` aynı parametredir: buradaki gibi bir URL, bir
     `StdioServerParameters` ya da testteki sunucu nesnesi. Yine de gerçek bir aktarım üzerinde
-    zamanlamaya dikkat edin. Her bildirim yanıtın yanında, kendi başına iletilir; bu yüzden yavaş bir
-    callback, `call_tool` döndükten sonra hâlâ çalışıyor olabilir. Yalnızca süreç içi test bağlantısı
-    callback'i satır içinde çalıştırır ve her bildirimin önce ulaşmasını garanti eder.
+    zamanlamaya dikkat edin. Her bildirim yanıtın yanında, kendi başına iletilir; bu yüzden yavaş
+    callback'ler [üst üste binebilir](#keep-updates-in-order) ve `call_tool` döndükten sonra hâlâ çalışıyor olabilir.
+    Yalnızca süreç içi test bağlantısı callback'i satır içinde çalıştırır ve her bildirimin önce ulaşmasını garanti eder.
 
 ### Deneyin {#try-it}
 
@@ -95,6 +95,19 @@ Sunucudaki her `await ctx.report_progress(...)`, istemcide sırasıyla bir `show
     Hata yok, uyarı yok, sonuç aynı. `report_progress`, **çağıran taraf ilerleme istemediğinde hiçbir
     şey yapmaz**; bu yüzden koşulsuz bildirirsiniz ve birinin dinleyip dinlemediğini asla merak etmeniz
     gerekmez.
+
+### Güncellemelerin sırasını koruma {#keep-updates-in-order}
+
+İstemci, sonraki callback'i başlatmak için öncekinin bitmesini beklemez. Callback'iniz veritabanına yazma gibi bir işlemi bekliyorsa eski bir güncelleme en son bitip daha yeni olanın üzerine yazabilir.
+
+Callback'leri teker teker çalıştırmak için bir kilit kullanın:
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* Callback'in içinde başka herhangi bir şeyi beklemeden önce kilidi alın. Böylece güncellemeler geldikleri sırayla çalışır.
+* Kalan güncellemeleri beklemek için `call_tool`'dan sonra kilidi yeniden alın; bu sayede `Done` en son kaydedilir.
 
 ## Toplamı bilmediğinizde {#when-you-dont-know-the-total}
 

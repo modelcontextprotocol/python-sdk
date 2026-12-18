@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 1a436007f5f54779, c6b2078ed1e63ba5]
+  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 98f0434d0b39cef8, c6b2078ed1e63ba5]
   tool: 1
 ---
 # errors संभालना {#handling-errors}
@@ -139,6 +139,8 @@ resources भी यही रेखा खींचते हैं, और आ
 `get_author` को ऐसा `title` भेजें जो string नहीं है, और SDK आपको call करने से **पहले** ही उसे input schema के आधार पर ठुकरा देता है, उसी तरह के `is_error=True` tool error के रूप में जिसे model पढ़ और सुधार सकता है। **[Tools](tools.md)** यही अस्वीकृति `Field(le=50)` constraint के साथ दिखाता है।
 
 इसका मतलब है `raise` statements की एक पूरी श्रेणी जो आपको लिखनी नहीं पड़ती: अपने ही type hints को दोबारा validate न करें।
+
+error बताता है कि किस argument ने कौन सा नियम तोड़ा, और भेजी गई value को शामिल नहीं करता। यह पूरा redaction नहीं है: dictionary keys फिर भी दिख सकती हैं, और वह value भी जिसे कोई validator (आपका या Pydantic का) अपने message में quote करता है।
 
 !!! info
     इस page पर जो कुछ **client** को दिखता है, वह उस in-memory `Client` को भी दिखता है जिससे आप

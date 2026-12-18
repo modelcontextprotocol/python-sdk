@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [2c79b6338e09b7ac, 9d5d10a5f0405d0a, 1086e77ce561cd7f, a3f71823df5efc31, 9fc7109f72201cae, d50fe7faead8cf68, 7bf25983df655b66, 6330e1f4c6029683, 2f1749c8c133fa1c, 8db7116fc8ddd0ee, 2090d99b355bc2c7, 0fde3bcea081ba3a]
+  sections: [2c79b6338e09b7ac, 41080e094a33725a, 1086e77ce561cd7f, a3f71823df5efc31, 9fc7109f72201cae, d50fe7faead8cf68, 7bf25983df655b66, 6330e1f4c6029683, 2f1749c8c133fa1c, a00d1266ba375411, bcc0023a23b3be3f, 0fde3bcea081ba3a]
   tool: 1
 ---
 # Düşük seviyeli Server {#the-low-level-server}
@@ -66,7 +66,7 @@ asyncio.run(main())
 `@mcp.tool()` sürümünün ürettiği metnin aynısı. İki gerçek fark var:
 
 * `result.structured_content` değeri `None`. Yüksek seviyeli sunucu `-> str` dönüş türünü sizin yerinize `{"result": ...}` içine sarmalar; burada sizin oluşturmadığınızı kimse oluşturmaz.
-* `list_tools`, **sizin** yazdığınız şemayı karakteri karakterine döndürür. Yüksek seviyeli sürümde her özellikte `"title": "Query"`, kökte de `"title": "search_booksArguments"` vardı: Pydantic'in bıraktığı izler. Burada ise ağa giden bir şey varsa onu oraya siz koymuşsunuzdur.
+* `list_tools`, **sizin** yazdığınız şemayı karakteri karakterine döndürür. Burada, iletilen veride bir şey varsa onu oraya siz koymuşsunuzdur.
 
 Testte uvicorn'u ve portu atlarsınız: `Client(server)`, düşük seviyeli bir `Server`'ı süreç içinde tıpkı bir `MCPServer`'ı aldığı gibi alır; **[Test etme](../get-started/testing.md)** sayfasının anlattığı kalıp da budur.
 
@@ -188,7 +188,21 @@ Yapıcı, MCP'nin tanımladığı metotları kapsar. `add_request_handler` geri 
 * `params_type`, gelen `params`'ın işleyiciniz çalışmadan **önce** doğrulandığı modeldir; yani özel metotlar, araçların almadığı doğrulamayı *alır*. `_meta` alanının diğer her metotta olduğu gibi ayrıştırılması için `RequestParams`'tan alt sınıf türetin.
 * İşleyici bir `BaseModel`, bir `dict` ya da `None` döndürür. SDK bunu JSON-RPC sonucuna serileştirir.
 
-Dürüst bir uyarı: yüksek seviyeli `Client`'ta yalnızca MCP'nin tanımladığı metotlar için fiiller vardır, yani `client.reindex()` diye bir şey yoktur. Satıcıya özel bir metot, varlığından zaten haberdar olan bir eş içindir: sizin de dağıttığınız bir istemci ya da JSON-RPC konuşan başka bir servisiniz.
+Metodu kendi `Client`'ınızdan (örneğin bir yönetim betiğinden) çağırmak için bir `Method` ile tanımlayın:
+
+```python
+from mcp import Client, Method
+
+REINDEX = Method("bookshop/reindex", ReindexParams, ReindexResult)
+
+
+async def reindex_all(client: Client) -> ReindexResult:
+    return await client.request(REINDEX, ReindexParams(full=True))
+```
+
+İşleyiciyi `server.add_method(REINDEX, reindex)` ile kaydederseniz sunucu, sonucu da doğrular. Sonuç türü olmayan bir `Method` bildirimdir ve bu yolla eklenen bir işleyici `2026-07-28` Streamable HTTP üzerinde de çalışır.
+
+Özel bir metot, varlığından zaten haberdar olan bir eş içindir: yine sizin dağıttığınız bir istemci ya da JSON-RPC konuşan başka bir servisiniz.
 
 Sahiplenemeyeceğiniz tek bir metot var:
 
@@ -210,6 +224,7 @@ Bunların her biri, artık kavramlarını bildiğiniz birer fikir; her birinin k
 * `on_list_resources`, `on_read_resource`, `on_list_prompts`, `on_get_prompt`, `on_completion`, diğer ilkel öğeler için aynı `(ctx, params) -> result` biçimidir.
 * `on_subscriptions_listen`, 2026-07-28 `subscriptions/listen` akışını sunar. Bir `SubscriptionBus` üzerine kurulu bir `ListenHandler` geçirin ve olayları diğer işleyicilerinizden veri yoluna yayımlayın; bileşimin tamamı için bkz. **[Abonelikler](../handlers/subscriptions.md)**.
 * `get_tool_input_schema`, `on_list_tools`'u çağrı yolunun dışında tutar; bkz. **[Başlık parametreleri](header-parameters.md#schemas-by-name)**.
+* `apply_extensions(server, [...])` uzantıları kaydeder; bkz. **[Uzantıları kullanma](extensions.md#on-the-low-level-server)**.
 * `server.streamable_http_app()`, `MCPServer`'ınkiyle aynı Starlette uygulamasını döndürür; onu **[Sunucunuzu çalıştırma](../run/index.md)** sayfasının herhangi bir ASGI uygulamasını dağıttığı gibi dağıtın. Burada `server.run(transport=...)` yoktur: `server.run(read_stream, write_stream, server.create_initialization_options())` bir akış çifti üzerinden tek bir bağlantıyı yürütür ve bu tek satır işin tamamıdır.
 
 ## Özet {#recap}

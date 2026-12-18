@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, 18392e805dde6717, c30d50df43f9b55c]
+  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, c6d338e9b9509bef, 19f961d60f3f6840]
   tool: 1
 ---
 # Abbruch {#cancellation}
@@ -50,11 +50,17 @@ Prompt- und Ressourcenfunktionen werden genauso abgebrochen wie Tools.
     `2026-07-28`-Verbindung und `stateless_http=True` auf einer Legacy-Verbindung. Dort läuft der Handler
     bis zum Ende, egal was der Client getan hat.
 
+Um JSON-Responses beizubehalten und trotzdem abzubrechen, füge `json_cancel_on_disconnect=True` hinzu:
+
+```python
+mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconnect=True)
+```
+
 ## Zusammenfassung {#recap}
 
 * Gibt der Client einen Aufruf auf, bricht das SDK den Handler ab: Tool, Prompt oder Ressource.
 * `async def`: Räume in einem `finally` auf und lege Aufräumcode, der await braucht, in `anyio.move_on_after(seconds, shield=True)`.
 * Einfaches `def`: Rufe zwischen den Arbeitsschritten `anyio.from_thread.check_cancelled()` auf, sonst läuft das Tool bis zum Ende. Zum Aufräumen genügt ein einfaches `finally`.
-* `json_response=True` (moderne Verbindungen) und `stateless_http=True` (Legacy-Verbindungen) schalten den Abbruch ab.
+* `json_response=True` (moderne Verbindungen) und `stateless_http=True` (Legacy-Verbindungen) schalten den Abbruch ab. Auf modernen Verbindungen schaltet `json_cancel_on_disconnect=True` ihn wieder ein.
 
 Fortschritt und Abbruch spielen sich zwischen einem laufenden Tool und seinem *Aufrufer* ab. Die Zeilen, die es für *dich* loggt, also für die Person, die den Server betreibt, sind ein anderer Kanal: **[Logging](logging.md)**.

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [a838d57f003aed44, 857d03886a0137ed, 42d9efcb9f542867, 2290ff08435b5573, 91be9b73602abcf1, 6cdbad079f7b47f0, d4b607372fb28b51, 7608fc5ebc31d6ea, c7eff2a5698225fa, c851964bb3301907, 8f296f1f09e4c400, d715db6f8dccc9cc, a0c344a48450dbe4]
+  sections: [a838d57f003aed44, 4cbb50dd093bab6d, 42d9efcb9f542867, 7dea0ab08c0bf6ec, 91be9b73602abcf1, 6cdbad079f7b47f0, 5655ce552c12f75d, a2acf69ee0a51f7b, 1e3200649d4d888b, 35e0c9af6f89c40f, c851964bb3301907, 67affcf4d4f33626, d715db6f8dccc9cc, bbe63f3b131c72ae]
   tool: 1
 ---
 # Structured output {#structured-output}
@@ -24,10 +24,9 @@ translation:
 ```json
 {
   "properties": {
-    "result": {"title": "Result", "type": "integer"}
+    "result": {"type": "integer"}
   },
   "required": ["result"],
-  "title": "get_temperatureOutput",
   "type": "object"
 }
 ```
@@ -41,6 +40,8 @@ result.structured_content  # {"result": 17}
 
 हर scalar को यही wrapper मिलता है: `str`, `int`, `float`, `bool`, `bytes`, `None`।
 
+`bytes` value text के रूप में भेजी जाती है, base64 में नहीं, इसलिए उसका valid UTF-8 होना ज़रूरी है, वरना call fail हो जाता है। binary data के लिए इसकी जगह `Image`, `Audio` या `EmbeddedResource` लौटाएँ (**[Images, audio और icons](media.md)** देखें)।
+
 ## दो channel {#two-channels}
 
 एक ही value दो बार क्यों भेजें?
@@ -51,7 +52,7 @@ result.structured_content  # {"result": 17}
 
 आप एक Python value लौटाते हैं। SDK तीनों भर देता है।
 
-## Model लौटाना {#return-a-model}
+## model लौटाना {#return-a-model}
 
 आकार को Pydantic `BaseModel` के रूप में declare करें और उसका instance लौटाएँ:
 
@@ -64,9 +65,9 @@ result.structured_content  # {"result": 17}
 ```json
 {
   "properties": {
-    "temperature": {"description": "Degrees Celsius.", "title": "Temperature", "type": "number"},
-    "humidity": {"description": "Relative humidity, 0 to 1.", "title": "Humidity", "type": "number"},
-    "conditions": {"title": "Conditions", "type": "string"}
+    "temperature": {"description": "Degrees Celsius.", "type": "number"},
+    "humidity": {"description": "Relative humidity, 0 to 1.", "type": "number"},
+    "conditions": {"type": "string"}
   },
   "required": ["temperature", "humidity", "conditions"],
   "title": "WeatherData",
@@ -130,9 +131,9 @@ dataclasses भी काम करते हैं, और हर वह सा
   "$defs": {
     "WeatherData": {
       "properties": {
-        "temperature": {"title": "Temperature", "type": "number"},
-        "humidity": {"title": "Humidity", "type": "number"},
-        "conditions": {"title": "Conditions", "type": "string"}
+        "temperature": {"type": "number"},
+        "humidity": {"type": "number"},
+        "conditions": {"type": "string"}
       },
       "required": ["temperature", "humidity", "conditions"],
       "title": "WeatherData",
@@ -140,21 +141,20 @@ dataclasses भी काम करते हैं, और हर वह सा
     }
   },
   "properties": {
-    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "title": "Result", "type": "array"}
+    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "type": "array"}
   },
   "required": ["result"],
-  "title": "get_forecastOutput",
   "type": "object"
 }
 ```
 
-दो दिन का forecast माँगें और `structured_content` होगा `{"result": [{...}, {...}]}`। `content` **दो** `TextContent` blocks बन जाता है, हर item के लिए एक: model के लिए list को एक string में dump करने के बजाय सपाट कर दिया जाता है।
+दो दिन का forecast माँगें और `structured_content` होगा `{"result": [{...}, {...}]}`। `content` **दो** `TextContent` blocks बन जाता है, हर item के लिए एक: model के लिए list को एक string में dump करने के बजाय सपाट कर दिया जाता है। खाली list से एक ही `[]` block बनता है, ताकि model को तब भी जवाब मिले।
 
-`tuple[...]`, unions और `Optional[...]` भी इसी तरह wrap होते हैं।
+`tuple[...]`, `set[...]`, `frozenset[...]`, unions और `Optional[...]` भी इसी तरह wrap होते हैं। अकेले `list`, `tuple`, `set` या `frozenset` को तब तक structured output नहीं मिलता, जब तक आप `structured_output=True` pass न करें। `list` या `tuple` के लिए पहले **[content blocks और media](#content-blocks-and-media)** पढ़ें।
 
 ## Dictionaries {#dictionaries}
 
-`dict[str, ...]` वह इकलौता generic है जो पहले से ही JSON object **है**, इसलिए यह wrap नहीं होता:
+`dict[str, ...]` (या `typing.Dict[str, ...]`) वह इकलौता generic है जो पहले से ही JSON object **है**, इसलिए यह wrap नहीं होता:
 
 ```python title="server.py" hl_lines="9"
 --8<-- "docs_src/structured_output/tutorial006.py"
@@ -163,7 +163,6 @@ dataclasses भी काम करते हैं, और हर वह सा
 ```json
 {
   "additionalProperties": {"type": "number"},
-  "title": "get_temperaturesDictOutput",
   "type": "object"
 }
 ```
@@ -172,9 +171,15 @@ dataclasses भी काम करते हैं, और हर वह सा
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-keys का `str` होना ज़रूरी है। `dict[int, float]` JSON object नहीं बन सकता, इसलिए यह वापस `{"result": ...}` wrapper पर आ जाता है।
+keys का `str` होना ज़रूरी है। `dict[int, float]` JSON object नहीं बन सकता, इसलिए यह वापस `{"result": ...}` wrapper पर आ जाता है। अकेला `dict` अपनी keys या values के बारे में कुछ नहीं बताता, इसलिए उसे structured output नहीं मिलता। schema पाने के लिए `dict[str, Any]` लिखें, या `structured_output=True` pass करें, जो `dict` को `dict[str, Any]` मान लेता है।
 
-dictionary results के validation और serialization के लिए Pydantic का `TypeAdapter` इस्तेमाल होता है। अगर आप किसी tool का `FuncMetadata.output_model` देखें, तो उसमें dictionary का type annotation अपने schema title के साथ होता है।
+dictionary results के validation और serialization के लिए Pydantic का `TypeAdapter` इस्तेमाल होता है। अगर आप किसी tool का `FuncMetadata.output_model` देखें, तो उसमें dictionary का type annotation ही होता है।
+
+## `RootModel` {#a-rootmodel}
+
+Pydantic का `RootModel` भी model ही है, इसलिए यह wrap नहीं होता, भले ही इसका root कोई list, scalar या union हो। `RootModel[list[str]]` लौटाएँ तो `structured_content` में सीधे वही list मिलती है: `["rain", "wind"]`।
+
+**[legacy clients](../run/legacy-clients.md)** वहाँ सिर्फ़ object स्वीकार करते हैं, इसलिए उनके लिए SDK schema और value को wrap कर देता है: `{"result": ["rain", "wind"]}`।
 
 ## Validation {#validation}
 
@@ -204,6 +209,24 @@ annotation `WeatherData` का वादा करता है। upstream res
 
 वैसे, `-> WeatherData` वाले tool से सादा `dict` लौटाना ठीक है। `json.loads` ने ठीक वही तो बनाया था। validation value पर होता है, Python type पर नहीं।
 
+### NaN और infinity {#nan-and-infinity}
+
+JSON में `nan` या `inf` लिखने का कोई तरीका नहीं है, इसलिए `structured_content` में ये `null` के रूप में भेजे जाते हैं।
+
+server इसे नहीं पकड़ता, क्योंकि दोनों valid Python floats हैं। लेकिन सादे `float` का schema `null` की अनुमति नहीं देता, इसलिए जो client result को जाँचता है, वह उसे reject कर देता है। इस SDK का `Client` ऐसे में `RuntimeError` raise करता है।
+
+अगर कोई संख्या undefined हो सकती है, तो उसे `float | None` declare करें:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+Reykjavik के बारे में पूछें तो call सफल होता है:
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## इससे बाहर रहना {#opting-out}
 
 कभी-कभी return annotation आपके type checker के लिए होता है, protocol के लिए नहीं। `structured_output=False` pass करें और tool सिर्फ़ text वाला हो जाता है:
@@ -216,9 +239,11 @@ annotation `WeatherData` का वादा करता है। upstream res
 
 इसका उल्टा, `structured_output=True`, automatic detection को शर्त बना देता है: जिस tool का return type schema नहीं बना सकता, वह text पर वापस आने के बजाय import के समय ही raise करता है।
 
-## Content blocks और media {#content-blocks-and-media}
+## content blocks और media {#content-blocks-and-media}
 
 content blocks और media (`TextContent`, `EmbeddedResource`, `Image`, `Audio` वगैरह, चाहे अकेले हों, किसी `list`, `tuple` या `Sequence` के items हों, या किसी union के हिस्से हों) आपके लिए अपने आप इससे बाहर रखे जाते हैं: ये model के पढ़ने के लिए हैं, इसलिए auto-detection इनसे कोई schema नहीं बनाता (`Image` और `Audio` की जानकारी **[Images, audio और icons](media.md)** में है)। content-block classes के लिए `structured_output=True` फिर भी schema बनवा देता है।
+
+अकेले `list` या `tuple` को भी बाहर रखा जाता है, क्योंकि उसके items content blocks हो सकते हैं। output schema होता तो SDK हर image दो बार भेजता: एक बार model के लिए block के रूप में, और दोबारा `structured_content` में base64 के रूप में। schema पाने के लिए item type लिखें (`list[str]`, `tuple[int, ...]`), या किसी भी type के items की अनुमति देने के लिए `structured_output=True` pass करें। तब SDK को हर item JSON में serialize करना पड़ता है, इसलिए कोई `Image` या `Audio` item होने पर call fail हो जाता है। अकेले `list` या `tuple` को तभी बाहर रखा जाता है जब वही पूरा annotation हो: `list | None` किसी भी दूसरे union की तरह wrap होता है।
 
 ## बिना type hints वाली class {#a-class-without-type-hints}
 
@@ -249,9 +274,9 @@ content blocks और media (`TextContent`, `EmbeddedResource`, `Image`, `Audio`
 ## सारांश {#recap}
 
 * **return type annotation** ही output schema है। यह `tools/list` में `output_schema` के रूप में publish होता है।
-* scalars, lists, tuples और unions `{"result": ...}` में wrap होते हैं। models, `TypedDict`, dataclasses, annotated classes और `dict[str, ...]` पहले से object हैं और जैसे हैं वैसे ही रहते हैं।
+* scalars, `list[...]`, `tuple[...]`, `set[...]` और unions `{"result": ...}` में wrap होते हैं। models, `TypedDict`, dataclasses, annotated classes और `dict[str, ...]` पहले से object हैं और जैसे हैं वैसे ही रहते हैं।
 * हर result में `content` (text, model के लिए) **और** `structured_content` (data, application के लिए) होता है।
 * आप जो लौटाते हैं वह schema के मुक़ाबले validate होता है। मेल न खाना tool error है, ख़राब result नहीं।
-* `structured_output=False` tool को इससे बाहर रखता है। content blocks, `Image` और `Audio` default रूप से बाहर रहते हैं; बिना type hints वाली class चुपचाप बाहर हो जाती है, इसलिए इस पर नज़र रखें।
+* `structured_output=False` tool को इससे बाहर रखता है। content blocks, `Image`, `Audio` और अकेले `dict`, `list`, `tuple`, `set` या `frozenset` default रूप से बाहर रहते हैं; बिना type hints वाली class चुपचाप बाहर हो जाती है, इसलिए इस पर नज़र रखें।
 
 अब tool जो कुछ भी जवाब में कह सकता है, वह सब आपके हाथ में है। आगे, दूसरा primitive: **[Resources](resources.md)**।

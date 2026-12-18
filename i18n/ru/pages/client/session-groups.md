@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, c112662e61b03315, 58974ba1f489a8b4, ed4d17e894864056]
+  sections: [09c857a25a9dc37a, 43bc6a76a243a50e, 0a716022a88768df, 4b7f78042bfcfff7, 1fc66522faaadc44, 58974ba1f489a8b4, ed4d17e894864056]
   tool: 1
 ---
 # Группы сессий {#session-groups}
@@ -68,6 +68,8 @@ translation:
 ## Добавление и удаление серверов {#adding-and-removing-servers}
 
 `connect_to_server` возвращает открытую им `ClientSession`. Сохраните её, если когда-нибудь захотите убрать этот сервер: `await group.disconnect_from_server(session)` удаляет его инструменты, ресурсы и промпты из группы.
+
+Если сервер недоступен, `connect_to_server` выбрасывает исключение, а остальная часть группы продолжает работать. Чтобы группа работала и после [сетевой ошибки](index.md#network-errors), возникшей позже, задайте `keep_open_on_network_error=True` в `StreamableHttpParameters` этого сервера.
 
 Если уже есть подключённая `ClientSession` (например, `Client.session`), передайте её в `await group.connect_with_session(server_info, session)` вместо того, чтобы открывать новый транспорт. Агрегирование работает так же. Группа никогда не закрывает сессию, которую открыла не она. `server_info` задаёт имя сервера для префиксов компонентов; на подключении поколения 2026 `client.server_info` может быть `None` (идентификация необязательна), так что в этом случае передайте собственный `Implementation(name=..., version=...)`.
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Recursos {#resources}
@@ -131,6 +131,9 @@ O `mime_type` é você quem declara, e o padrão é `text/plain`. O SDK nunca in
     `mcp.server.mcpserver.resources` tem classes `Resource` prontas (`TextResource`,
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`) que você registra
     com `mcp.add_resource(...)`.
+
+    `HttpResource` presume que o conteúdo é JSON, então declare o `mime_type` (`image/png`, por exemplo) quando ele buscar
+    um arquivo binário.
 
 Um cliente também pode **assinar** um recurso e ser notificado quando ele muda; essa metade da história é do cliente e está em **[O cliente](../client/index.md)**.
 

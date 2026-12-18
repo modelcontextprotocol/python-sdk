@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [a838d57f003aed44, 857d03886a0137ed, 42d9efcb9f542867, 2290ff08435b5573, 91be9b73602abcf1, 6cdbad079f7b47f0, d4b607372fb28b51, 7608fc5ebc31d6ea, c7eff2a5698225fa, c851964bb3301907, 8f296f1f09e4c400, d715db6f8dccc9cc, a0c344a48450dbe4]
+  sections: [a838d57f003aed44, 4cbb50dd093bab6d, 42d9efcb9f542867, 7dea0ab08c0bf6ec, 91be9b73602abcf1, 6cdbad079f7b47f0, 5655ce552c12f75d, a2acf69ee0a51f7b, 1e3200649d4d888b, 35e0c9af6f89c40f, c851964bb3301907, 67affcf4d4f33626, d715db6f8dccc9cc, bbe63f3b131c72ae]
   tool: 1
 ---
 # Структурований вивід {#structured-output}
@@ -24,10 +24,9 @@ translation:
 ```json
 {
   "properties": {
-    "result": {"title": "Result", "type": "integer"}
+    "result": {"type": "integer"}
   },
   "required": ["result"],
-  "title": "get_temperatureOutput",
   "type": "object"
 }
 ```
@@ -40,6 +39,8 @@ result.structured_content  # {"result": 17}
 ```
 
 Таку саму обгортку отримує кожен скаляр: `str`, `int`, `float`, `bool`, `bytes`, `None`.
+
+Значення `bytes` надсилається як текст, а не як base64, тому воно має бути коректним UTF-8, інакше виклик завершиться помилкою. Для двійкових даних натомість повертайте `Image`, `Audio` або `EmbeddedResource` (див. **[Зображення, аудіо та іконки](media.md)**).
 
 ## Два канали {#two-channels}
 
@@ -64,9 +65,9 @@ result.structured_content  # {"result": 17}
 ```json
 {
   "properties": {
-    "temperature": {"description": "Degrees Celsius.", "title": "Temperature", "type": "number"},
-    "humidity": {"description": "Relative humidity, 0 to 1.", "title": "Humidity", "type": "number"},
-    "conditions": {"title": "Conditions", "type": "string"}
+    "temperature": {"description": "Degrees Celsius.", "type": "number"},
+    "humidity": {"description": "Relative humidity, 0 to 1.", "type": "number"},
+    "conditions": {"type": "string"}
   },
   "required": ["temperature", "humidity", "conditions"],
   "title": "WeatherData",
@@ -130,9 +131,9 @@ Dataclass теж підходять, як і будь-який звичайни�
   "$defs": {
     "WeatherData": {
       "properties": {
-        "temperature": {"title": "Temperature", "type": "number"},
-        "humidity": {"title": "Humidity", "type": "number"},
-        "conditions": {"title": "Conditions", "type": "string"}
+        "temperature": {"type": "number"},
+        "humidity": {"type": "number"},
+        "conditions": {"type": "string"}
       },
       "required": ["temperature", "humidity", "conditions"],
       "title": "WeatherData",
@@ -140,21 +141,20 @@ Dataclass теж підходять, як і будь-який звичайни�
     }
   },
   "properties": {
-    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "title": "Result", "type": "array"}
+    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "type": "array"}
   },
   "required": ["result"],
-  "title": "get_forecastOutput",
   "type": "object"
 }
 ```
 
-Запитайте прогноз на два дні — і `structured_content` буде `{"result": [{...}, {...}]}`. `content` перетворюється на **два** блоки `TextContent`, по одному на елемент: список для моделі розгортається, а не зливається в один рядок.
+Запитайте прогноз на два дні — і `structured_content` буде `{"result": [{...}, {...}]}`. `content` перетворюється на **два** блоки `TextContent`, по одному на елемент: список для моделі розгортається, а не зливається в один рядок. Порожній список стає одним блоком `[]`, тож модель усе одно отримує відповідь.
 
-`tuple[...]`, об'єднання типів і `Optional[...]` загортаються так само.
+`tuple[...]`, `set[...]`, `frozenset[...]`, об'єднання типів і `Optional[...]` загортаються так само. `list`, `tuple`, `set` чи `frozenset` без параметрів типу не отримує структурованого виводу, якщо не передати `structured_output=True`. Якщо йдеться про `list` або `tuple`, спершу прочитайте розділ **[Блоки вмісту й медіа](#content-blocks-and-media)**.
 
 ## Словники {#dictionaries}
 
-`dict[str, ...]` — єдиний узагальнений тип, що вже *є* JSON-об'єктом, тому він не загортається:
+`dict[str, ...]` (або `typing.Dict[str, ...]`) — єдиний узагальнений тип, що вже *є* JSON-об'єктом, тому він не загортається:
 
 ```python title="server.py" hl_lines="9"
 --8<-- "docs_src/structured_output/tutorial006.py"
@@ -163,7 +163,6 @@ Dataclass теж підходять, як і будь-який звичайни�
 ```json
 {
   "additionalProperties": {"type": "number"},
-  "title": "get_temperaturesDictOutput",
   "type": "object"
 }
 ```
@@ -172,15 +171,21 @@ Dataclass теж підходять, як і будь-який звичайни�
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-Ключі мають бути `str`. `dict[int, float]` не може бути JSON-об'єктом, тож він повертається до обгортки `{"result": ...}`.
+Ключі мають бути `str`. `dict[int, float]` не може бути JSON-об'єктом, тож він усе-таки отримує обгортку `{"result": ...}`. `dict` без параметрів типу нічого не каже ні про ключі, ні про значення, тому лишається без структурованого виводу. Щоб отримати схему, напишіть `dict[str, Any]` або передайте `structured_output=True` — тоді `dict` трактується як `dict[str, Any]`.
 
-Для валідації й серіалізації словникових результатів використовується `TypeAdapter` з Pydantic. Якщо зазирнути в `FuncMetadata.output_model` інструмента, там зберігається анотація типу словника разом із назвою схеми.
+Для валідації й серіалізації словникових результатів використовується `TypeAdapter` з Pydantic. Якщо зазирнути в `FuncMetadata.output_model` інструмента, там зберігається сама анотація типу словника.
+
+## `RootModel` {#a-rootmodel}
+
+`RootModel` з Pydantic — це модель, тому вона не загортається, навіть коли її корінь — список, скаляр чи об'єднання типів. Поверніть `RootModel[list[str]]` — і в `structured_content` буде сам список: `["rain", "wind"]`.
+
+**[Клієнти старого покоління](../run/legacy-clients.md)** приймають у цьому полі лише об'єкт, тому для них SDK загортає і схему, і значення: `{"result": ["rain", "wind"]}`.
 
 ## Валідація {#validation}
 
 `output_schema` — це не документація. Усе, що повертає функція, **перевіряється на відповідність їй** перед тим, як залишити сервер.
 
-Поки значення будується вручну, цього не помічаєш: Pydantic уже подбав, щоб `WeatherData` був `WeatherData`. Помічаєш того дня, коли дані приходять звідкись, що ви не контролюєте:
+Поки значення будується вручну, це непомітно: Pydantic уже подбав, щоб `WeatherData` був `WeatherData`. Помітно стає того дня, коли дані приходять із джерела, якого ви не контролюєте:
 
 ```python title="server.py" hl_lines="9 21"
 --8<-- "docs_src/structured_output/tutorial007.py"
@@ -204,6 +209,24 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 
 До речі, повертати звичайний `dict` з інструмента з `-> WeatherData` цілком можна. Саме це й видав `json.loads`. Перевіряється значення, а не тип Python.
 
+### NaN і нескінченність {#nan-and-infinity}
+
+У JSON неможливо записати `nan` чи `inf`, тому в `structured_content` вони надсилаються як `null`.
+
+Сервер цього не виявляє, бо в Python обидва значення — коректні числа з рухомою комою. Але схема звичайного `float` не допускає `null`, тож клієнт, який перевіряє результат, його відхиляє. `Client` із цього SDK викидає `RuntimeError`.
+
+Якщо число може бути невизначеним, оголосіть його як `float | None`:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+Запитайте дані для Рейк'явіка — і виклик завершиться успішно:
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## Відмова від структурованого виводу {#opting-out}
 
 Іноді анотація типу, що повертається, призначена для перевірки типів, а не для протоколу. Передайте `structured_output=False` — і інструмент стане лише текстовим:
@@ -218,7 +241,9 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 
 ## Блоки вмісту й медіа {#content-blocks-and-media}
 
-Блоки вмісту й медіа (`TextContent`, `EmbeddedResource`, `Image`, `Audio` та подібні — самі по собі, як елементи `list`, `tuple` чи `Sequence` або як варіанти об'єднання типів) вимкнено за вас: вони призначені для читання моделлю, тож автоматичне визначення не виводить із них схеми (`Image` та `Audio` описано на сторінці **[Зображення, аудіо та іконки](media.md)**). `structured_output=True` усе одно примусово створює схему для класів блоків вмісту.
+Для блоків вмісту й медіа (`TextContent`, `EmbeddedResource`, `Image`, `Audio` та подібні — самі по собі, як елементи `list`, `tuple` чи `Sequence` або як варіанти об'єднання типів) структурований вивід вимкнено за вас: вони призначені для читання моделлю, тож автоматичне визначення не виводить із них схеми (`Image` та `Audio` описано на сторінці **[Зображення, аудіо та іконки](media.md)**). `structured_output=True` усе одно примусово створює схему для класів блоків вмісту.
+
+Для `list` чи `tuple` без параметрів типу структурований вивід теж вимкнено, бо їхні елементи можуть бути блоками вмісту. Зі схемою виводу SDK надсилав би кожне зображення двічі: раз як блок для моделі й ще раз як base64 у `structured_content`. Укажіть тип елементів (`list[str]`, `tuple[int, ...]`), щоб отримати схему, або передайте `structured_output=True`, щоб дозволити елементи будь-якого типу. Тоді SDK мусить серіалізувати кожен елемент у JSON, тож через елемент `Image` чи `Audio` виклик завершиться помилкою. Структурований вивід вимикається, лише коли `list` чи `tuple` без параметрів типу становить усю анотацію: `list | None` загортається, як і будь-яке інше об'єднання типів.
 
 ## Клас без анотацій типів {#a-class-without-type-hints}
 
@@ -249,9 +274,9 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ## Підсумки {#recap}
 
 * **Анотація типу, що повертається**, — це схема виводу. Вона публікується в `tools/list` як `output_schema`.
-* Скаляри, списки, кортежі й об'єднання типів загортаються в `{"result": ...}`. Моделі, `TypedDict`, dataclass, анотовані класи й `dict[str, ...]` — уже об'єкти й лишаються як є.
+* Скаляри, `list[...]`, `tuple[...]`, `set[...]` і об'єднання типів загортаються в `{"result": ...}`. Моделі, `TypedDict`, dataclass, анотовані класи й `dict[str, ...]` — уже об'єкти й лишаються як є.
 * Кожен результат несе `content` (текст, для моделі) **і** `structured_content` (дані, для застосунку).
 * Те, що ви повертаєте, перевіряється на відповідність схемі. Невідповідність — це помилка інструмента, а не зіпсований результат.
-* `structured_output=False` вимикає це для інструмента. Блоки вмісту, `Image` та `Audio` вимкнено за замовчуванням; клас без анотацій типів вимикає це мовчки, тож пильнуйте.
+* `structured_output=False` вимикає структурований вивід для інструмента. Для блоків вмісту, `Image`, `Audio`, а також для `dict`, `list`, `tuple`, `set` чи `frozenset` без параметрів типу його вимкнено за замовчуванням; клас без анотацій типів вимикає його мовчки, тож пильнуйте.
 
 Тепер ви володієте всім, що інструмент може сказати у відповідь. Далі — другий примітив: **[Ресурси](resources.md)**.

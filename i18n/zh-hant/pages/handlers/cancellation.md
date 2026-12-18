@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, 18392e805dde6717, c30d50df43f9b55c]
+  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, c6d338e9b9509bef, 19f961d60f3f6840]
   tool: 1
 ---
 # 取消 {#cancellation}
@@ -47,11 +47,17 @@ translation:
 !!! warning
     有兩個 Streamable HTTP 選項會讓處理函式無從得知取消：`2026-07-28` 連線上的 `json_response=True`，以及舊版連線上的 `stateless_http=True`。這時不論用戶端做了什麼，處理函式都會執行到結束。
 
+如果想保留 JSON 回應，同時仍然能取消，就加上 `json_cancel_on_disconnect=True`：
+
+```python
+mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconnect=True)
+```
+
 ## 重點回顧 {#recap}
 
 * 用戶端放棄呼叫時，SDK 會取消處理函式：工具、提示詞或資源都一樣。
 * `async def`：在 `finally` 裡清理，需要 await 的清理工作放進 `anyio.move_on_after(seconds, shield=True)`。
 * 普通 `def`：在工作單元之間呼叫 `anyio.from_thread.check_cancelled()`，否則工具會執行到結束。清理用一般的 `finally` 即可。
-* `json_response=True`（新版連線）和 `stateless_http=True`（舊版連線）會關閉取消功能。
+* `json_response=True`（新版連線）和 `stateless_http=True`（舊版連線）會關閉取消功能。在新版連線上，`json_cancel_on_disconnect=True` 會重新開啟這項功能。
 
 進度與取消是執行中的工具和它的**呼叫端**之間的事。它為**你**這個伺服器操作者寫下的記錄，走的是另一個管道：**[記錄](logging.md)**。

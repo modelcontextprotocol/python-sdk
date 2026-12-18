@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, 170514ce901c4139, 17d61fad0a50d62b, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, 6392596bd6df54f0, 41126fa9c4fe432f, 480b6d7897e30ab4, d83bb682e708dde0, ebbed3449c499db4, 525cdf1755e29d4c, 30fd31be74169d9a, d2e88333d4f7841f, c2dc3b1007d2e987, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cdc6d86a4dae8a34]
+  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
   tool: 1
 ---
 # Fehlerbehebung {#troubleshooting}
@@ -25,7 +25,7 @@ Die Fehler, die diese Seite zitiert, sind echt: Die Testsuite des SDK selbst rep
 
 Das ist kein MCP-Fehler. Es ist Rauschen von anyio, und dein eigentlicher Fehler steht in der **letzten Zeile** der Ausgabe.
 
-`Client.__aenter__` startet eine Task-Group. anyio verpackt alles, was eine Task-Group verlässt, in eine `ExceptionGroup`. Deshalb kommt *jede* Exception, die einen `async with Client(...)`-Block verlässt – egal welche –, in einer solchen an:
+`Client.__aenter__` startet eine Task-Group. anyio verpackt alles, was eine Task-Group verlässt, in eine `ExceptionGroup`. Deshalb kommt *jede* Exception, die einen `async with Client(...)`-Block verlässt – außer [`OAuthError`](client/oauth.md#handling-errors) –, in einer solchen an:
 
 ```python
 async def main() -> None:
@@ -86,6 +86,47 @@ async def main() -> None:
 ```
 
 `__aexit__` ist die Trennung – deshalb gibt es kein `client.close()`, das du vergessen könntest. **[Testen](get-started/testing.md)** baut genau auf diesem Muster auf.
+
+## `RuntimeError: Attempted to exit cancel scope in a different task than it was entered in` {#runtimeerror-attempted-to-exit-cancel-scope-in-a-different-task-than-it-was-entered-in}
+
+Ein Task hat einen `Client` geöffnet und ein anderer hat ihn geschlossen. Oder du hast ihn nie geschlossen, und Python hat versucht, ihn für dich aufzuräumen.
+
+Ein geöffneter `Client` hält eine anyio-Task-Group, und daraus folgen zwei Regeln. Jeder Task kann den Client *aufrufen*, aber **der Task, der ihn geöffnet hat, muss ihn auch schließen**. Und ein Task, der mehrere öffnet, schließt sie **in umgekehrter Reihenfolge**. Verletzt du diese zweite Regel, bekommst du:
+
+```text
+RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope
+```
+
+Dieselben Regeln gelten für `ClientSession` und für Transporte wie `stdio_client`.
+
+Die übliche Ursache ist ein selbst geschriebenes Paar aus `connect()` und `close()`, das auf `AsyncExitStack` oder `__aenter__()` aufbaut. Führst du `connect()` über `asyncio.gather()` aus – oder in einem Web-Request und `close()` in einem anderen –, hast du zwei Tasks.
+
+Ersetze das Paar durch ein einziges `async with` um den Code, der die Clients verwendet. In einer Web-App ist das der Lifespan.
+
+```python
+async def main() -> None:
+    url = "http://localhost:8000/mcp"
+    async with Client(url) as first, Client(url) as second:
+        await first.call_tool("forecast", {"city": "London"})
+        await second.call_tool("forecast", {"city": "Cairo"})
+```
+
+Wenn du Clients unabhängig voneinander öffnen und schließen musst, gib jedem einen eigenen Task:
+
+```python title="client.py" hl_lines="14-17 31-32 35"
+--8<-- "docs_src/troubleshooting/tutorial009.py"
+```
+
+* `tg.start()` kehrt zurück, sobald der Client verbunden ist, und löst eine Exception aus, wenn er sich nicht verbinden kann.
+* Setzt du das Event, schließt `keep_open` seinen Client. Das geht aus jedem Task und in beliebiger Reihenfolge.
+* Das `except` verhindert, dass eine verlorene Verbindung deine anderen Clients abbricht.
+* Die Task-Group wartet, bis jeder Client geschlossen ist. Setze also jedes Event, bevor du sie verlässt.
+
+!!! warning
+    Ein langlebiger Client erholt sich nicht von `MCPError: Connection closed`, selbst wenn der Server
+    wieder erreichbar ist. Fange den Fehler an der Stelle des Aufrufs ab und öffne einen neuen `Client`.
+
+    Wie du den Client stattdessen offen hältst, steht unter **[Netzwerkfehler](client/index.md#network-errors)**.
 
 ## `Error executing tool <name>: <message>`, `Error executing tool <name>` und `Unknown tool: <name>` {#error-executing-tool-name-message-error-executing-tool-name-and-unknown-tool-name}
 
@@ -150,6 +191,8 @@ WARNING mcp.server.mcpserver.tools.tool_manager: Tool already exists: forecast
 
 `tools/list` meldet ein `forecast`, und zwar `forecast_today`. Benenne eines der beiden um. `MCPServer(..., warn_on_duplicate_tools=False)` unterdrückt die Warnung, ohne das Ergebnis zu ändern, lass sie also eingeschaltet. Für Ressourcen und Prompts gilt dieselbe Regel mit derselben Log-Zeile (`Resource already exists:`, `Prompt already exists:`).
 
+Ressourcen-Templates sind der Sonderfall: Das **letzte** gewinnt, und die Log-Zeile lautet `Resource template already exists, replacing it:`.
+
 ## Mein Host listet keine Tools auf {#my-host-lists-zero-tools}
 
 Dafür gibt es keinen Fehlertext, und genau deshalb ist es schwer zu suchen. Das SDK entfernt nie ein registriertes Tool aus `tools/list`, arbeite dich also von innen nach außen vor:
@@ -186,7 +229,7 @@ mcp.shared.exceptions.MCPError: Server returned an error response
 Die Wörter, die der Server tatsächlich gesendet hat, `421` und `Invalid Host header`, erreichen dich nie: Der 421-Body hat kein `Content-Type: application/json`, also kann der Client ihn nicht parsen. Sie stehen im **Log des Servers**, und dort schaust du als Nächstes nach:
 
 ```text
-WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
+WARNING mcp.server.transport_security: Invalid Host header: 'mcp.example.com'
 ```
 
 Die Lösung ist `transport_security=`. Setze den Hostnamen, den du tatsächlich bedienst, auf die Allowlist:
@@ -222,7 +265,7 @@ Invalid Host header
 
 Die Lösung ist dasselbe `transport_security=TransportSecuritySettings(allowed_hosts=[...], allowed_origins=[...])` wie unter `Server returned an error response`. Zwei Randfälle sind erwähnenswert:
 
-* Ein `allowed_hosts`-Eintrag ist ein exakter String. `"mcp.example.com"` passt auf einen `Host`-Header ohne Port und `"mcp.example.com:*"` auf jeden expliziten Port. Führe beide auf.
+* Ein `allowed_hosts`-Eintrag muss exakt übereinstimmen, abgesehen von der Groß- und Kleinschreibung. `"mcp.example.com"` passt auf einen `Host`-Header ohne Port und `"mcp.example.com:*"` auf jeden expliziten Port. Führe beide auf.
 * Ein `403` mit dem Body `Invalid Origin header` ist die verwandte Prüfung des `Origin`-Headers. Sie greift nur bei Browsern (nichts anderes sendet `Origin`), und `allowed_origins=` ist ihre Allowlist.
 
 Alles Weitere steht in **[Bereitstellen und skalieren](run/deploy.md)**, auch dazu, wann das Abschalten der Prüfung die ehrliche Konfiguration ist.
@@ -263,7 +306,7 @@ app = Starlette(routes=[Mount("/", app=mcp.streamable_http_app())], lifespan=lif
 * `StreamableHTTPSessionManager .run() can only be called once per instance. Create a new instance if you need to run again.` Der Manager ist zum einmaligen Gebrauch; wer den Lifespan derselben App zweimal betritt, trifft darauf.
 * `mcp.session_manager` existiert erst, **nachdem** `streamable_http_app()` aufgerufen wurde. Baue also zuerst die Routen und fasse den Manager nur innerhalb des Lifespans an.
 
-## `MCPError: Session not found` {#mcperror-session-not-found}
+## `SessionNotFoundError: Session not found` {#sessionnotfounderror-session-not-found}
 
 Der Server erkennt die `Mcp-Session-Id`, die dein Client gesendet hat, nicht. Entweder wurde der Server **neu gestartet** (oder du wurdest zu einer anderen Instanz geroutet), oder die Session ist **abgelaufen**, weil für die Dauer von `session_idle_timeout` – standardmäßig 30 Minuten – nichts unterwegs war. Siehe [Lebensdauer und Limits von Sessions](run/legacy-clients.md#session-lifetime-and-limits). Sessions leben im Speicher dieses einen Prozesses.
 
@@ -273,11 +316,21 @@ Es gibt keinen Server-Bug zu finden. Die HTTP-Response ist ein `404`, dessen Bod
 {"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Session not found"}}
 ```
 
-Die Lösung ist, dich neu zu verbinden: Verlasse den `async with Client(...)`-Block und betritt einen neuen, der eine frische Session aushandelt. Für einen langlebigen Client heißt das, `MCPError` um deine Aufrufe herum abzufangen und bei dieser Meldung neu zu verbinden, statt es in einer toten Session erneut zu versuchen.
+Die Lösung ist, dich neu zu verbinden: Verlasse den `async with Client(...)`-Block und betritt einen neuen, der eine frische Session aushandelt. Für einen langlebigen Client heißt das, `SessionNotFoundError` (importiert aus `mcp`) um deine Aufrufe herum abzufangen und neu zu verbinden, statt es in einer toten Session erneut zu versuchen.
+
+Die Meldung hängt vom Body der `404`-Response des Servers ab, deshalb kann auch `SessionNotFoundError: Session terminated` erscheinen.
 
 Passiert es *ohne* Neustart und ohne dass der Client so lange still war, betreibst du mehr als einen Worker ohne Sticky Sessions: Jeder Worker hält seine eigene Session-Tabelle, sodass ein Request, der zum falschen geroutet wird, hier landet. **[Bereitstellen und skalieren](run/deploy.md)** und **[Legacy-Clients unterstützen](run/legacy-clients.md)** behandeln dieses Thema und seine beiden Lösungen (Sticky Routing oder `stateless_http=True`).
 
 Für alle, die den Server betreiben, lautet die passende Log-Zeile `Rejected request with unknown or expired session ID: <id>`. Sie wird auf `INFO` geloggt, ist also bei der üblichen `WARNING`-Schwelle unsichtbar. Sie direkt nach einem Deployment stoßweise zu sehen ist normal; jeder verbundene Client verbindet sich neu. Ist die Session stattdessen abgelaufen, steht vor dieser Zeile `Session <id> idle timeout`, ebenfalls auf `INFO`.
+
+## `MCPError: Received request before initialization was complete` {#mcperror-received-request-before-initialization-was-complete}
+
+Der Client hat vor dem `initialize`-Handshake einen Request gesendet.
+
+Wenn du `ClientSession` direkt verwendest, rufe zuerst `await session.initialize()` auf. Oder verwende den `Client`, der die Verbindung für dich aufbaut.
+
+Tritt der Fehler seit einem **Neustart** des Servers auf, hat wahrscheinlich ein SSE-Client seinen Stream erneut geöffnet, ohne den Handshake zu wiederholen. Jeder SSE-Stream ist eine neue Session. Trenne also den Client und verbinde ihn neu.
 
 ## `MCPError: Method not found` {#mcperror-method-not-found}
 
@@ -305,7 +358,7 @@ Betreibe es anstelle des Weather-Servers und rufe `book_table` von einem Client 
 }
 ```
 
-Übergib `elicitation_callback=` an `Client(...)`. Den Callback zu registrieren *ist* die Deklaration der Capability; einen zweiten Schalter gibt es nicht:
+Übergib `elicitation_callback=` an `Client(...)`. Den Callback zu registrieren *ist* die Deklaration der Capability, und sie schließt den Form-Modus ein, es sei denn, dein `elicitation_capabilities=` deklariert nur den URL-Modus:
 
 ```python
 async def main() -> None:
@@ -330,6 +383,12 @@ async def main() -> None:
 Dieselbe Lücke wie bei `Client did not declare the form elicitation capability ...`, formuliert von den Pfaden, die nicht vorab prüfen: Der Server brauchte eine Antwort auf eine Elicitation, und der verbundene Client hat keinen `elicitation_callback` registriert.
 
 Du siehst diese bei `ctx.elicit()` auf einer Legacy-Verbindung, und auf jeder beliebigen Verbindung bei einer zurückgegebenen Multi-Roundtrip-Frage (multi-round-trip, **[Multi-Roundtrip-Requests](handlers/multi-round-trip.md)**), die einen Client ohne Callback zum Beantworten erreicht. Die Lösung ist identisch: Übergib `elicitation_callback=` an `Client(...)`. Es gibt keine Variante von „die Person wurde nicht gefragt“, die dein Tool als `decline` erhält; ein Client, der nicht gefragt werden kann, ist ein fehlgeschlagener Aufruf, also entwirf deine Tools entsprechend.
+
+## `MCPError: Elicitation mode 'url' not supported` {#mcperror-elicitation-mode-url-not-supported}
+
+Der Server hat einen Elicitation-Request in einem Modus gesendet, den der Client nicht in `elicitation_capabilities=` deklariert hat. Für den Form-Modus lautet die Meldung `MCPError: Elicitation mode 'form' not supported`.
+
+Wenn dein Callback beide Modi verarbeiten kann, entferne dieses Argument. **[Client-Callbacks](client/callbacks.md#declare-only-one-elicitation-mode)** zeigt, was es deklariert.
 
 ## `MCPError: Cannot send 'elicitation/create': this transport context has no back-channel for server-initiated requests.` {#mcperror-cannot-send-elicitationcreate-this-transport-context-has-no-back-channel-for-server-initiated-requests}
 
@@ -435,9 +494,10 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 * `ExceptionGroup: unhandled errors in a TaskGroup` ist nie der Fehler. Lies die **letzte Zeile**; fängst du `MCPError` *innerhalb* des `async with Client(...)`-Blocks ab, entfällt die Verpackung komplett.
 * `call_tool` löst bei einem fehlschlagenden Tool keine Exception aus. `Error executing tool ...` und `Unknown tool: ...` sind Ergebnisse: Prüfe `result.is_error`. Keine Meldung nach dem Tool-Namen heißt, es ist abgestürzt, und der Traceback steht im Server-Log.
 * `Client must be used within an async context manager` -> verwende `async with`. `Use @tool() instead of @tool` -> füge die Klammern hinzu.
+* `Attempted to exit cancel scope in a different task` -> schließe jeden `Client` in dem Task, der ihn geöffnet hat, und zwar in umgekehrter Reihenfolge.
 * `has an invalid x-mcp-header annotation` -> nur Argumente vom Typ `str`, `int` und `bool` können markiert werden.
 * `Tool already exists:` im Server-Log ist das einzige Zeichen, dass zwei gleichnamige Tools zu einem zusammengefallen sind.
-* Ein 421, drei Schreibweisen: `Server returned an error response` (der Python-`Client`), `421 Misdirected Request` / `Invalid Host header` (alles andere), `Invalid Host header: <host>` (das Server-Log). Lösung: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.
+* Ein 421, drei Schreibweisen: `Server returned an error response` (der Python-`Client`), `421 Misdirected Request` / `Invalid Host header` (alles andere), `Invalid Host header: '<host>'` (das Server-Log). Lösung: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.
 * `Task group is not initialized` -> eine eingehängte App, deren Host-Lifespan nie `mcp.session_manager.run()` betreten hat.
 * `Session not found` -> der Server wurde neu gestartet oder die Session ist abgelaufen (`session_idle_timeout`); verbinde dich neu.
 * `Cannot send 'elicitation/create': ... no back-channel ...` -> `ctx.elicit()` braucht einen Kanal vom Server zum Client: Eine `2026-07-28`-Verbindung hat nie einen, `stateless_http=True` nimmt den Legacy-Kanal weg, und `json_response=True` nimmt den Request-gebundenen weg. Verwende einen Resolver (ein Legacy-Client braucht außerdem einen Server, der den Kanal behält). Sein Nachbar `Method not found` ist ein Request für eine Methode, die die Protokollrevision der anderen Seite nicht hat.

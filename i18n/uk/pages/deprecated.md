@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, c3d1099701156881, e185a1b8e53669f6]
+  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, 55bf58577cc512cc, d1337ebb3de71db1, c7e581242422e076]
   tool: 1
 ---
 # Застарілі можливості {#deprecated-features}
@@ -143,8 +143,15 @@ warnings.filterwarnings("ignore", category=MCPDeprecationWarning)
 | Застаріле | Що робити натомість |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | `FuncMetadata.validate_arguments()`, а потім `FuncMetadata.call_fn()`. Його викликав лише код, що працює з `FuncMetadata` безпосередньо (скажімо, власний підклас `Tool`). |
+| `*args` чи суто позиційний параметр в інструменті, промпті чи шаблоні ресурсу або `**kwargs` в інструменті чи промпті | Оголосіть кожен аргумент як звичайний іменований параметр, бо SDK передає їх за іменем. Якщо `*args, **kwargs` походять від декоратора, використайте в ньому `functools.wraps`; якщо генеруєте функцію інструмента під час виконання, задайте їй `__signature__`. Версія 3.0 викидатиме `InvalidSignature` під час реєстрації. |
 | `AuthSettings(resource_server_url=...)` без `validate_token_resource=` | Задайте його: з `True` сервер відхиляє bearer-токени, про які ваш верифікатор не повідомляє, що їх видано для `resource_server_url`; `False` означає, що верифікатор сам перевіряє аудиторію токена (див. **[Авторизація](run/authorization.md#a-token-verifier)**). Незадане значення поводиться як `False`; у версії 3.0 `True` стане типовим значенням щоразу, коли задано `resource_server_url`. |
-| `ClientCredentialsOAuthProvider(...)` або `PrivateKeyJWTOAuthProvider(...)` без `issuer=` | Передайте `issuer=` з адресою сервера авторизації, який видав облікові дані (див. **[Написання OAuth-клієнтів](client/oauth-clients.md#machine-to-machine)**). Без нього MCP-сервер вирішує, який сервер авторизації їх отримає; у версії 3.0 цей іменований аргумент стане обов'язковим. |
+| `ClientCredentialsOAuthProvider(...)` або `PrivateKeyJWTOAuthProvider(...)` без `issuer=` | Передайте `issuer=` з адресою сервера авторизації, який видав облікові дані (див. **[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)**). Без нього MCP-сервер вирішує, який сервер авторизації їх отримає; у версії 3.0 цей іменований аргумент стане обов'язковим. |
+| `MCPServer(dependencies=...)` | Цей параметр читають лише команди `mcp dev` і `mcp install`. Натомість передайте їм `--with pandas` або, щоб установити свій проєкт із його залежностями, `--with-editable .`. Щоб поділитися сервером, оформте його як пакет (див. **[Публікація в PyPI](get-started/real-host.md#publish-to-pypi)**). |
+| OAuth-клієнт запитує всі області доступу зі списку сервера авторизації, коли MCP-сервер не вказує жодної | Передайте колбек `select_scopes=`, який повертає потрібні області доступу за назвами (див. **[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)**); у версії 3.0 колбек теж не отримуватиме списку сервера авторизації. Якщо MCP-сервер ваш, натомість задайте на ньому `scopes_supported` і `resource_server_url` (див. **[Авторизація](run/authorization.md#optional-scopes)**). |
+
+## Застарілі OAuth-провайдери {#deprecated-oauth-providers}
+
+`OAuthClientProvider` та інші провайдери з `mcp.client.auth` оголошено застарілими, їх замінює `mcp.client.oauth`. Вони й далі працюють, а попередження про їхню застарілість не з'являється. Див. **[Міграція з OAuthClientProvider](client/oauth-migration.md)**.
 
 ## Підсумки {#recap}
 
@@ -153,7 +160,7 @@ warnings.filterwarnings("ignore", category=MCPDeprecationWarning)
 * Застарілість має рекомендаційний характер: жодних змін у переданих даних, усе й далі працює із сесіями до 2026, а ви отримуєте помітне попередження `MCPDeprecationWarning` (це `UserWarning`, тож воно ввімкнене за замовчуванням).
 * Семплювання й кореневі каталоги додатково потребують зворотного каналу, якого сесія 2026-07-28 не має. На сучасному з'єднанні вони попереджають, а потім викидають виняток.
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` приглушує всю категорію; `"error::mcp.MCPDeprecationWarning"` у pytest перетворює її на провал тесту.
-* [Застарілі засоби на рівні SDK](#deprecated-sdk-helpers) підпорядковуються тому самому правилу: зараз вони попереджають, а версія 3.0 відкидає стару форму.
+* [Застарілі допоміжні засоби SDK](#deprecated-sdk-helpers) підпорядковуються тому самому правилу: зараз вони попереджають, а версія 3.0 відкидає стару форму.
 * Новий код не варто будувати на жодній із цих можливостей.
 
-Усі інші сторінки цієї документації навчають чинного API.
+Усі інші сторінки цієї документації навчають чинного API, якщо на них не зазначено інше.

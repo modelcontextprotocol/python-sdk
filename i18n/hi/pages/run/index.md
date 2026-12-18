@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 9fd2357154a5b7e7, 9adc400e8c88e854, 318893ad8e2e9924, 6b63ab96b34476c0]
+  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 17ccf3dcf2e8574d, 2d59658a4d32e47c, 318893ad8e2e9924, 6b63ab96b34476c0]
   tool: 1
 ---
 # अपना server चलाना {#running-your-server}
@@ -71,6 +71,8 @@ Inspector ठीक वही करता है जो असली host क�
 * `host` / `port`: कहाँ सुनना है। default `127.0.0.1` और `8000`।
 * `streamable_http_path`: MCP endpoint कहाँ रहता है। default `/mcp`।
 * `json_response=True`: हर POST का जवाब SSE stream के बजाय एक अकेली JSON body से देना। उस body में सिर्फ़ response की जगह है, और कुछ नहीं, इसलिए जो tool request के बीच में client को वापस call करता है (`ctx.elicit()`, sampling), वह इस leg पर `NoBackChannelError` raise करता है, और चल रही call से जुड़े notifications (`ctx.report_progress()` का progress, per-call log messages) छोड़ दिए जाते हैं; standalone `GET` stream असंबंधित notifications अब भी ले जाती है।
+* `json_cancel_on_disconnect=True`: `json_response=True` के साथ, किसी `2026-07-28`
+  client के disconnect होने पर handler को cancel करता है, जैसा default SSE mode में होता है। देखें **[Cancellation](../handlers/cancellation.md)**।
 * `stateless_http=True`: हर request के लिए नया transport, कोई session tracking नहीं।
 * `max_request_body_size`: स्वीकार की जाने वाली सबसे बड़ी request body, bytes में। default 4 MiB है; इससे बड़ी requests
   को parsing या session बनने से पहले ही HTTP 413 मिलता है। इसे तभी बढ़ाएँ जब जायज़ MCP messages
@@ -101,8 +103,8 @@ Inspector ठीक वही करता है जो असली host क�
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level`: `MCPServer(...)` बनते ही `logging.basicConfig()` को दे दिया जाता है। यह **root** logger को configure करता है, इसलिए यह सिर्फ़ SDK के नहीं, आपके अपने loggers का level भी तय करता है। Default `"INFO"`।
-* `debug`: उस Starlette app को आगे भेजा जाता है जिसे HTTP transports बनाते हैं। Default `False`।
+* `log_level`: `MCPServer(...)` बनते ही `logging.basicConfig()` को दे दिया जाता है। यह **root** logger को configure करता है, इसलिए यह सिर्फ़ SDK के नहीं, आपके अपने loggers का level भी तय करता है। default `"INFO"`। logging खुद configure करने के लिए `None` दें (देखें **[Logging](../handlers/logging.md#the-level)**)।
+* `debug`: उस Starlette app को आगे भेजा जाता है जिसे HTTP transports बनाते हैं। default `False`।
 
 दोनों `mcp.settings` पर पहुँचते हैं, जिसे आप runtime पर पढ़ सकते हैं।
 

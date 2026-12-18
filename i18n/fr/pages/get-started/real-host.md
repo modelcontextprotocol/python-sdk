@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3c4f2f06b4e978b6, 51ea5fbcb0e93563, 32d8808606ffdae0, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, fe55370fd931815b]
+  sections: [3c4f2f06b4e978b6, c19295e0bc661208, 42a1b91c5c3a0d4a, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, 9fdda52dc8e0d1bd, b64b1378f6e24ba8]
   tool: 1
 ---
 # Se connecter à un véritable hôte {#connect-to-a-real-host}
@@ -18,10 +18,10 @@ Se connecter à un hôte se résume donc à un seul geste : vous lui indiquez **
 Deux outils et une ressource, un seul fichier. Trois points concernant ce fichier comptent pour chaque hôte ci-dessous :
 
 * `mcp.run()` sans argument démarre un serveur **stdio** : il bloque, lit les messages du protocole sur stdin et les écrit sur stdout. C’est le transport que parlent tous les hôtes de cette page. L’hôte démarre votre fichier comme processus enfant et possède ces deux tubes, c’est pourquoi se connecter ne revient jamais qu’à « voici la commande ». Vous ne choisissez jamais de port, et rien n’écoute sur un port.
-* `run()` est placé sous `if __name__ == "__main__":`. Tout ce qui suit **importe** ce fichier au lieu de l’exécuter ; un `run()` non protégé démarrerait donc un serveur dès que quoi que ce soit chargerait le module.
+* `run()` est placé sous `if __name__ == "__main__":`. `mcp run` et `mcp install` **importent** ce fichier au lieu de l’exécuter ; un `run()` non protégé démarrerait donc un serveur dès que quoi que ce soit chargerait le module.
 * L’objet serveur est une variable globale de niveau module nommée `mcp`. C’est le nom que `mcp run` recherche (`server` et `app` fonctionnent aussi). Si vous l’appelez autrement, vous le nommez explicitement : `mcp run server.py:bookshop`.
 
-C’est la dernière ligne de Python de cette page. À partir d’ici, tout n’est que configuration d’hôte.
+C’est tout le code Python dont un hôte a besoin. Le reste, c’est de la configuration.
 
 ## La commande de lancement {#the-launch-command}
 
@@ -44,10 +44,10 @@ C’est aussi la commande que `mcp install` écrit pour vous dans la configurati
     Tout ici exécute votre serveur sur la machine où se trouve l’hôte : l’hôte lance votre
     fichier, via stdio. C’est exactement ce qu’il faut pour un outil personnel ou limité à une
     seule machine. Pour mettre un serveur à disposition de personnes qui n’ont *pas* votre
-    fichier, vous distribuez une **URL**, pas une commande : le même objet `mcp`, servi via
-    Streamable HTTP. **[Exécuter votre serveur](../run/index.md)** résume cette décision en un
-    tableau, et **[Déployer et passer à l’échelle](../run/deploy.md)** est le chemin qui mène de
-    là à un véritable nom d’hôte.
+    fichier, **[publiez-le sur PyPI](#publish-to-pypi)**, ou servez le même objet `mcp` via
+    Streamable HTTP et distribuez une **URL**. **[Exécuter votre serveur](../run/index.md)** compare
+    les transports, et **[Déployer et passer à l’échelle](../run/deploy.md)** explique comment placer
+    le serveur derrière un véritable nom d’hôte.
 
     Et un hôte n’est rien de plus qu’une application contenant un client MCP ; votre propre
     code Python peut donc jouer le rôle de l’hôte : **[Transports du client](../client/transports.md)**
@@ -175,12 +175,54 @@ Claude Desktop tient un journal par serveur : `mcp-server-<NAME>.log` est le std
 
 Pour tout ce qui dépasse ces trois cas, la page à consulter est **[Dépannage](../troubleshooting.md)**.
 
+## Publier sur PyPI {#publish-to-pypi}
+
+Pour que d’autres personnes puissent exécuter votre serveur sur leur propre machine, publiez-le sous forme de paquet Python.
+
+Créez le projet en remplaçant `bookshop-mcp` par un nom qui n’est pas déjà pris sur PyPI :
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+Vos utilisateurs ne reçoivent pas votre fichier de verrouillage ; conservez donc la contrainte `<3`. Elle empêche une nouvelle version majeure du SDK de casser votre serveur.
+
+Remplacez le contenu de `__init__.py` par votre serveur, et appelez `mcp.run()` depuis une fonction nommée `main` :
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+La fonction `main` doit être définie avec un simple `def`, même si vos outils sont `async`.
+
+Vous n’avez pas besoin de bloc `if __name__ == "__main__":`, car uv a déjà ajouté une commande qui appelle `main` :
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    Si vous comptez aussi référencer votre serveur dans le [registre MCP](https://modelcontextprotocol.io/registry/package-types#pypi-packages),
+    ajoutez une ligne `mcp-name:` à votre README avant le build. Le registre s’en sert pour vérifier que le paquet vous appartient.
+
+[Construisez et publiez le paquet](https://docs.astral.sh/uv/guides/package/). Toute personne qui a installé uv peut ensuite utiliser cette commande de lancement :
+
+```bash
+uvx <your-package>
+```
+
+`uvx` installe le paquet depuis PyPI et exécute la commande du même nom : si vous renommez l’un, renommez aussi l’autre.
+
 ## Récapitulatif {#recap}
 
 * Un **hôte** (Claude Desktop, un IDE) exécute un client MCP qui lance votre serveur comme processus enfant via stdio. Se connecter, c’est lui donner une commande de lancement.
 * Cette commande est `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py` : aucun venv à activer, elle fonctionne depuis n’importe quel répertoire.
 * **Claude Desktop** est le seul hôte que `mcp install` configure pour vous. Il écrit cette même commande (plus le chemin absolu vers `uv`, `--frozen` et un épinglage exact de la version que vous avez installée) dans `claude_desktop_config.json`, pour que vous n’ayez jamais à le faire.
 * **Claude Code**, c’est `claude mcp add bookshop -- <launch command>`. **Cursor**, c’est `.cursor/mcp.json` sous `mcpServers`. **VS Code**, c’est `.vscode/mcp.json` sous `servers`, chaque entrée avec un `type`.
+* Pour partager un serveur stdio, publiez-le sur PyPI. Sa commande de lancement devient `uvx <your-package>`.
 * Des chemins absolus partout, redémarrez l’hôte après avoir modifié sa configuration, et ne laissez jamais rien d’autre que le SDK écrire sur stdout.
 
 Tous les hôtes de cette page se sont connectés au même fichier, avec la même commande. Ce que ce fichier peut *exposer*, c’est le reste de cette documentation : **[Outils](../servers/tools.md)**, **[Ressources](../servers/resources.md)**, et tous les transports autres que stdio dans **[Exécuter votre serveur](../run/index.md)**.

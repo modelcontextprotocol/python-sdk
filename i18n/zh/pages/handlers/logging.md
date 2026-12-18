@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 4cc0a00347c3f534, 4a0391691a674ae4, 2df5cd279eabf9f5]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # 日志 {#logging}
@@ -49,6 +49,8 @@ MCP 在协议层面有一个**日志能力**（logging capability）：服务器
 
 `logging.basicConfig()` 永远不会替换已经存在的 handler。如果你在创建服务器之前自己配置了日志，以你的配置为准。
 
+如果不想让服务器配置日志，就传入 `log_level=None`。服务器会跳过 `logging.basicConfig()`；通过 HTTP 运行时，`run()` 还会跳过 uvicorn 的日志配置。这样，SDK 和 uvicorn 的日志消息都会交给你配置的 handler，在创建服务器之前还是之后配置都一样。
+
 也不需要只为了记录失败而在每个处理函数里都写 `try`/`except`。工具或资源函数抛出异常时，SDK 会替你记录下来。记录了什么、用哪个级别，详见 **[处理错误](../servers/handling-errors.md#any-other-exception)**。
 
 ## 试一试 {#try-it}
@@ -76,6 +78,6 @@ Searching for 'dune'
 * 模块级写 `logger = logging.getLogger(__name__)`，工具里写 `logger.info(...)`。整个模式就这些。
 * 日志输出永远到不了模型那里。只有你 `return` 的值才会。
 * 标准错误是你的；stdout 属于协议。服务期间 SDK 会把已刷新的零散 stdout 转到 stderr，但没刷新的 `print()` 仍可能在退出时排到线路上，而且被转走的行没有任何标记；用 `logging`，它的 handler 每条记录都会刷新。
-* `MCPServer(..., log_level="DEBUG")` 设置级别；你先做好的日志配置不会被改动。
+* `MCPServer(..., log_level="DEBUG")` 设置级别；你先做好的日志配置不会被改动。`log_level=None` 不做任何配置。
 
 告诉已连接的客户端服务器上有东西变了（工具列表、某个资源），见 **[订阅](subscriptions.md)**。

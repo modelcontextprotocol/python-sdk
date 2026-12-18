@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # Mídia {#media}
@@ -79,6 +79,8 @@ Com `path=` não há nada a declarar: o arquivo é lido quando o resultado é mo
 * `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`.
 
 Um sufixo não reconhecido cai no padrão `application/octet-stream`.
+
+`format=` aceita os mesmos sufixos, sem o ponto: `format="jpg"` é `image/jpeg` e `format="mp3"` é `audio/mpeg`. Um formato não reconhecido vira `image/<format>` ou `audio/<format>`.
 
 !!! check
     Com `data=` não há nome de arquivo, então não há de onde inferir nada. Esqueça o `format=` e

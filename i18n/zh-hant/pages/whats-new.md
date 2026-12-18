@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0dbb68d8b210177b, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2 的新功能 {#whats-new-in-v2}
@@ -24,7 +24,7 @@ from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
 mcp = MCPServer("Demo")  # v1: FastMCP("Demo")
 ```
 
-對一個用裝飾器建起來的伺服器來說，這也幾乎就是移植的全部。`@mcp.tool()`、`@mcp.resource()` 和 `@mcp.prompt()` 接受的東西跟 v1 一樣（`@mcp.resource()` 多了一個選用的 `security=` 關鍵字），輸入 schema 仍然從型別提示產生。邊角的部分：`mcp.server.fastmcp.*` 底下的所有東西現在都在 `mcp.server.mcpserver.*` 底下，`ctx.fastmcp` 變成 `ctx.mcp_server`，`get_context()` 移除了（改為宣告一個 `ctx: Context` 參數），例外基底類別 `FastMCPError` 變成 `MCPServerError`。import 對照表請見 **[遷移指南](migration.md#fastmcp-renamed-to-mcpserver)**。
+對一個用裝飾器建起來的伺服器來說，這也幾乎就是移植的全部。`@mcp.tool()`、`@mcp.resource()` 和 `@mcp.prompt()` 接受的東西跟 v1 一樣（`@mcp.resource()` 多了一個選用的 `security=` 關鍵字，`@mcp.prompt()` 則多了選用的 `meta=`），輸入 schema 仍然從型別提示產生。邊角的部分：`mcp.server.fastmcp.*` 底下的所有東西現在都在 `mcp.server.mcpserver.*` 底下，`ctx.fastmcp` 變成 `ctx.mcp_server`，`get_context()` 移除了（改為宣告一個 `ctx: Context` 參數），例外基底類別 `FastMCPError` 變成 `MCPServerError`。import 對照表請見 **[遷移指南](migration.md#fastmcp-renamed-to-mcpserver)**。
 
 ### `Resolve`：向使用者要輸入的新方法 {#resolve-the-new-way-to-ask-the-user-for-input}
 

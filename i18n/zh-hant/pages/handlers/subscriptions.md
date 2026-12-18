@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [60a9de8a0bdaa531, 6693607ea56d8bd6, a61d660c8029e04a, 8f7e82fcb88df8a9, b165db51249ff8ed, b8bc624a627ead9b, 2139e68e36d9e621, 7c0e57030b622139, 34ab1af2b9ab5b45]
+  sections: [60a9de8a0bdaa531, 6693607ea56d8bd6, a61d660c8029e04a, 4cf6ba5efbce1d0c, b165db51249ff8ed, b8bc624a627ead9b, 2139e68e36d9e621, 7c0e57030b622139, 34ab1af2b9ab5b45]
   tool: 1
 ---
 # 訂閱 {#subscriptions}
@@ -61,7 +61,7 @@ translation:
 * `ctx.params` 是原始請求，所以中介軟體自己把它驗證成 `SubscriptionsListenRequestParams`，再讀出用戶端要求的過濾條件。
 * 拒絕的方式是在 `call_next(ctx)` 之前引發 `MCPError`：用戶端會收到那個錯誤而沒有串流，連線則繼續。訊息要保持一致、不指名任何 URI，這樣拒絕就永遠不會證實哪些 URI 受到保護。
 * 一個 `can_access(user, uri)` 回答兩個問題。資源處理函式在 `resources/read` 時問它；中介軟體在 `subscriptions/listen` 時問它。把那張表換成資料庫或你的 RBAC 系統，兩邊依然同步。
-* 這個決定在串流的整個存續期間都有效。沒有逐事件的重新檢查，所以如果呼叫端的存取權可能在串流中途失效（權杖過期），就在失效時結束那個呼叫端的連線。
+* 這個決定在串流的整個存續期間都有效。如果呼叫端的權限可能在串流開啟期間改變，[每一則通知也要檢查](../advanced/middleware.md#stopping-notifications-when-a-user-loses-access)。如果權杖過期，就結束那個呼叫端的連線。
 
 完整的中介軟體契約，包括它還包裝了什麼、以及為什麼標示為暫定，請見 **[中介軟體](../advanced/middleware.md)**。
 

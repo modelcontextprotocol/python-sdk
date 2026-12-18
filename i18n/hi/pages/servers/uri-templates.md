@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # URI templates और path safety {#uri-templates-and-path-safety}
@@ -54,7 +54,7 @@ query params उदारता से match होते हैं: क्र�
 `reviews://978-0441172719` `limit=10, sort="newest"` इस्तेमाल करता है, और
 `reviews://978-0441172719?sort=top` सिर्फ़ `sort` को override करता है।
 
-### List के रूप में path segments: `{/name*}` {#path-segments-as-a-list-name}
+### list के रूप में path segments: `{/name*}` {#path-segments-as-a-list-name}
 
 अगर आप हर path segment को slashes वाली एक string की जगह list के अलग-अलग item के रूप में चाहते हैं, तो `{/name*}` इस्तेमाल करें। `shelves://browse{/path*}` के साथ, `shelves://browse/fiction/sci-fi` पढ़ने वाला client
 `browse_shelf(["fiction", "sci-fi"])` call करता है।
@@ -74,7 +74,14 @@ query params उदारता से match होते हैं: क्र�
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
 
-### Parser क्या reject करता है {#what-the-parser-rejects}
+### accents और spaces {#accents-and-spaces}
+
+कुछ clients URI भेजने से पहले उसे percent-encode करते हैं, इसलिए आप जो register करते हैं वह अपने encoded रूप में भी match होता है। `books://café/{isbn}` से `books://café/978` और `books://caf%C3%A9/978` दोनों serve होते हैं। यही बात किसी तय URI पर भी लागू होती है, बशर्ते `books://{+path}` जैसा कोई template उसे पहले match न कर ले।
+
+अगर आप URI की तुलना करके access सीमित करते हैं, तो उनकी सूची बनाएँ जिन्हें अनुमति देनी है।
+किसी URI को block करने से उसका percent-encoded रूप block नहीं होता।
+
+### parser क्या reject करता है {#what-the-parser-rejects}
 
 template के कुछ आकार पहली request पर fail होने की बजाय शुरू में ही पकड़ लिए जाते हैं। `@mcp.resource` decorator चलते समय template को parse करता है, इसलिए इनमें से कोई भी चलते हुए server तक कभी नहीं पहुँचता।
 
@@ -85,7 +92,7 @@ template के कुछ आकार पहली request पर fail हो�
   उनके बीच कोई literal रखें (`manuals://{+path}/{ext}`), या ऐसा operator इस्तेमाल करें जो अपना delimiter खुद देता हो। `manuals://{+path}{.ext}`
   स्वीकार होता है क्योंकि `{.ext}` खुद `.` जोड़ता है।
 * **एक से ज़्यादा multi-segment variable।** हर template में `{+var}`,
-  `{#var}`, या exploded variable (`{/var*}`, `{.var*}`, `{;var*}`) में से ज़्यादा से ज़्यादा एक। दो होना स्वभाव से ही अस्पष्ट है: यह तय करने का कोई सिद्धांत-सम्मत तरीका नहीं है कि अतिरिक्त segment किसमें समाए।
+  `{#var}`, या exploded variable (`{/var*}`, `{.var*}`, `{;var*}`) में से ज़्यादा से ज़्यादा एक। दो होना स्वभाव से ही अस्पष्ट है: यह तय करने का कोई ठोस आधार नहीं है कि अतिरिक्त segment किसमें समाए।
 * **आम syntax errors**: बिना बंद किया brace, दो बार इस्तेमाल हुआ variable नाम, या RFC 6570 का कोई ऐसा feature जिसे SDK support नहीं करता, जैसे `{var:3}` prefix modifier या `{?vars*}` query explode।
 
 इसके अलावा, `@mcp.resource` `ValueError` raise करता है जब handler का कोई parameter template के आखिरी `{?...}`/`{&...}` हिस्से के किसी query variable से बँधा हो लेकिन उसका कोई Python default न हो। वे variables उदारता से match होते हैं (client उनमें से कोई भी छोड़ सकता है), इसलिए बिना default वाला parameter सिर्फ़ उसे छोड़ने वाली पहली request पर एक अस्पष्ट internal error के रूप में सामने आता। ऊपर के server में `reviews://{isbn}{?limit,sort}` सही बना हुआ रूप है: `limit` और `sort` दोनों के defaults हैं।

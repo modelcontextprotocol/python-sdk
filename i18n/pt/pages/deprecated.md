@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, c3d1099701156881, e185a1b8e53669f6]
+  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, 55bf58577cc512cc, d1337ebb3de71db1, c7e581242422e076]
   tool: 1
 ---
 # Funcionalidades descontinuadas {#deprecated-features}
@@ -142,17 +142,24 @@ Estas não são mudanças de especificação, apenas usos do SDK com um substitu
 | Descontinuado | O que fazer no lugar |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | `FuncMetadata.validate_arguments()` e depois `FuncMetadata.call_fn()`. Só código que conduz `FuncMetadata` diretamente (uma subclasse personalizada de `Tool`, digamos) chegou a chamá-lo. |
+| `*args` ou um parâmetro somente posicional em uma ferramenta, prompt ou template de recurso, ou `**kwargs` em uma ferramenta ou prompt | Declare cada argumento como um parâmetro nomeado comum, porque o SDK os passa por nome. Se `*args, **kwargs` vem de um decorador, faça com que ele use `functools.wraps`; se você gera a função de uma ferramenta em tempo de execução, defina o `__signature__` dela. A 3.0 lança `InvalidSignature` no momento do registro. |
 | `AuthSettings(resource_server_url=...)` sem `validate_token_resource=` | Defina-o: `True` faz o servidor recusar bearer tokens que o seu verificador não informa como emitidos para `resource_server_url`; `False` diz que o seu verificador confere a audiência do token por conta própria (veja **[Autorização](run/authorization.md#a-token-verifier)**). Sem definir, ele se comporta como `False`; a 3.0 torna `True` o padrão sempre que `resource_server_url` estiver definido. |
-| `ClientCredentialsOAuthProvider(...)` ou `PrivateKeyJWTOAuthProvider(...)` sem `issuer=` | Passe `issuer=` nomeando o servidor de autorização que emitiu as credenciais (veja **[Escrevendo clientes OAuth](client/oauth-clients.md#machine-to-machine)**). Sem ele, é o servidor MCP que decide qual servidor de autorização as recebe; a 3.0 torna o parâmetro obrigatório. |
+| `ClientCredentialsOAuthProvider(...)` ou `PrivateKeyJWTOAuthProvider(...)` sem `issuer=` | Passe `issuer=` nomeando o servidor de autorização que emitiu as credenciais (veja **[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)**). Sem ele, é o servidor MCP que decide qual servidor de autorização as recebe; a 3.0 torna o parâmetro obrigatório. |
+| `MCPServer(dependencies=...)` | Só `mcp dev` e `mcp install` leem esse parâmetro. Em vez dele, passe `--with pandas` a esses comandos, ou `--with-editable .` para instalar o seu projeto e as dependências dele. Para compartilhar o seu servidor, empacote-o (veja **[Publique no PyPI](get-started/real-host.md#publish-to-pypi)**). |
+| Um cliente OAuth que recorre a todos os escopos listados pelo servidor de autorização quando o servidor MCP não especifica nenhum escopo | Passe um callback `select_scopes=` que retorne, pelo nome, os escopos de que você precisa (veja **[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)**); na 3.0, o callback também não vai receber a lista do servidor de autorização. Se o servidor MCP for seu, defina `scopes_supported` e `resource_server_url` nele em vez disso (veja **[Autorização](run/authorization.md#optional-scopes)**). |
+
+## Provedores OAuth descontinuados {#deprecated-oauth-providers}
+
+O `OAuthClientProvider` e os outros provedores em `mcp.client.auth` estão descontinuados, e `mcp.client.oauth` os substitui. Eles ainda funcionam, e essa descontinuação não emite aviso. Veja **[Migrando do OAuthClientProvider](client/oauth-migration.md)**.
 
 ## Recapitulando {#recap}
 
 * A especificação 2026-07-28 descontinua **roots**, a **amostragem** iniciada pelo servidor e o **logging** de protocolo (todos pela [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)), restringe o **progresso** ao sentido servidor para cliente e remove o **`ping`**.
 * A coluna de substitutos indica o próximo passo: **[Requisições de múltiplas idas e voltas](handlers/multi-round-trip.md)** para amostragem e roots, **[Logging](handlers/logging.md)** para logging, **[Progresso](handlers/progress.md)** para progresso. `ping` não precisa de nada.
 * Descontinuado é consultivo: sem mudanças no protocolo de transmissão, tudo continua funcionando em sessões pré-2026, e você recebe um `MCPDeprecationWarning` visível (um `UserWarning`, então está ligado por padrão).
-* Amostragem e roots precisam, além disso, de um canal de retorno que uma sessão 2026-07-28 não tem. Em uma conexão moderna elas avisam e depois lançam uma exceção.
+* Amostragem e roots precisam, além disso, de um canal de retorno que uma sessão 2026-07-28 não tem. Em uma conexão moderna eles avisam e depois lançam uma exceção.
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` silencia a categoria inteira; `"error::mcp.MCPDeprecationWarning"` no pytest a transforma em falha de teste.
-* As [descontinuações no nível do SDK](#deprecated-sdk-helpers) seguem a mesma regra: avisam agora, e a 3.0 remove a forma antiga.
-* Código novo não deve ser construído sobre nenhuma delas.
+* Os [helpers descontinuados do SDK](#deprecated-sdk-helpers) seguem a mesma regra: avisam agora, e a 3.0 remove a forma antiga.
+* Código novo não deve ser construído sobre nada disso.
 
-Todas as outras páginas desta documentação ensinam a API atual.
+Todas as outras páginas desta documentação ensinam a API atual, a menos que digam o contrário.

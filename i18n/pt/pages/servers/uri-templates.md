@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # Templates de URI e segurança de caminhos {#uri-templates-and-path-safety}
@@ -96,6 +96,17 @@ Os padrões mais comuns:
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### Acentos e espaços {#accents-and-spaces}
+
+Alguns clientes codificam a URI com percent-encoding antes de enviá-la,
+então o que você registra também casa na forma codificada.
+`books://café/{isbn}` serve tanto `books://café/978` quanto
+`books://caf%C3%A9/978`. Isso também vale para uma URI fixa, a menos que
+um template como `books://{+path}` case com ela primeiro.
+
+Se você restringe o acesso comparando URIs, liste as permitidas.
+Bloquear uma URI não bloqueia a forma dela com percent-encoding.
 
 ### O que o parser rejeita {#what-the-parser-rejects}
 

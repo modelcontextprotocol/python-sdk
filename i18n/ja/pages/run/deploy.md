@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # デプロイとスケール {#deploy-scale}
@@ -26,9 +26,12 @@ translation:
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* `allowed_hosts` のエントリは完全一致の文字列です。`"mcp.example.com"` はポートなしの `Host` ヘッダーに一致し、`"mcp.example.com:*"` は任意のポートに一致します。両方を並べてください。
+* `allowed_hosts` のエントリは、大文字と小文字の違いを除いて完全に一致しなければなりません。`"mcp.example.com"` はポートなしの `Host` ヘッダーに一致し、`"mcp.example.com:*"` は任意のポートに一致します。両方を並べてください。
 * `allowed_origins` が意味を持つのはブラウザーに対してだけです。ほかに `Origin` を送るものはないからです。これは **[既存のアプリに追加する](asgi.md)** で扱う CORS 設定と対になる、サーバー側の設定です。
-* すでに `Host` ヘッダーを制御しているリバースプロキシの背後では、チェックを無効にするのが実態に即した設定です。`TransportSecuritySettings(enable_dns_rebinding_protection=False)` とします。
+* ブラウザー拡張機能のオリジンはインストールごとに異なる場合があるため、`allowed_origins` にはスキーム全体も指定できます。`"moz-extension://*"` は、すべての Firefox 拡張機能を許可します。この指定方法は `http` や `https` には使えません。Web サイトのオリジンは、`"https://app.example.com"` のように 1 つずつ並べてください。
+* すでに `Host` ヘッダーを制御しているリバースプロキシの背後では、`allowed_hosts=` を `validate_host=False` に置き換えて、そのチェックを無効にしてください。`Origin` は引き続きチェックされます。
+* `validate_origin=False` は `Origin` のチェックだけを無効にします。仕様はサーバーによる `Origin` の検証を必須としているので、その場合は自分で検証しなければなりません。そうしないと、CORS の設定が緩く認証もないサーバーのツールは、どの Web サイトからでも呼び出せてしまいます。
+* すでに別の仕組みが両方のヘッダーをチェックしている場合は、`enable_dns_rebinding_protection=False` で両方のチェックを無効にできます。
 * localhost 以外の `host=`（たとえば `host="mcp.example.com"`）を渡しても、そのホスト名は許可リストに**入りません**。localhost のデフォルトが保護を有効にするのを止めるだけで、その結果あらゆる Host と Origin が受け付けられます。意図は `transport_security=` で明示してください。
 
 !!! check

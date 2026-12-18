@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # 進度 {#progress}
@@ -54,7 +54,7 @@ anyio.run(main)
 回呼是一個 `async` 函式，接收的正是伺服器回報的內容：`progress`、`total`、`message`。
 
 !!! info
-    不管交給 `Client` 的是什麼，`progress_callback` 都是同一個參數：像這裡的 URL、一個 `StdioServerParameters`，或測試裡的伺服器物件。不過走真正的傳輸方式時要留意時序。每個通知都是在回應之外單獨送達的，所以一個慢的回呼在 `call_tool` 回傳之後可能還在執行。只有處理程序內的測試連線會就地執行回呼，並保證每一筆回報都先送達。
+    不管交給 `Client` 的是什麼，`progress_callback` 都是同一個參數：像這裡的 URL、一個 `StdioServerParameters`，或測試裡的伺服器物件。不過走真正的傳輸方式時要留意時序。每個通知都是在回應之外單獨送達的，所以較慢的回呼可能彼此[重疊](#keep-updates-in-order)，也可能在 `call_tool` 回傳之後還在執行。只有處理程序內的測試連線會就地執行回呼，並保證每一筆回報都先送達。
 
 ### 試試看 {#try-it}
 
@@ -87,6 +87,19 @@ Imported https://example.com/b.json (2.0/2.0)
     ```
 
     沒有錯誤、沒有警告，結果一樣。**呼叫端沒有要求進度時，`report_progress` 什麼都不做**，所以無條件回報就好，永遠不必去猜有沒有人在聽。
+
+### 維持更新的順序 {#keep-updates-in-order}
+
+用戶端不會等前一個回呼結束才開始下一個。如果回呼會等待某個操作，例如寫入資料庫，較舊的更新就可能最後才完成，蓋掉較新的那一筆。
+
+用鎖讓回呼一次只執行一個：
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* 在回呼裡等待任何其他操作之前，先取得鎖。這樣更新就會依照送達的順序執行。
+* 在 `call_tool` 之後再取得一次鎖，等剩下的更新完成，讓 `Done` 最後才儲存。
 
 ## 不知道總量的時候 {#when-you-dont-know-the-total}
 

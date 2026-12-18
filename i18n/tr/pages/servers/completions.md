@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # Tamamlamalar {#completions}
@@ -30,7 +30,7 @@ Burada henüz tamamlamalarla ilgili hiçbir şey yok.
 --8<-- "docs_src/completions/tutorial002.py"
 ```
 
-* Sunucu başına tek bir işleyici vardır. Her tamamlama isteği buraya düşer; neyin tamamlandığına göre siz dallanırsınız.
+* Sunucu başına tek bir işleyici vardır. Her tamamlama isteği buraya düşer; neyin tamamlandığına göre dallanırsınız.
 * `async def` olmak zorundadır: SDK onu await eder.
 * Üç argüman alır:
   * `ref`: *hangi* prompt veya kaynak şablonu olduğu; bir `PromptReference` ya da `ResourceTemplateReference` olarak gelir. İkisini `isinstance` ile ayırt edersiniz.
@@ -39,8 +39,8 @@ Burada henüz tamamlamalarla ilgili hiçbir şey yok.
 * Bir `Completion(values=[...])` döndürürsünüz; sunacak bir şeyiniz yoksa `None`.
 
 !!! tip
-    `argument.value`, kullanıcının yazdığı ön ektir. SDK sizin yerinize filtreleme **yapmaz**:
-    `values` içine ne koyarsanız arayüz onu gösterir. `startswith`'i yazmak size düşer.
+    `argument.value`, kullanıcının yazdığı ön ektir. SDK sizin yerinize filtreleme **yapmaz**.
+    `startswith`'i yazmak size düşer.
 
 ### Deneyin {#try-it}
 
@@ -101,7 +101,7 @@ client.server_capabilities.completions  # CompletionsCapability()
 ```
 
 * Yeni dal, şablonun `repo` parametresi için devreye girer.
-* `context.arguments`, şu ana kadar seçilen değerlerin (burada `owner`) bir `dict[str, str] | None`'ıdır.
+* `context.arguments`, `dict[str, str] | None` türündedir ve şu ana kadar seçilen değerleri (burada `owner`) tutar.
 * Henüz `owner` yoksa mantıklı öneri de yoktur; bu yüzden işleyici `None` döndürür.
 
 İstemci bu çözümlenmiş değerleri `context_arguments=` ile gönderir. Bu kez `ref` bir
@@ -112,12 +112,13 @@ client.server_capabilities.completions  # CompletionsCapability()
 result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 ```
 
-`context_arguments=`'ı kaldırın, aynı çağrı `[]` döndürür. İşleyici, sahibi bilmeden hangi depoları önereceğini bilemez.
+`context_arguments=` argümanını kaldırın, aynı çağrı `[]` döndürür. İşleyici, sahibi bilmeden hangi depoları önereceğini bilemez.
 
-!!! info
-    `Completion` ayrıca `total=` ve `has_more=` de alır. `values` daha uzun bir listenin bir dilimi
-    olduğunda bunları ayarlayın; böylece arayüz *"ve 200 tane daha"* gösterebilir. Çoğu işleyicinin
-    bunlara hiç ihtiyacı olmaz.
+## Uzun listeler {#long-lists}
+
+Bir yanıt en fazla **100 değer** içerir; bu yüzden en iyi eşleşmeleri başa koyun. 300 değer döndürürseniz SDK ilk 100 tanesini `total=300` ve `has_more=True` ile gönderir; böylece arayüz *"ve 200 tane daha"* gösterebilir.
+
+Listeyi kendiniz kısaltıyorsanız (örneğin sorguda `LIMIT` kullanarak) `Completion` nesnesinde `has_more=True` ayarlayın, biliyorsanız `total=` değerini de belirtin.
 
 ## Özet {#recap}
 

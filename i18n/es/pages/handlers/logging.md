@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 4cc0a00347c3f534, 4a0391691a674ae4, 2df5cd279eabf9f5]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # Registro de logs {#logging}
@@ -55,6 +55,8 @@ El valor por defecto es `"INFO"`.
 
 `logging.basicConfig()` nunca reemplaza handlers que ya existen. Si configuras el logging tú mismo antes de crear el servidor, tu configuración gana.
 
+Para que el servidor no configure el logging, pasa `log_level=None`. Así se omite `logging.basicConfig()` y, con HTTP, `run()` omite también la configuración de logging de uvicorn. Los mensajes de log del SDK y de uvicorn van entonces a los handlers que configures, tanto si lo haces antes como después de crear el servidor.
+
 Tampoco necesitas un `try`/`except` en cada handler solo para registrar los fallos. Cuando una función de herramienta o de recurso lanza una excepción, el SDK la registra por ti. **[Manejo de errores](../servers/handling-errors.md#any-other-exception)** explica qué se registra y con qué nivel.
 
 ## Pruébalo {#try-it}
@@ -81,9 +83,9 @@ fue a la salida de error estándar: a la terminal, no al canal.
 ## Resumen {#recap}
 
 * La capacidad de logging del protocolo MCP queda obsoleta en la especificación 2026-07-28 y no se sustituye. No construyas sobre ella.
-* `logger = logging.getLogger(__name__)` a nivel de módulo, `logger.info(...)` en la herramienta. Ese es todo el patrón.
+* `logger = logging.getLogger(__name__)` en el ámbito del módulo, `logger.info(...)` en la herramienta. Ese es todo el patrón.
 * La salida de log nunca llega al modelo. Solo lo hace el valor que devuelves con `return`.
 * La salida de error estándar es tuya; stdout pertenece al protocolo. El SDK desvía a stderr el stdout extraviado que se vacía mientras atiende solicitudes, pero un `print()` sin vaciar todavía puede drenarse sobre el canal al salir, y las líneas desviadas llegan sin etiquetar; usa `logging`, cuyo handler vacía cada registro.
-* `MCPServer(..., log_level="DEBUG")` fija el nivel, y una configuración de logging que hayas hecho antes se respeta.
+* `MCPServer(..., log_level="DEBUG")` fija el nivel, y una configuración de logging que hayas hecho antes se respeta. `log_level=None` no configura nada.
 
 Avisar a los clientes conectados de que algo cambió en el servidor (la lista de herramientas, un recurso) es cosa de **[Suscripciones](subscriptions.md)**.

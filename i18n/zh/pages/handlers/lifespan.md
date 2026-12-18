@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [f3ca8ac5f90f2dfa, 48e478ef7bd688b1, 563346d4d5804933, 52ac6a7734d6f581]
+  sections: [f3ca8ac5f90f2dfa, 0be77463695168e9, 563346d4d5804933, 52ac6a7734d6f581]
   tool: 1
 ---
 # 生命周期 {#lifespan}
@@ -21,7 +21,7 @@ translation:
 
 * `app_lifespan` 在 `yield` **之前**连接 `Database`，并在**之后**的 `finally` 里断开连接。这就是启动和关闭。
 * 它 yield 一个 `AppContext`，一个普通的 dataclass，装着你准备好的东西。今天是一个字段，明天可能是十个。
-* `MCPServer("Bookshop", lifespan=app_lifespan)` 就是全部的接线。
+* 接入只需要 `MCPServer("Bookshop", lifespan=app_lifespan)` 这一行。
 * 在工具内部，yield 出的对象是 `ctx.request_context.lifespan_context`。
 
 生命周期只运行**一次**。服务器启动时（第一个请求之前）进入，服务器停止时退出。其间的每个请求共享同一个 `AppContext`。
@@ -37,10 +37,9 @@ translation:
 {
   "type": "object",
   "properties": {
-    "genre": {"title": "Genre", "type": "string"}
+    "genre": {"type": "string"}
   },
-  "required": ["genre"],
-  "title": "count_booksArguments"
+  "required": ["genre"]
 }
 ```
 

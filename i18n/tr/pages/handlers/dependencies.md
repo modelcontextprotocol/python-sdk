@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b0389403e98d25ad, e2cf58b43b285e86, a363e1a38e1a5971, 6cfac078feb18013, b4535bd61df337e6, e97ed44207f929fd]
+  sections: [b0389403e98d25ad, e2d97d054617ab5a, a363e1a38e1a5971, 6cfac078feb18013, b4535bd61df337e6, e97ed44207f929fd]
   tool: 1
 ---
 # Bağımlılıklar {#dependencies}
@@ -33,10 +33,9 @@ Parametrenin türünü `Annotated[...]` içine sarın ve `Resolve(fn)` ekleyin:
 {
   "type": "object",
   "properties": {
-    "title": {"title": "Title", "type": "string"}
+    "title": {"type": "string"}
   },
-  "required": ["title"],
-  "title": "reserve_bookArguments"
+  "required": ["title"]
 }
 ```
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [f3ca8ac5f90f2dfa, 48e478ef7bd688b1, 563346d4d5804933, 52ac6a7734d6f581]
+  sections: [f3ca8ac5f90f2dfa, 0be77463695168e9, 563346d4d5804933, 52ac6a7734d6f581]
   tool: 1
 ---
 # Lifespan {#lifespan}
@@ -21,7 +21,7 @@ Léelo de abajo hacia arriba:
 
 * `app_lifespan` conecta la `Database` **antes** del `yield` y la desconecta **después**, en un `finally`. Eso es el arranque y el apagado.
 * Entrega un `AppContext`, una dataclass simple que contiene las cosas que configuraste. Un campo hoy, diez mañana.
-* `MCPServer("Bookshop", lifespan=app_lifespan)` es todo el cableado necesario.
+* `MCPServer("Bookshop", lifespan=app_lifespan)` es todo lo que hace falta para conectarlo.
 * Dentro de la herramienta, el objeto entregado es `ctx.request_context.lifespan_context`.
 
 El lifespan se ejecuta **una sola vez**. Se entra en él cuando el servidor arranca (antes de la primera solicitud) y se sale cuando el servidor se detiene. Todas las solicitudes intermedias comparten el mismo `AppContext`.
@@ -37,10 +37,9 @@ Nada nuevo. `ctx` es un parámetro **Context**, así que el SDK lo inyecta y nun
 {
   "type": "object",
   "properties": {
-    "genre": {"title": "Genre", "type": "string"}
+    "genre": {"type": "string"}
   },
-  "required": ["genre"],
-  "title": "count_booksArguments"
+  "required": ["genre"]
 }
 ```
 

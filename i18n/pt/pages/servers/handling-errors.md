@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 1a436007f5f54779, c6b2078ed1e63ba5]
+  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 98f0434d0b39cef8, c6b2078ed1e63ba5]
   tool: 1
 ---
 # Tratando erros {#handling-errors}
@@ -139,6 +139,8 @@ Um argumento inválido nunca chega à sua função.
 Mande para `get_author` um `title` que não seja uma string e o SDK o rejeita com base no schema de entrada **antes** de chamar você, como o mesmo tipo de erro de ferramenta com `is_error=True` que o modelo consegue ler e corrigir. **[Ferramentas](tools.md)** mostra a mesma rejeição com uma restrição `Field(le=50)`.
 
 Isso significa uma classe inteira de instruções `raise` que você não escreve: não revalide as suas próprias anotações de tipo.
+
+O erro indica o argumento e a regra que ele violou, e omite o valor enviado. Isso não oculta os dados por completo: chaves de dicionário ainda podem aparecer, assim como um valor que um validador (seu ou do Pydantic) cite na própria mensagem.
 
 !!! info
     Tudo o que um **cliente** vê nesta página, o `Client` em memória com o qual você vai escrever

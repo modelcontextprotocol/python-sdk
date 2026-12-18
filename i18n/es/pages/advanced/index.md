@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [348f8697c6b12cd0]
+  sections: [04e68739373f6079]
   tool: 1
 ---
 # Avanzado {#advanced}
@@ -16,8 +16,10 @@ te estorba:
   *solo* puedes hacer en el `Server` de bajo nivel.
 * **[Parámetros de cabecera](header-parameters.md)**: permiten que un gateway enrute una llamada a una
   herramienta según uno de sus argumentos.
-* **[Extensiones](extensions.md)** y **[MCP Apps](apps.md)**: la superficie de
-  extensión del protocolo. Compón paquetes de extensión en un servidor o escribe los tuyos.
+* **[Usar extensiones](extensions.md)**: activa funcionalidades opcionales como **[MCP Apps](apps.md)**
+  y **[Skills](skills.md)**.
+* **[Escribir una extensión](writing-extensions.md)**: añade tu propia funcionalidad a MCP.
+  **[Puntos de extensión](extension-points.md)** enumera las API que usan las extensiones.
 
 Algunas cosas que sería razonable buscar aquí viven, en cambio, donde realmente las
 usarías:

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0dbb68d8b210177b, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # Novedades de la v2 {#whats-new-in-v2}
@@ -26,7 +26,7 @@ from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
 mcp = MCPServer("Demo")  # v1: FastMCP("Demo")
 ```
 
-Para un servidor construido con decoradores, eso es además casi todo el portado. `@mcp.tool()`, `@mcp.resource()` y `@mcp.prompt()` aceptan lo mismo que aceptaban en la v1 (`@mcp.resource()` añade un argumento nombrado opcional `security=`), y el esquema de entrada sigue saliendo de tus anotaciones de tipo. En los bordes: todo lo que estaba bajo `mcp.server.fastmcp.*` vive ahora bajo `mcp.server.mcpserver.*`, `ctx.fastmcp` es `ctx.mcp_server`, `get_context()` desapareció (declara un parámetro `ctx: Context` en su lugar) y la excepción base `FastMCPError` es `MCPServerError`. La **[Guía de migración](migration.md#fastmcp-renamed-to-mcpserver)** tiene la tabla de imports.
+Para un servidor construido con decoradores, eso es además casi todo el portado. `@mcp.tool()`, `@mcp.resource()` y `@mcp.prompt()` aceptan lo mismo que aceptaban en la v1 (`@mcp.resource()` añade un argumento nombrado opcional `security=`, y `@mcp.prompt()`, un `meta=` opcional), y el esquema de entrada sigue saliendo de tus anotaciones de tipo. En los bordes: todo lo que estaba bajo `mcp.server.fastmcp.*` vive ahora bajo `mcp.server.mcpserver.*`, `ctx.fastmcp` es `ctx.mcp_server`, `get_context()` desapareció (declara un parámetro `ctx: Context` en su lugar) y la excepción base `FastMCPError` es `MCPServerError`. La **[Guía de migración](migration.md#fastmcp-renamed-to-mcpserver)** tiene la tabla de imports.
 
 ### `Resolve`: la nueva forma de pedir datos al usuario {#resolve-the-new-way-to-ask-the-user-for-input}
 
@@ -47,7 +47,7 @@ La v1 te entregaba tres capas anidadas: un gestor de contexto de transporte que 
 --8<-- "docs_src/client/tutorial001_client.py"
 ```
 
-`Client` acepta una URL (Streamable HTTP), un `StdioServerParameters` (un subproceso stdio), cualquier otro gestor de contexto de transporte como `sse_client(...)` o, en las pruebas, el propio objeto servidor (en memoria, sin transporte). Entrar en `async with` conecta y negocia la versión del protocolo, sea cual sea la generación que hable el servidor; `client.server_capabilities` y `client.protocol_version` simplemente están ahí después, y `client.server_info` también cuando el servidor se identifica (ahora es `Implementation | None`, porque la identidad en la generación 2026 es opcional). Los callbacks de muestreo y elicitación que registraste en la v1 siguen funcionando (sus cuerpos ven el mismo renombramiento de atributos a snake_case que todo lo demás en esta página), ahora también responden a las solicitudes dentro de resultados al estilo 2026 (más abajo) y se ejecutan concurrentemente en lugar de una a una. `ClientSession` sigue debajo para quien quiera la superficie de bajo nivel, y `client.session` te la entrega; también cambió (se ejecuta sobre el nuevo motor de despacho, y algunas de sus propias firmas cambiaron), así que lee la **[Guía de migración](migration.md#clientsession-now-runs-on-jsonrpcdispatcher-basesession-removed)** antes de bajar a ese nivel.
+`Client` acepta una URL (Streamable HTTP), un `StdioServerParameters` (un subproceso stdio), cualquier otro gestor de contexto de transporte como `sse_client(...)` o, en las pruebas, el propio objeto servidor (en memoria, sin transporte). Entrar en `async with` conecta y negocia la versión del protocolo, sea cual sea la generación que hable el servidor; `client.server_capabilities` y `client.protocol_version` simplemente están ahí después, y `client.server_info` también cuando el servidor se identifica (ahora es `Implementation | None`, porque la identidad en la generación 2026 es opcional). Los callbacks de muestreo y elicitación que registraste en la v1 siguen funcionando (sus cuerpos ven el mismo renombramiento de atributos a snake_case que todo lo demás en esta página), ahora también responden a las solicitudes dentro de resultados al estilo 2026 (más abajo) y se ejecutan concurrentemente en lugar de uno a uno. `ClientSession` sigue debajo para quien quiera la superficie de bajo nivel, y `client.session` te la entrega; también cambió (se ejecuta sobre el nuevo motor de despacho, y algunas de sus propias firmas cambiaron), así que lee la **[Guía de migración](migration.md#clientsession-now-runs-on-jsonrpcdispatcher-basesession-removed)** antes de bajar a ese nivel.
 
 **[El Client](client/index.md)** lo presenta, **[Transportes del cliente](client/transports.md)** cubre las cuatro formas de conexión, **[Callbacks del cliente](client/callbacks.md)** cubre los callbacks en sí y **[Pruebas](get-started/testing.md)** muestra el patrón en memoria que sustituye al helper `create_connected_server_and_client_session()` de la v1.
 

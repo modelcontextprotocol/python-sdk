@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [a838d57f003aed44, 857d03886a0137ed, 42d9efcb9f542867, 2290ff08435b5573, 91be9b73602abcf1, 6cdbad079f7b47f0, d4b607372fb28b51, 7608fc5ebc31d6ea, c7eff2a5698225fa, c851964bb3301907, 8f296f1f09e4c400, d715db6f8dccc9cc, a0c344a48450dbe4]
+  sections: [a838d57f003aed44, 4cbb50dd093bab6d, 42d9efcb9f542867, 7dea0ab08c0bf6ec, 91be9b73602abcf1, 6cdbad079f7b47f0, 5655ce552c12f75d, a2acf69ee0a51f7b, 1e3200649d4d888b, 35e0c9af6f89c40f, c851964bb3301907, 67affcf4d4f33626, d715db6f8dccc9cc, bbe63f3b131c72ae]
   tool: 1
 ---
 # 構造化出力 {#structured-output}
@@ -24,10 +24,9 @@ translation:
 ```json
 {
   "properties": {
-    "result": {"title": "Result", "type": "integer"}
+    "result": {"type": "integer"}
   },
   "required": ["result"],
-  "title": "get_temperatureOutput",
   "type": "object"
 }
 ```
@@ -40,6 +39,8 @@ result.structured_content  # {"result": 17}
 ```
 
 スカラーはどれも同じラッパーに包まれます。`str`、`int`、`float`、`bool`、`bytes`、`None` のすべてが対象です。
+
+`bytes` の値は base64 ではなくテキストとして送られるため、有効な UTF-8 でなければ呼び出しは失敗します。バイナリデータの場合は、代わりに `Image`、`Audio`、`EmbeddedResource` のいずれかを返してください（**[画像、音声、アイコン](media.md)** を参照）。
 
 ## 2 つのチャネル {#two-channels}
 
@@ -64,9 +65,9 @@ result.structured_content  # {"result": 17}
 ```json
 {
   "properties": {
-    "temperature": {"description": "Degrees Celsius.", "title": "Temperature", "type": "number"},
-    "humidity": {"description": "Relative humidity, 0 to 1.", "title": "Humidity", "type": "number"},
-    "conditions": {"title": "Conditions", "type": "string"}
+    "temperature": {"description": "Degrees Celsius.", "type": "number"},
+    "humidity": {"description": "Relative humidity, 0 to 1.", "type": "number"},
+    "conditions": {"type": "string"}
   },
   "required": ["temperature", "humidity", "conditions"],
   "title": "WeatherData",
@@ -128,9 +129,9 @@ result.structured_content  # {"temperature": 16.2, "humidity": 0.83, "conditions
   "$defs": {
     "WeatherData": {
       "properties": {
-        "temperature": {"title": "Temperature", "type": "number"},
-        "humidity": {"title": "Humidity", "type": "number"},
-        "conditions": {"title": "Conditions", "type": "string"}
+        "temperature": {"type": "number"},
+        "humidity": {"type": "number"},
+        "conditions": {"type": "string"}
       },
       "required": ["temperature", "humidity", "conditions"],
       "title": "WeatherData",
@@ -138,21 +139,20 @@ result.structured_content  # {"temperature": 16.2, "humidity": 0.83, "conditions
     }
   },
   "properties": {
-    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "title": "Result", "type": "array"}
+    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "type": "array"}
   },
   "required": ["result"],
-  "title": "get_forecastOutput",
   "type": "object"
 }
 ```
 
-2 日分の予報を要求すると、`structured_content` は `{"result": [{...}, {...}]}` になります。`content` のほうは、要素ごとに 1 つずつ、**2 つ**の `TextContent` ブロックになります。リストは 1 本の文字列として丸ごと出力されるのではなく、モデル向けに平坦化されます。
+2 日分の予報を要求すると、`structured_content` は `{"result": [{...}, {...}]}` になります。`content` のほうは、要素ごとに 1 つずつ、**2 つ**の `TextContent` ブロックになります。リストは 1 本の文字列として丸ごと出力されるのではなく、モデル向けに平坦化されます。空のリストは `[]` というブロック 1 つになるので、その場合もモデルは答えを受け取れます。
 
-`tuple[...]`、ユニオン、`Optional[...]` も同じようにラップされます。
+`tuple[...]`、`set[...]`、`frozenset[...]`、ユニオンや `Optional[...]` も同じようにラップされます。型引数のない `list`、`tuple`、`set`、`frozenset` は `structured_output=True` を渡さない限り構造化出力になりません。`list` や `tuple` の場合は、先に **[コンテンツブロックとメディア](#content-blocks-and-media)** を読んでください。
 
 ## 辞書 {#dictionaries}
 
-`dict[str, ...]` は、それ自体がすでに JSON オブジェクトである唯一のジェネリック型なので、ラップされません。
+`dict[str, ...]`（または `typing.Dict[str, ...]`）は、それ自体がすでに JSON オブジェクトである唯一のジェネリック型なので、ラップされません。
 
 ```python title="server.py" hl_lines="9"
 --8<-- "docs_src/structured_output/tutorial006.py"
@@ -161,7 +161,6 @@ result.structured_content  # {"temperature": 16.2, "humidity": 0.83, "conditions
 ```json
 {
   "additionalProperties": {"type": "number"},
-  "title": "get_temperaturesDictOutput",
   "type": "object"
 }
 ```
@@ -170,9 +169,15 @@ result.structured_content  # {"temperature": 16.2, "humidity": 0.83, "conditions
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-キーは `str` でなければなりません。`dict[int, float]` は JSON オブジェクトになれないため、`{"result": ...}` ラッパーにフォールバックします。
+キーは `str` でなければなりません。`dict[int, float]` は JSON オブジェクトになれないため、`{"result": ...}` ラッパーにフォールバックします。型引数のない `dict` はキーについても値についても何も示さないため、構造化出力になりません。スキーマを得るには、`dict[str, Any]` と書くか、`structured_output=True` を渡してください。後者の場合、`dict` は `dict[str, Any]` として扱われます。
 
-辞書の結果は、バリデーションとシリアライズに Pydantic の `TypeAdapter` を使います。ツールの `FuncMetadata.output_model` を調べると、そこにはスキーマのタイトルが付いた辞書の型アノテーションが入っています。
+辞書の結果は、バリデーションとシリアライズに Pydantic の `TypeAdapter` を使います。ツールの `FuncMetadata.output_model` を調べると、そこには辞書の型アノテーションそのものが入っています。
+
+## `RootModel` {#a-rootmodel}
+
+Pydantic の `RootModel` はモデルなので、ルートがリストやスカラー、ユニオンであってもラップされません。`RootModel[list[str]]` を返すと、`structured_content` はリストそのもの、つまり `["rain", "wind"]` になります。
+
+**[レガシークライアント](../run/legacy-clients.md)** は、このフィールドにオブジェクトしか受け付けません。そのため、こうしたクライアントに対しては SDK がスキーマと値をラップし、`{"result": ["rain", "wind"]}` の形にします。
 
 ## バリデーション {#validation}
 
@@ -199,6 +204,24 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 
 ちなみに、`-> WeatherData` のツールから単なる `dict` を返してもかまいません。`json.loads` が返したのはまさにそれです。バリデーションの対象は Python の型ではなく、値です。
 
+### NaN と無限大 {#nan-and-infinity}
+
+JSON には `nan` や `inf` を表す方法がないため、`structured_content` では `null` として送られます。
+
+どちらも Python では有効な浮動小数点数なので、サーバーはこれを検出しません。ところが、単なる `float` のスキーマは `null` を許容しないため、結果を検証するクライアントはその結果を拒否します。この SDK の `Client` は `RuntimeError` を送出します。
+
+数値が未定義になりうる場合は、`float | None` と宣言してください。
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+Reykjavik を指定すると、呼び出しは成功します。
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## オプトアウト {#opting-out}
 
 戻り値のアノテーションが、プロトコルのためではなく型チェッカーのためにある場合もあります。`structured_output=False` を渡せば、ツールはテキストのみになります。
@@ -214,6 +237,8 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ## コンテンツブロックとメディア {#content-blocks-and-media}
 
 コンテンツブロックとメディア（`TextContent`、`EmbeddedResource`、`Image`、`Audio` など）は、何もしなくてもオプトアウトされます。単体で返しても、`list`、`tuple`、`Sequence` の要素にしても、ユニオンの一方にしても同じです。これらはモデルが読むためのものなので、自動検出はそこからスキーマを導き出しません（`Image` と `Audio` については **[画像、音声、アイコン](media.md)** で扱っています）。それでも `structured_output=True` を渡せば、コンテンツブロックのクラスにはスキーマが強制されます。
+
+型引数のない `list` や `tuple` も、要素がコンテンツブロックかもしれないため、オプトアウトされます。もし出力スキーマがあると、SDK は各画像を 2 回送ってしまいます。1 回はモデル向けのブロックとして、もう 1 回は `structured_content` 内の base64 としてです。要素の型を書いて（`list[str]`、`tuple[int, ...]`）スキーマを得るか、`structured_output=True` を渡して任意の型の要素を許可してください。その場合、SDK はすべての要素を JSON にシリアライズする必要があるため、`Image` や `Audio` の要素があると呼び出しは失敗します。オプトアウトされるのは、アノテーション全体が型引数のない `list` または `tuple` である場合だけです。`list | None` は、ほかのユニオンと同じようにラップされます。
 
 ## 型ヒントのないクラス {#a-class-without-type-hints}
 
@@ -240,9 +265,9 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ## まとめ {#recap}
 
 * **戻り値の型アノテーション**が出力スキーマです。`tools/list` で `output_schema` として公開されます。
-* スカラー、リスト、タプル、ユニオンは `{"result": ...}` でラップされます。モデル、`TypedDict`、データクラス、アノテーション付きクラス、`dict[str, ...]` はもともとオブジェクトなので、そのままです。
+* スカラー、`list[...]`、`tuple[...]`、`set[...]`、ユニオンは `{"result": ...}` でラップされます。モデル、`TypedDict`、データクラス、アノテーション付きクラス、`dict[str, ...]` はもともとオブジェクトなので、そのままです。
 * どの結果も `content`（モデル向けのテキスト）**と** `structured_content`（アプリケーション向けのデータ）の両方を持ちます。
 * 返したものはスキーマに照らして検証されます。食い違いは壊れた結果ではなく、ツールエラーになります。
-* `structured_output=False` を渡すと、そのツールはオプトアウトします。コンテンツブロック、`Image`、`Audio` はデフォルトでオプトアウトします。型ヒントのないクラスは黙ってオプトアウトするので、気をつけてください。
+* `structured_output=False` を渡すと、そのツールはオプトアウトします。コンテンツブロック、`Image`、`Audio` はデフォルトでオプトアウトします。型引数のない `dict`、`list`、`tuple`、`set`、`frozenset` も同様です。型ヒントのないクラスは黙ってオプトアウトするので、気をつけてください。
 
 これで、ツールが返せるものはすべて押さえました。次は 2 つ目のプリミティブ、**[リソース](resources.md)** です。

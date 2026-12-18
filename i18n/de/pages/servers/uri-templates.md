@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # URI-Templates und Pfadsicherheit {#uri-templates-and-path-safety}
@@ -98,6 +98,16 @@ Die häufigsten Muster:
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
 
+### Akzente und Leerzeichen {#accents-and-spaces}
+
+Manche Clients senden einen URI prozentkodiert. Deshalb passt das, was du
+registrierst, auch in seiner kodierten Form. `books://café/{isbn}` bedient
+sowohl `books://café/978` als auch `books://caf%C3%A9/978`. Dasselbe gilt für
+einen festen URI, sofern nicht zuerst ein Template wie `books://{+path}` auf ihn passt.
+
+Wenn du den Zugriff einschränkst, indem du URIs vergleichst, liste die erlaubten auf.
+Blockierst du einen URI, ist seine prozentkodierte Form damit nicht blockiert.
+
 ### Was der Parser ablehnt {#what-the-parser-rejects}
 
 Einige Template-Formen werden vorab abgefangen, statt beim ersten Request
@@ -112,7 +122,7 @@ sodass keine davon je einen laufenden Server erreicht.
   verwende einen Operator, der seinen eigenen Trenner mitbringt.
   `manuals://{+path}{.ext}` wird akzeptiert, weil `{.ext}` den `.` selbst
   beisteuert.
-* **Mehr als eine mehrteilige Variable.** Höchstens eines von `{+var}`,
+* **Mehr als einer mehrteiligen Variable.** Höchstens eines von `{+var}`,
   `{#var}` oder einer explodierten Variable (`{/var*}`, `{.var*}`, `{;var*}`)
   pro Template. Zwei sind grundsätzlich mehrdeutig: Es gibt keinen
   begründbaren Weg zu entscheiden, welche ein zusätzliches Segment aufnimmt.
@@ -122,8 +132,8 @@ sodass keine davon je einen laufenden Server erreicht.
   die Query-Explosion `{?vars*}`.
 
 Darüber hinaus löst `@mcp.resource` einen `ValueError` aus, wenn ein
-Handler-Parameter an eine Query-Variable im abschließenden
-`{?...}`/`{&...}`-Lauf des Templates gebunden ist, aber keinen
+Handler-Parameter an eine Query-Variable in der abschließenden
+`{?...}`/`{&...}`-Folge des Templates gebunden ist, aber keinen
 Python-Standardwert hat. Diese Variablen werden nachsichtig abgeglichen
 (ein Client darf jede davon weglassen), sodass ein Parameter ohne
 Standardwert erst beim ersten Request, der ihn weglässt, als

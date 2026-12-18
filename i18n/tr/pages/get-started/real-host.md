@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3c4f2f06b4e978b6, 51ea5fbcb0e93563, 32d8808606ffdae0, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, fe55370fd931815b]
+  sections: [3c4f2f06b4e978b6, c19295e0bc661208, 42a1b91c5c3a0d4a, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, 9fdda52dc8e0d1bd, b64b1378f6e24ba8]
   tool: 1
 ---
 # Gerçek bir host'a bağlanma {#connect-to-a-real-host}
@@ -18,10 +18,10 @@ Yani bir host'a bağlanmak tek bir eylemdir: ona **sunucunuzu başlatan komutu**
 İki araç ve bir kaynak, tek dosya. Bu dosyayla ilgili üç şey aşağıdaki her host için önemlidir:
 
 * Argümansız `mcp.run()` bir **stdio** sunucusu başlatır: bloke olur, protokol mesajlarını stdin'den okur ve stdout'a yazar. Bu sayfadaki her host'un konuştuğu aktarım budur. Host dosyanızı bir alt süreç olarak başlatır ve bu iki kanalın sahibidir; bağlanmanın her zaman yalnızca "işte komut" olmasının nedeni de budur. Hiçbir zaman port seçmezsiniz ve hiçbir şey bir portu dinlemez.
-* `run()`, `if __name__ == "__main__":` altındadır. Aşağıdaki her şey bu dosyayı çalıştırmak yerine **import eder**; bu yüzden korumasız bir `run()`, herhangi bir şey modülü yüklediği anda bir sunucu başlatırdı.
+* `run()`, `if __name__ == "__main__":` altındadır. `mcp run` ve `mcp install` bu dosyayı çalıştırmak yerine **import eder**; bu yüzden korumasız bir `run()`, herhangi bir şey modülü yüklediği anda bir sunucu başlatırdı.
 * Sunucu nesnesi, `mcp` adında modül düzeyinde bir globaldir. `mcp run`'ın aradığı ad budur (`server` ve `app` de olur). Başka bir ad verirseniz adı açıkça belirtirsiniz: `mcp run server.py:bookshop`.
 
-Bu, bu sayfadaki son Python satırı. Buradan aşağısı tamamen host yapılandırması.
+Bir host'un ihtiyaç duyduğu Python kodunun tamamı bu. Gerisi yapılandırma.
 
 ## Başlatma komutu {#the-launch-command}
 
@@ -43,10 +43,10 @@ Bu aynı zamanda `mcp install`'un sizin için Claude Desktop'ın yapılandırmas
 !!! note "Bu sayfa yerel senaryoyu anlatır"
     Buradaki her şey sunucunuzu host'un bulunduğu makinede çalıştırır: host dosyanızı stdio
     üzerinden başlatır. Kişisel ya da tek makinelik bir araç için bu tam olarak doğru olandır.
-    Dosyanız *olmayan* insanlara bir sunucu vermek için komut değil **URL** dağıtırsınız:
-    aynı `mcp` nesnesi, Streamable HTTP üzerinden sunulur. **[Sunucunuzu çalıştırma](../run/index.md)**
-    bu kararı tek bir tabloda verir, **[Dağıtım ve ölçekleme](../run/deploy.md)** ise oradan
-    gerçek bir ana bilgisayar adına giden yoldur.
+    Sunucuyu elinde dosyanız *olmayan* kişilere ulaştırmak için **[PyPI'da yayımlayın](#publish-to-pypi)**
+    ya da aynı `mcp` nesnesini Streamable HTTP üzerinden sunup bir **URL** paylaşın.
+    **[Sunucunuzu çalıştırma](../run/index.md)** aktarımları karşılaştırır,
+    **[Dağıtım ve ölçekleme](../run/deploy.md)** ise sunucuyu gerçek bir ana bilgisayar adının arkasına koymayı anlatır.
 
     Host da içinde bir MCP istemcisi olan bir uygulamadan başka bir şey değildir; bu yüzden kendi
     Python kodunuz host rolünü oynayabilir: **[İstemci aktarımları](../client/transports.md)**
@@ -172,12 +172,54 @@ Claude Desktop her sunucu için bir log tutar: `mcp-server-<NAME>.log` sunucunuz
 
 Bu üçünün ötesindeki her şey için doğru sayfa **[Sorun giderme](../troubleshooting.md)**.
 
+## PyPI'da yayımlama {#publish-to-pypi}
+
+Başkalarının kendi makinelerinde çalıştırabilmesi için sunucunuzu bir Python paketi olarak yayımlayın.
+
+`bookshop-mcp` yerine PyPI'da alınmamış bir ad yazarak projeyi oluşturun:
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+Kilit dosyanız kullanıcılara ulaşmaz; bu yüzden `<3` sınırını koruyun. Bu sınır, SDK'nın yeni bir ana sürümünün sunucuyu bozmasını engeller.
+
+`__init__.py` dosyasının içeriğini sunucu kodunuzla değiştirin ve `mcp.run()`'ı `main` adlı bir fonksiyondan çağırın:
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+Araçlar `async` olsa bile `main` düz bir `def` olmalıdır.
+
+`if __name__ == "__main__":` bloğuna gerek yok; çünkü uv, `main`'i çağıran bir komutu zaten ekledi:
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    Sunucunuzu [MCP Registry](https://modelcontextprotocol.io/registry/package-types#pypi-packages)'de listelemeyi de planlıyorsanız
+    paketi derlemeden önce README dosyasına bir `mcp-name:` satırı ekleyin. Registry, paketin size ait olduğunu bu satırla doğrular.
+
+[Paketi derleyip yayımlayın](https://docs.astral.sh/uv/guides/package/). Ardından uv'yi kurmuş olan herkes başlatma komutu olarak şunu kullanabilir:
+
+```bash
+uvx <your-package>
+```
+
+`uvx`, paketi PyPI'dan kurar ve aynı adı taşıyan komutu çalıştırır; bu yüzden birinin adını değiştirirseniz diğerininkini de değiştirin.
+
 ## Özet {#recap}
 
 * **Host** (Claude Desktop, bir IDE), sunucunuzu stdio üzerinden bir alt süreç olarak başlatan bir MCP istemcisi çalıştırır. Bağlanmak, ona tek bir başlatma komutu vermek demektir.
 * O komut `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py`: etkinleştirilecek venv yok, her dizinden çalışır.
 * **Claude Desktop**, `mcp install`'un sizin için yapılandırdığı tek host'tur. Aynı komutu (artı `uv`'nin mutlak yolu, `--frozen` ve kurulu sürüme tam bir sabitleme) `claude_desktop_config.json` dosyasına yazar; böylece sizin yapmanıza hiç gerek kalmaz.
 * **Claude Code** için `claude mcp add bookshop -- <launch command>`. **Cursor** için `mcpServers` altında `.cursor/mcp.json`. **VS Code** için `servers` altında `.vscode/mcp.json`, her kayıtta bir `type` ile.
-* Her yerde mutlak yollar, yapılandırmasını düzenledikten sonra host'u yeniden başlatın ve SDK dışında hiçbir şeyin stdout'a yazmasına izin vermeyin.
+* Bir stdio sunucusunu paylaşmak için PyPI'da yayımlayın. Başlatma komutu artık `uvx <your-package>` olur.
+* Her yerde mutlak yol kullanın, yapılandırmasını düzenledikten sonra host'u yeniden başlatın ve SDK dışında hiçbir şeyin stdout'a yazmasına asla izin vermeyin.
 
 Bu sayfadaki her host aynı dosyaya, aynı komutla bağlandı. O dosyanın neler *sunabileceği* ise bu belgelerin geri kalanı: **[Araçlar](../servers/tools.md)**, **[Kaynaklar](../servers/resources.md)** ve stdio dışındaki tüm aktarımlar için **[Sunucunuzu çalıştırma](../run/index.md)**.

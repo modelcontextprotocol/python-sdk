@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 9fd2357154a5b7e7, 9adc400e8c88e854, 318893ad8e2e9924, 6b63ab96b34476c0]
+  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 17ccf3dcf2e8574d, 2d59658a4d32e47c, 318893ad8e2e9924, 6b63ab96b34476c0]
   tool: 1
 ---
 # Ejecutar el servidor {#running-your-server}
@@ -71,6 +71,8 @@ Cada transporte tiene sus propios argumentos nombrados, todos en `run()`:
 * `host` / `port`: dónde escuchar. Por defecto `127.0.0.1` y `8000`.
 * `streamable_http_path`: dónde vive el endpoint MCP. Por defecto `/mcp`.
 * `json_response=True`: responde a cada POST con un único cuerpo JSON en lugar de un flujo SSE. Ese cuerpo tiene sitio para la respuesta y nada más, así que una herramienta que llama de vuelta al cliente a mitad de solicitud (`ctx.elicit()`, muestreo (sampling)) lanza `NoBackChannelError` en este tramo, y las notificaciones ligadas a la llamada en curso (el progreso de `ctx.report_progress()`, los mensajes de log por llamada) se descartan; el flujo `GET` independiente sigue llevando las que no están relacionadas.
+* `json_cancel_on_disconnect=True`: con `json_response=True`, cancela el handler cuando un cliente `2026-07-28`
+  se desconecta, como hace el modo por defecto, SSE. Consulta **[Cancelación](../handlers/cancellation.md)**.
 * `stateless_http=True`: un transporte nuevo por solicitud, sin seguimiento de sesión.
 * `max_request_body_size`: el cuerpo de solicitud más grande que se acepta, en bytes. Es 4 MiB por defecto; las solicitudes mayores
   reciben HTTP 413 antes del análisis o de la creación de la sesión. Súbelo solo cuando los mensajes MCP legítimos
@@ -101,7 +103,7 @@ Un par de cosas sobre la ejecución no tienen que ver con el transporte. Son arg
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level`: se pasa a `logging.basicConfig()` en el momento en que se construye `MCPServer(...)`. Eso configura el logger **raíz**, así que fija el nivel también para tus propios loggers, no solo para los del SDK. Por defecto `"INFO"`.
+* `log_level`: se pasa a `logging.basicConfig()` en el momento en que se construye `MCPServer(...)`. Eso configura el logger **raíz**, así que fija el nivel también para tus propios loggers, no solo para los del SDK. Por defecto `"INFO"`. Pasa `None` para configurar el logging por tu cuenta (consulta **[Logging](../handlers/logging.md#the-level)**).
 * `debug`: se reenvía a la app de Starlette que construyen los transportes HTTP. Por defecto `False`.
 
 Ambos acaban en `mcp.settings`, que puedes leer en tiempo de ejecución.

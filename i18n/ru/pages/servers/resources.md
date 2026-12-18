@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Ресурсы {#resources}
@@ -101,7 +101,7 @@ result.contents  # [TextResourceContents(uri="users://42/profile", text="User 42
 
 `get_user_profile` может также принимать параметр с аннотацией `Context`. SDK внедряет его, никогда не считая параметром URI, а о том, что он даёт, рассказывает страница **[Объект Context](../handlers/context.md)**.
 
-## Что возвращать {#what-you-return}
+## Возвращаемое значение {#what-you-return}
 
 Вы не ограничены `str`. Задайте каждому ресурсу `mime_type` и возвращайте то, что подходит:
 
@@ -132,7 +132,10 @@ result.contents  # [TextResourceContents(uri="users://42/profile", text="User 42
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`), которые регистрируются
     через `mcp.add_resource(...)`.
 
-Клиент может также **подписаться** на ресурс и получать уведомления о его изменениях; это клиентская половина истории, и она описана на странице **[Клиент](../client/index.md)**.
+    `HttpResource` по умолчанию ожидает JSON, поэтому объявите `mime_type` (например, `image/png`),
+    если ресурс загружает двоичный файл.
+
+Клиент может также **подписаться** на ресурс и получать уведомления о его изменениях; это делается на стороне клиента и описано на странице **[Клиент](../client/index.md)**.
 
 ## Итоги {#recap}
 
