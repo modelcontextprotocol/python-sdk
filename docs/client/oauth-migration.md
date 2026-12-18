@@ -112,7 +112,7 @@ Some options are now in [`ServerSettings`](oauth-customising.md#settings-for-one
 
 ## Before you deploy
 
-* **Register your new redirect URI.** If you registered your client by hand, or publish a Client ID Metadata Document, add the new URI there. [Redirect URIs](oauth.md#redirect-uris) shows what to add, and how to keep a URI that you can't change.
+* **Register your new redirect URI.** If you [registered your client by hand](oauth.md#a-pre-registered-client), or publish a [Client ID Metadata Document](oauth.md#a-client-id-metadata-document), add the new URI there. If you can't change the URI, see [A fixed redirect URI](oauth.md#a-fixed-redirect-uri).
 * **Pass your proxy and TLS settings.** OAuth requests now use a separate HTTP client. Configure it with `http_client_factory=lambda: httpx2.AsyncClient(...)`.
 * **Catch [`OAuthError`](oauth.md#handling-errors).** It replaces `OAuthFlowError`, and the `httpx2` exceptions that OAuth requests raised.
 * **Reconnect after [`SessionNotFoundError`](oauth.md#handling-errors).** With Dynamic Client Registration, signing in again now registers a new client, which can end an open 2025-era session.

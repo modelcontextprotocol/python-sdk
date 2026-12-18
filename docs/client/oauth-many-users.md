@@ -8,7 +8,9 @@ For a script or CLI with one user, see **[OAuth](oauth.md)** instead.
 
 ## A web application
 
-This example uses Starlette, but `OAuthApp` doesn't depend on a web framework. Replace `signed_in` with your application's own sessions.
+Your application needs two routes. In this example, `tools` calls the MCP server, or returns a link if the user has to authorize first. `callback` is where their browser comes back afterwards.
+
+The example uses Starlette, but `OAuthApp` doesn't depend on a web framework. Replace `signed_in` with your application's own sessions.
 
 ```python title="app.py" hl_lines="15-19 31 35-37 44"
 --8<-- "docs_src/oauth_many_users/tutorial001.py"
@@ -16,8 +18,10 @@ This example uses Starlette, but `OAuthApp` doesn't depend on a web framework. R
 
 1. `oauth.auth()` returns a **`UserAuth`**, which sends one user's access token to one MCP server. Give each user their own `Client`.
 2. If the user has no usable tokens, or needs more scopes, the request raises `AuthorizationRequiredError`.
-3. `start_authorization()` gives you the URL where the user approves your application. The URL works once, and expires after 30 minutes. Show it as a link, or have your frontend open it. **Don't respond with a redirect to it.** The MCP server chooses the URL, so your route would be an [open redirect](https://datatracker.ietf.org/doc/html/rfc9700#section-4.11.1).
-4. The authorization server sends the browser to your `redirect_uri`, with [`{issuer_hash}`](oauth.md#redirect-uris) filled in. There, `finish_authorization()` gets the tokens, stores them, and gives you back your `data`.
+3. `error.start_authorization()` returns an object with the `url` where the user approves your application. The URL works once, and expires after 30 minutes. Show it as a link, or have your frontend open it. **Don't respond with a redirect to it.** The MCP server chooses the URL, so your route would be an [open redirect](https://datatracker.ietf.org/doc/html/rfc9700#section-4.11.1).
+4. The authorization server sends the browser to your `redirect_uri`, with [`{issuer_hash}`](oauth.md#redirect-uris) filled in. There, `finish_authorization()` gets the tokens and stores them.
+
+`data` is an optional dictionary of your own JSON values, which you get back as `result.data`. The example uses it to remember which page to return to.
 
 No request or task has to keep running while the user signs in. The pending authorization is in the **store**, so any process that shares the store can handle the callback. Give every process the same [encryption key](oauth.md#the-encryption-key).
 
@@ -39,7 +43,7 @@ A settings page usually has a button for each MCP server. The `UserAuth` from `o
 * `start_authorization()` starts the flow without waiting for a request to fail. Return its URL to the page instead of redirecting. The browser comes back to the same callback route.
 * `delete_tokens()` deletes the tokens, and asks the authorization server to revoke them.
 
-If a request fails because it needs more scopes, `error.challenge` lists them, but the SDK doesn't store it. To request those scopes later from a Reconnect button, save the challenge on your server and pass it to `start_authorization()`.
+When a request needs more scopes, the MCP server lists them in a **challenge**, which the SDK doesn't store. To request those scopes later from a Reconnect button, save the `AuthorizationRequiredError`'s `challenge` (a Pydantic model) on your server, and call `auth.start_authorization(challenge, session_id=...)`.
 
 If a user has several accounts on one MCP server, give each a label: `oauth.auth(url, user_id=user_id, account="work")`. Each account has its own tokens.
 
@@ -47,16 +51,16 @@ If a user has several accounts on one MCP server, give each a label: `oauth.auth
 
 `FileOAuthStore` works for processes on one machine. For several machines, keep the tokens in your database.
 
-An **`OAuthStore`** is any class with `get` and `compare_and_set` methods:
+An **`OAuthStore`** is a key-value store for strings. Write a class with these two async methods, and pass an instance as `store=`:
+
+* `get(key)` returns the latest value, or `None` if it is missing or has expired. Don't read it from a cache or a replica.
+* `compare_and_set(key, expected, value, ttl)` writes `value` only if `get` would return `expected`, and returns whether it did. A `value` of `None` deletes the key. `ttl` is the number of seconds until it expires, or `None` if it never does.
+
+This example keeps the values in a SQL table, under `str(key)`. You supply `fetch_value`, a function that runs one statement with your database library, commits, and returns the single value in the result, or `None`:
 
 ```python title="store.py" hl_lines="27 30"
 --8<-- "docs_src/oauth_many_users/tutorial003.py"
 ```
-
-* `get` returns the latest value, or `None` if it is missing or has expired. Don't read it from a cache or a replica.
-* `compare_and_set` writes `value` only if `get` would return `expected`, and returns whether it did. A `value` of `None` deletes the key, and `ttl` is the number of seconds until it expires.
-
-`fetch_value` stands for your database library. It runs one statement, commits, and returns the single value in the result, or `None`.
 
 The comparison and the write must be **atomic**, so that only one process refreshes a user's tokens at a time. The example writes only if the row hasn't changed since it read it.
 

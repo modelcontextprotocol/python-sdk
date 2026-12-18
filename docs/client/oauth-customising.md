@@ -12,13 +12,15 @@ Pass **`server_settings`**, a mapping from an MCP server's exact URL to its `Ser
 --8<-- "docs_src/oauth_customising/tutorial001.py"
 ```
 
-* `scopes` replaces the scopes that the MCP server suggests. Include `offline_access` if the authorization server needs it to issue a refresh token. If the MCP server says that a request needs more scopes, the SDK requests those too.
+* `scopes` replaces the scopes that the MCP server suggests. Include the `offline_access` scope if the authorization server needs it to issue a refresh token, which keeps the user signed in. If the MCP server says that a request needs more scopes, the SDK requests those too.
 * `authorization_params` adds parameters to the authorization URL, and `None` removes one. For example, the SDK sends `prompt=consent` when it requests `offline_access`. If only an administrator can give consent, remove it with `{"prompt": None}`.
 * Servers that aren't in the mapping use the defaults.
 
 [`ServerSettings`](../api/mcp/client/oauth/index.md#mcp.client.oauth.ServerSettings) has more fields, including a [pre-registered client](oauth.md#a-pre-registered-client).
 
-If your settings are in a database, pass an async function instead of a mapping. It receives an `AuthContext` with the `server_url` and `user_id`, and returns a `ServerSettings`, or `None` for the defaults. The SDK calls it on every request, so keep it fast. The SDK trusts the settings you return. The `ServerSettings` reference lists the fields that you can let a customer fill in.
+If your settings are in a database, pass an async function instead of a mapping. It receives an `AuthContext` with the `server_url` and `user_id`, and returns a `ServerSettings`, or `None` for the defaults. The SDK calls it on every request, so keep it fast.
+
+The SDK trusts the settings you return. If your customers enter their own, check the `ServerSettings` reference for the fields that they can safely fill in.
 
 ## Servers that don't advertise PKCE
 
@@ -46,11 +48,12 @@ A CLI running over SSH has no browser to open. To use your own sign-in interface
 
 When a request needs the user to authorize, the SDK calls your handler instead of raising `AuthorizationRequiredError`. It sends the request again when the handler returns.
 
-* `challenge` is the MCP server's parsed `WWW-Authenticate` header, or `None`. Pass it to `start_authorization()`.
-* `finish_authorization()` takes the URL that the browser was redirected to.
-* With only one user, `user_id` can be any fixed name.
+* `auth` is the object that you passed to `Client`.
+* `challenge` is the MCP server's parsed `WWW-Authenticate` header, which says what the request needs, or `None`. Pass it to `start_authorization()`.
+* `finish_authorization()` takes the URL that the browser was redirected to. Nothing listens on port 3030, so the page fails to load, and the user copies the URL from the address bar.
+* With only one user, `user_id` can be any fixed name. To share tokens with a `BrowserAuth`, use `"local"` and the same store.
 
-In a desktop application, call `authorize_in_browser(auth, challenge)` from your handler. It runs the whole flow in the user's own browser. Some authorization servers block sign-in from a browser that is embedded in an application.
+In a desktop application, your handler can show a dialog and then await the SDK's `authorize_in_browser(auth, challenge)`. It runs the whole flow in the user's own browser, as `BrowserAuth` does. Some authorization servers block sign-in from a browser that is embedded in an application.
 
 ## Exchanging a JWT for a token
 
@@ -60,9 +63,9 @@ If your platform already gives your workload a signed JWT, you can exchange it f
 --8<-- "docs_src/oauth_customising/tutorial003.py"
 ```
 
-The SDK calls your function whenever it needs a new access token, and sends the JWT to `issuer`.
+`grant=jwt_bearer(read_jwt)` replaces the sign-in. Whenever the SDK needs a new access token, it calls `read_jwt` and sends the JWT to `issuer`. There is no user, so `user_id` can be any fixed name.
 
-**[Identity assertion](identity-assertion.md)** uses the same grant. For that, set `client` to your `RegisteredClient`, and return the ID-JAG that your identity provider issues for `context.user_id`, `context.issuer` and `context.resource`.
+**[Identity assertion](identity-assertion.md)** uses the same grant. For that, set `client` to your `RegisteredClient`, and have your function return the JWT (an ID-JAG) that your identity provider issues for `context.user_id`, `context.issuer` and `context.resource`.
 
 ## Changing a step
 
@@ -72,7 +75,7 @@ The SDK calls your function whenever it needs a new access token, and sends the 
 --8<-- "docs_src/oauth_customising/tutorial004.py"
 ```
 
-If the server suggests `books:read` and `billing:admin`, this client leaves out `billing:admin`. If you return an empty list, the authorization server uses its default scopes.
+`super().select_scopes()` returns the scopes that the SDK would request, and `discovery` is the result of the `discover` step. This override always requests `books:read`, allows two more scopes, and leaves out any others, such as `billing:admin`. If you return an empty list, the authorization server uses its default scopes.
 
 | Method | What it does |
 | --- | --- |

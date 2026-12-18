@@ -32,7 +32,7 @@ class BrowserAuth(AsyncAuth):
 
     Args:
         client_name: Your application's name, which the authorization server may show the user.
-        store: Stores the tokens. By default they are kept in memory.
+        store: Stores the tokens, under `user_id="local"`. By default they are kept in memory.
         redirect_uri: The loopback URI to listen on. The default is `/{issuer_hash}/callback` on a free port.
         client_metadata_url: The URL of your Client ID Metadata Document.
         registration_params: Additional client metadata to send in Dynamic Client Registration.

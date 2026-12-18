@@ -59,8 +59,8 @@ class OAuthSteps:
         """Return the client for an authorization code flow.
 
         This is `ServerSettings.client`, or else your Client ID Metadata Document, or else a new dynamic registration.
-        `OAuthApp` reuses a user's registration until their callback arrives, for at most 10 minutes. Override this
-        method to keep registrations for longer, or to share them between users.
+        `OAuthApp` currently reuses a user's registration until their callback arrives, for at most 10 minutes.
+        Override this method to keep registrations for longer, or to share them between users.
 
         Raises:
             PreRegistrationRequiredError: The SDK can't get a client ID in any of these ways.

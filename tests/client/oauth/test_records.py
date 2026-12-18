@@ -208,6 +208,34 @@ async def test_a_value_in_a_newer_format_or_for_another_key_is_not_used_or_delet
     assert await stored_fields(store) == fields
 
 
+async def test_tokens_stored_in_the_first_format_are_used_and_refreshed(auth: UserAuth, store: ScriptedStore) -> None:
+    """SDK-defined: upgrading the SDK doesn't sign users out. Don't update this value to match a new format."""
+    fields = {
+        "version": 1,
+        "context": {"server_url": SERVER_URL, "user_id": "alice", "account": None},
+        "tokens": {
+            "access_token": "stored",
+            "refresh_token": "refresh-1",
+            "issued_at": 1_800_000_000.0,
+            "expires_at": 1_800_003_600.0,
+            "authorization_server": {"issuer": "https://auth.example.com", "token_endpoint": TOKEN_URL},
+            "resource": SERVER_URL,
+            "client": {
+                "issuer": "https://auth.example.com",
+                "client_id": "client-1",
+                "client_secret": "secret-1",
+                "token_endpoint_auth_method": "client_secret_post",
+                "kind": "dynamic",
+            },
+        },
+        "token_params_digest": "e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840",
+    }
+    await overwrite(store, json.dumps(fields))
+
+    assert await auth.get_access_token() == "stored"
+    assert (await auth.refresh()).access_token == "access-2"
+
+
 async def test_a_refresh_keeps_fields_that_a_newer_sdk_added(auth: UserAuth, store: ScriptedStore) -> None:
     """SDK-defined: processes with different SDK versions can share a store."""
     fields = await stored_fields(store)

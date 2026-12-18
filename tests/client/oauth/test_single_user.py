@@ -12,6 +12,7 @@ from mcp.client.oauth import (
     BrowserAuth,
     ClientCredentialsAuth,
     Discovery,
+    OAuthApp,
     OAuthError,
     OAuthSteps,
     ServerSettings,
@@ -30,6 +31,7 @@ from tests.client.oauth._harness import (
     AuthorizationServer,
     Network,
     Store,
+    authorize,
     call_server,
     echo_token,
     never_called,
@@ -261,3 +263,11 @@ def test_client_credentials_auth_needs_exactly_one_credential() -> None:
         )
 
     assert str(neither.value) == str(both.value) == snapshot("Pass either client_secret= or assertion_provider=")
+
+
+async def test_browser_auth_shares_tokens_with_the_local_user_of_an_oauth_app() -> None:
+    """SDK-defined: an application can use both classes with one store, and the user signs in once."""
+    store = Store()
+    await authorize(OAuthApp("Test app", store=store, redirect_uri=REDIRECT_URI).auth(SERVER_URL, user_id="local"))
+
+    assert await BrowserAuth("Test app", store=store).for_server(SERVER_URL).get_access_token() == "access-1"

@@ -20,7 +20,7 @@ async def main() -> None:
         redirect_uri="http://127.0.0.1:3030/{issuer_hash}/callback",
         authorization_handler=authorize_in_terminal,
     )
-    auth = oauth.auth(SERVER_URL, user_id="me")
+    auth = oauth.auth(SERVER_URL, user_id="local")
     async with Client(SERVER_URL, auth=auth) as client:
         result = await client.list_tools()
         print([tool.name for tool in result.tools])

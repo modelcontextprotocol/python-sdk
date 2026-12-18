@@ -56,7 +56,7 @@ class AuthContext:
 
 
 class AuthorizationServerMetadata(Document):
-    """Authorization server metadata (RFC 8414). Fields that the SDK doesn't use are in `model_extra`."""
+    """Authorization server metadata (RFC 8414). Use `model_dump()` to read fields that aren't listed here."""
 
     issuer: str
     token_endpoint: str

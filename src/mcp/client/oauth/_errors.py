@@ -18,7 +18,10 @@ class OAuthError(PerRequestError):
     """Authorization failed. Only the current MCP request fails, and an open `Client` stays open.
 
     Attributes:
-        reason: A stable name for the cause, such as `"issuer_mismatch"`. Later releases may add values.
+        reason: A short name for the cause. On an `AuthorizationFailedError`, you can rely on `"access_denied"` (the
+            user declined or was denied access), and `"wrong_user"` and `"wrong_session"` (a different user or browser
+            session started the authorization). On an `AuthorizationRequiredError`, you can rely on
+            `"insufficient_scope"` (the token needs more scopes). Other values are for debugging, and may change.
         error_code: The OAuth `error` value that the server sent.
         description: The `error_description` that the server sent. It is untrusted text.
         response: The server's response, without its request.
