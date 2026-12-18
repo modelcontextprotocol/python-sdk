@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mcp import Method
 from mcp.client.client import Client
-from mcp.extensions.skills.client import Skills as ClientSkills
+from mcp.extensions.skills.client import ClientSkills
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import (
     GET_SKILL,

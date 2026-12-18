@@ -15,7 +15,7 @@ from mcp_types import INVALID_PARAMS, BlobResourceContents, Resource, TextResour
 
 from mcp import Client, MCPError
 from mcp.extensions.skills.catalog import SkillCatalog
-from mcp.extensions.skills.client import Skills as ClientSkills
+from mcp.extensions.skills.client import ClientSkills
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import MAX_RESOURCES_PER_SKILL, MAX_TOTAL_SIZE, Skill, SkillResource
 from mcp.server import MCPServer, Server, ServerRequestContext, apply_extensions

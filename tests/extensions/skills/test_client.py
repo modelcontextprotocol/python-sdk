@@ -12,8 +12,7 @@ from mcp_types import INVALID_PARAMS, ErrorData, RequestParamsMeta, Resource
 from pydantic import ValidationError
 
 from mcp.client.client import Client
-from mcp.extensions.skills.client import Skills as ClientSkills
-from mcp.extensions.skills.client import SkillsClient
+from mcp.extensions.skills.client import ClientSkills, SkillsClient
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
@@ -147,7 +146,7 @@ def _server(*, with_directory_read: bool = False) -> MCPServer:
 
 @asynccontextmanager
 async def _skills(server: MCPServer) -> AsyncIterator[SkillsClient]:
-    """Register the client `Skills` extension, connect, and yield the bound verbs."""
+    """Register the `ClientSkills` extension, connect, and yield the bound verbs."""
     extension = ClientSkills()
     async with Client(server, extensions=[extension]) as client:
         yield client.extension(ClientSkills)

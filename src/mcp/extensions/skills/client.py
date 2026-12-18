@@ -2,12 +2,12 @@
 
 Provisional: the extension is in Beta, so this API may change in a 2.x minor release.
 
-`Skills` is an opt-in `ClientExtension` for talking
-to a server that serves skills. Register it with `Client(extensions=[Skills()])`,
-then call `client.extension(Skills)` to get a `SkillsClient` for that connection:
+`ClientSkills` is an opt-in `ClientExtension` for talking
+to a server that serves skills. Register it with `Client(extensions=[ClientSkills()])`,
+then call `client.extension(ClientSkills)` to get a `SkillsClient` for that connection:
 
-    async with Client("http://localhost:8000/mcp", extensions=[Skills()]) as client:
-        result = await client.extension(Skills).list_skills()
+    async with Client("http://localhost:8000/mcp", extensions=[ClientSkills()]) as client:
+        result = await client.extension(ClientSkills).list_skills()
         for skill in result.skills:
             print(skill.uri, skill.frontmatter["description"])
 """
@@ -38,7 +38,7 @@ from mcp.extensions.skills.types import (
     validate_directory_result,
 )
 
-__all__ = ["SkillFile", "SkillVerificationError", "Skills", "SkillsClient", "verify_file"]
+__all__ = ["ClientSkills", "SkillFile", "SkillVerificationError", "SkillsClient", "verify_file"]
 
 _MAX_PAGES = 100
 
@@ -90,14 +90,14 @@ def _decode_file(uri: str, result: ReadResourceResult) -> SkillFile:
     return SkillFile(uri=uri, content=content, mime_type=item.mime_type)
 
 
-class Skills(ClientExtension):
+class ClientSkills(ClientExtension):
     """The client-side Skills extension.
 
     Provisional: may change in a 2.x minor release.
 
-    Pass an instance to `Client(extensions=[Skills()])` — this advertises
+    Pass an instance to `Client(extensions=[ClientSkills()])` — this advertises
     `io.modelcontextprotocol/skills` under the client's capabilities — and call
-    `client.extension(Skills)` once connected to get a `SkillsClient`.
+    `client.extension(ClientSkills)` once connected to get a `SkillsClient`.
     """
 
     identifier = EXTENSION_ID
@@ -112,7 +112,7 @@ class SkillsClient:
 
     Provisional: may change in a 2.x minor release.
 
-    Obtain it from `client.extension(Skills)`. `list_skills`,
+    Obtain it from `client.extension(ClientSkills)`. `list_skills`,
     `get_skill`, and `read_directory` check that the server advertises the
     extension and validate its response against the SEP-2640 conformance rules
     before returning; `list_skills` and `read_directory` also fetch every page.

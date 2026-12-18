@@ -1,11 +1,11 @@
 from mcp import Client
-from mcp.extensions.skills.client import Skills
+from mcp.extensions.skills.client import ClientSkills
 from mcp.extensions.skills.types import Skill
 
 
 class SkillReader:
     def __init__(self, client: Client, skills: list[Skill]) -> None:
-        self.api = client.extension(Skills)
+        self.api = client.extension(ClientSkills)
         self.entries = {skill.uri: skill for skill in skills}
 
     async def read_skill(self, uri: str, path: str = "SKILL.md") -> str:

@@ -22,8 +22,8 @@ from pydantic import JsonValue
 from mcp import Client
 from mcp.client import ClientRequestContext
 from mcp.extensions.skills.catalog import SkillCatalog
-from mcp.extensions.skills.client import SkillFile, Skills, SkillVerificationError, verify_file
-from mcp.extensions.skills.server import Skills as ServerSkills
+from mcp.extensions.skills.client import ClientSkills, SkillFile, SkillVerificationError, verify_file
+from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import Skill, SkillResource
 from mcp.server import MCPServer, Server, ServerRequestContext
 
@@ -37,7 +37,7 @@ DYNAMIC = Skill(uri=URI, frontmatter=FRONTMATTER, resources="dynamic")
 
 def serve(files: Mapping[str, str | bytes]) -> MCPServer:
     catalog = SkillCatalog({f"refunds/{path}": content for path, content in {"SKILL.md": SKILL_MD, **files}.items()})
-    return MCPServer("shop", extensions=[ServerSkills(catalog)])
+    return MCPServer("shop", extensions=[Skills(catalog)])
 
 
 def entry(files: Mapping[str, str], **fields: JsonValue) -> Skill:
@@ -61,9 +61,9 @@ def with_field(line: str) -> str:
 
 
 async def read_error(server: MCPServer | Server, skill: Skill, path: str, *, allow_dynamic: bool = False) -> str:
-    async with Client(server, extensions=[Skills()]) as client:
+    async with Client(server, extensions=[ClientSkills()]) as client:
         with pytest.raises(SkillVerificationError) as exc_info:
-            await client.extension(Skills).read_file(skill, path, allow_dynamic=allow_dynamic)
+            await client.extension(ClientSkills).read_file(skill, path, allow_dynamic=allow_dynamic)
     return str(exc_info.value)
 
 
@@ -71,8 +71,8 @@ async def read_error(server: MCPServer | Server, skill: Skill, path: str, *, all
 async def test_read_file_returns_the_exact_bytes_of_text_and_binary_files(mode: str) -> None:
     """SDK-defined: the path defaults to `SKILL.md`, and only `text` drops a BOM."""
     markdown, png = SKILL_MD.encode("utf-8-sig"), b"\x89PNG\xff"
-    async with Client(serve({"SKILL.md": markdown, "logo.png": png}), extensions=[Skills()], mode=mode) as client:
-        skills = client.extension(Skills)
+    async with Client(serve({"SKILL.md": markdown, "logo.png": png}), extensions=[ClientSkills()], mode=mode) as client:
+        skills = client.extension(ClientSkills)
         [skill] = (await skills.list_skills()).skills
         instructions = await skills.read_file(skill)
         logo = await skills.read_file(skill, "logo.png")
@@ -86,8 +86,8 @@ async def test_read_file_returns_the_exact_bytes_of_text_and_binary_files(mode: 
 )
 async def test_a_file_is_found_by_its_path_a_markdown_link_or_its_uri(path: str) -> None:
     """Spec-mandated: a reference resolves against the skill's root. Accepting each spelling is SDK-defined."""
-    async with Client(serve({"Q&A #1.md": "Answers."}), extensions=[Skills()]) as client:
-        skills = client.extension(Skills)
+    async with Client(serve({"Q&A #1.md": "Answers."}), extensions=[ClientSkills()]) as client:
+        skills = client.extension(ClientSkills)
         file = await skills.read_file((await skills.get_skill(URI)).skill, path)
     assert (file.uri, file.text) == ("skill://refunds/Q&A%20%231.md", "Answers.")
 
@@ -155,8 +155,8 @@ async def test_a_dynamic_skill_is_only_read_when_allowed() -> None:
     assert await read_error(server, DYNAMIC, "SKILL.md") == snapshot(
         "'skill://refunds/SKILL.md' is dynamic and has no digests; pass allow_dynamic=True to read it"
     )
-    async with Client(server, extensions=[Skills()]) as client:
-        file = await client.extension(Skills).read_file(DYNAMIC, "sales @ 09:00.md", allow_dynamic=True)
+    async with Client(server, extensions=[ClientSkills()]) as client:
+        file = await client.extension(ClientSkills).read_file(DYNAMIC, "sales @ 09:00.md", allow_dynamic=True)
     assert file.text == "12 books"
 
 
@@ -206,8 +206,8 @@ async def test_a_blob_can_contain_line_breaks() -> None:
         blob = base64.encodebytes(SKILL_MD.encode()).decode()
         return ReadResourceResult(contents=[BlobResourceContents(uri=URI, blob=blob)])
 
-    async with Client(Server("shop", on_read_resource=read_resource), extensions=[Skills()]) as client:
-        assert (await client.extension(Skills).read_file(entry({}))).text == SKILL_MD
+    async with Client(Server("shop", on_read_resource=read_resource), extensions=[ClientSkills()]) as client:
+        assert (await client.extension(ClientSkills).read_file(entry({}))).text == SKILL_MD
 
 
 async def test_read_file_requests_only_that_file_and_forwards_meta() -> None:
@@ -219,8 +219,8 @@ async def test_read_file_requests_only_that_file_and_forwards_meta() -> None:
         return ReadResourceResult(contents=[TextResourceContents(uri=params.uri, text=SKILL_MD)])
 
     token = "token"
-    async with Client(Server("shop", on_read_resource=read_resource), extensions=[Skills()]) as client:
-        await client.extension(Skills).read_file(entry({"policy.md": ""}), meta={"progress_token": token})
+    async with Client(Server("shop", on_read_resource=read_resource), extensions=[ClientSkills()]) as client:
+        await client.extension(ClientSkills).read_file(entry({"policy.md": ""}), meta={"progress_token": token})
     [request] = requests
     assert request.uri == URI
     assert request.meta is not None
@@ -237,8 +237,8 @@ async def test_read_file_does_not_use_the_response_cache() -> None:
         return ReadResourceResult(contents=[contents], ttl_ms=3_600_000)
 
     old, new = (entry({"policy.md": text}) for text in versions)
-    async with Client(Server("shop", on_read_resource=read_resource), extensions=[Skills()]) as client:
-        files = [await client.extension(Skills).read_file(skill, "policy.md") for skill in (old, new)]
+    async with Client(Server("shop", on_read_resource=read_resource), extensions=[ClientSkills()]) as client:
+        files = [await client.extension(ClientSkills).read_file(skill, "policy.md") for skill in (old, new)]
     assert [file.text for file in files] == ["30 days", "90 days"]
 
 
@@ -260,5 +260,5 @@ async def test_read_file_provides_the_input_that_the_server_requires() -> None:
         return ElicitResult(action="accept", content={})
 
     server = Server("shop", on_read_resource=read_resource)
-    async with Client(server, extensions=[Skills()], elicitation_callback=accept) as client:
-        assert (await client.extension(Skills).read_file(entry({}))).text == SKILL_MD
+    async with Client(server, extensions=[ClientSkills()], elicitation_callback=accept) as client:
+        assert (await client.extension(ClientSkills).read_file(entry({}))).text == SKILL_MD
