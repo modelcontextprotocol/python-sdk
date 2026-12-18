@@ -10,7 +10,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,13 +20,14 @@ import anyio.to_thread
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import FileResponse, Response
 
-from mcp.shared.files import DEFAULT_MIME_TYPE, DownloadTarget, FileDigest, FileInput, UploadTarget
+from mcp.shared.files import DownloadTarget, FileDigest, FileInput, UploadTarget, guess_mime_type
 
 _TICKET_HEADER = "MCP-File-Ticket"
 _KEY_RE = re.compile(r"\d{1,12}-[A-Za-z0-9_-]{22}")
-_FILE_NAME_RE = re.compile(rf"(?:{_KEY_RE.pattern}(?:\.[0-9a-f]{{16}}\.partial)?|\d{{1,12}}-[0-9a-f]{{64}}\.claimed)")
+_FILE_NAME_RE = re.compile(rf"(?:{_KEY_RE.pattern}(?:\.partial)?|\d{{1,12}}-[0-9a-f]{{64}}\.claimed)")
 """Every file that the store creates. The number is the time after which it can be deleted."""
 _CHUNK_SIZE = 64 * 1024
+_CLEANUP_INTERVAL = 60
 
 
 class LocalFileStore:
@@ -38,6 +39,9 @@ class LocalFileStore:
         mcp.custom_route("/mcp/files/{key}", methods=["GET", "PUT"])(store.handle)
 
     Each target is accepted only with a ticket, which is in its headers, so no secret is in a URL or an access log.
+
+    When it stores a file, it also deletes expired ones, at most once a minute. It has no size limit of its own, so set
+    `max_size` in each `FileInputDescriptor`.
 
     Provisional: may change in a 2.x minor release.
     """
@@ -55,14 +59,16 @@ class LocalFileStore:
         Args:
             directory: Where to keep the files. The store creates it if it is missing.
             secret: Signs tickets. The default is random, so pass one to use the directory from several processes.
+                They also need the same keys in `RequestStateSecurity(keys=[...])`.
             path: The route's path below the MCP endpoint, without the key.
             base_url: The public `https` URL of the route, without the key, for a server that clients reach over
-                stdio or that has its route somewhere else. It replaces `path`.
+                stdio or in memory, or that has its route somewhere else. It replaces `path`.
         """
         self._directory = Path(directory)
         self._secret = secret or secrets.token_bytes(32)
         self._path = path.rstrip("/")
         self._base_url = base_url.rstrip("/") if base_url is not None else None
+        self._next_cleanup = 0.0
 
     async def create_upload(
         self, file: FileInput, *, expires_at: datetime, keep_until: datetime
@@ -80,7 +86,7 @@ class LocalFileStore:
         except FileNotFoundError:
             return None
 
-    async def stream(self, key: str) -> AsyncIterator[bytes]:
+    async def stream(self, key: str) -> AsyncGenerator[bytes]:
         """See `FileStore.stream`."""
         # A plain `with` closes the file also if the task is cancelled.
         with await anyio.to_thread.run_sync(open, self._file(key), "rb") as opened:
@@ -107,36 +113,36 @@ class LocalFileStore:
 
     async def publish(
         self,
-        content: bytes | os.PathLike[str],
+        source: bytes | str | os.PathLike[str],
         *,
         name: str | None = None,
-        mime_type: str = DEFAULT_MIME_TYPE,
+        mime_type: str | None = None,
         lifetime: timedelta = timedelta(minutes=10),
     ) -> DownloadTarget:
-        """Copy `content` into the store, and return a target for `Files.add_download`.
+        """Copy a file into the store, and return a target for `Files.add_download`.
 
         Args:
-            content: The bytes, or the path of a file to copy.
-            name: What to call the file. Defaults to the name of the file at the path.
-            mime_type: The file's media type.
+            source: The bytes, or the path of a file.
+            name: What to call the file. The default is the last part of the path.
+            mime_type: The file's media type. The default is a guess from the name.
             lifetime: How long clients can start to download it.
         """
         until = datetime.now(UTC) + lifetime
         key = _new_key(until)
+        if name is None and not isinstance(source, bytes):
+            name = Path(source).name
 
-        def copy() -> tuple[int, bytes]:
+        def copy() -> tuple[int, bytes, str]:
             self._prepare_directory()
             sha256 = hashlib.sha256()
-            with open(self._file(key), "xb", opener=_open_private) as target:
-                with io.BytesIO(content) if isinstance(content, bytes) else open(content, "rb") as source:
-                    while chunk := source.read(_CHUNK_SIZE):
+            with io.BytesIO(source) if isinstance(source, bytes) else open(source, "rb") as original:
+                with open(self._file(key), "xb", opener=_open_private) as target:
+                    while chunk := original.read(_CHUNK_SIZE):
                         target.write(chunk)
                         sha256.update(chunk)
-                return target.tell(), sha256.digest()
+                    return target.tell(), sha256.digest(), mime_type or guess_mime_type(name)
 
-        size, sha256 = await anyio.to_thread.run_sync(copy)
-        if name is None and not isinstance(content, bytes):
-            name = Path(content).name
+        size, sha256, mime_type = await anyio.to_thread.run_sync(copy)
         ticket = {"do": "GET", "key": key, "type": mime_type, "until": until.timestamp()}
         return DownloadTarget(
             name=name,
@@ -186,9 +192,12 @@ class LocalFileStore:
         return self._directory / key
 
     def _prepare_directory(self) -> None:
-        """Create the directory, and delete what has expired."""
+        """Create the directory, and once a minute delete what has expired."""
         self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         now = time.time()
+        if now < self._next_cleanup:
+            return
+        self._next_cleanup = now + _CLEANUP_INTERVAL
         for path in self._directory.iterdir():
             if _FILE_NAME_RE.fullmatch(path.name) and _expires(path) < now:
                 path.unlink(missing_ok=True)
@@ -220,28 +229,33 @@ async def _receive(request: Request, path: Path, size: int) -> int:
     """Write the body to `path`, which must not exist, and return the HTTP status."""
     if request.headers.get("content-length") != str(size):
         return 400
-    partial = path.with_name(f"{path.name}.{secrets.token_hex(8)}.partial")
-    file = await anyio.open_file(partial, "xb", opener=_open_private)
+    partial = path.with_name(f"{path.name}.partial")
     try:
-        received = 0
-        async for chunk in request.stream():
-            received += len(chunk)
-            if received > size:
-                return 400
-            await file.write(chunk)
+        # Only one request at a time can create this file, so a target never fills more than its size.
+        file = await anyio.open_file(partial, "xb", opener=_open_private)
+    except FileExistsError:
+        return 409
+    try:
+        if await anyio.Path(path).exists():
+            return 409
+        with anyio.fail_after(_expires(path) - time.time()):
+            received = 0
+            async for chunk in request.stream():
+                received += len(chunk)
+                if received > size:
+                    return 400
+                await file.write(chunk)
         await file.aclose()
         if received != size:
             return 400
-        if time.time() >= _expires(path):
-            return 403
-        # A hard link fails if the file exists, so the target accepts one write, and only complete files get a key.
-        await anyio.to_thread.run_sync(os.link, partial, path)
+        await anyio.Path(partial).rename(path)
         return 201
-    except FileExistsError:
-        return 409
+    except (TimeoutError, FileNotFoundError):
+        # The time is over, so another request may have deleted the file.
+        return 403
     except ClientDisconnect:
         return 400
     finally:
         with anyio.CancelScope(shield=True):
             await file.aclose()
-            await anyio.Path(partial).unlink()
+            await anyio.Path(partial).unlink(missing_ok=True)

@@ -4,8 +4,10 @@ Every file is made up here, its directory is temporary, and every request goes t
 """
 
 import hashlib
+import stat
+import sys
 from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, aclosing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,6 +90,31 @@ async def test_the_size_is_checked_on_the_bytes_and_not_only_in_the_header(tmp_p
     assert list(tmp_path.iterdir()) == []
 
 
+async def test_the_rest_of_a_file_that_is_too_large_is_not_read(tmp_path: Path) -> None:
+    """Spec-recommended (Staging): the storage enforces the declared size, so a client cannot fill the disk."""
+    store = LocalFileStore(tmp_path)
+    key, target = await store.create_upload(FILE, expires_at=soon(), keep_until=soon())
+
+    async def body() -> AsyncGenerator[bytes]:
+        yield CONTENT + b"!"
+        raise NotImplementedError
+
+    headers = {**(target.headers or {}), "Content-Length": str(len(CONTENT))}
+    async with serve(store) as http:
+        response = await http.put(f"/files/{key}", content=body(), headers=headers)
+    assert response.status_code == 400
+
+
+async def test_other_users_of_the_machine_cannot_read_a_file(tmp_path: Path) -> None:
+    """SDK-defined. Windows has no such modes: there the files inherit the permissions of the directory above."""
+    directory = tmp_path / "new"
+    store = LocalFileStore(directory)
+    _, target = await store.create_upload(FILE, expires_at=soon(), keep_until=soon())
+    await send(store, target)
+    modes = [stat.S_IMODE(path.stat().st_mode) for path in (directory, *directory.iterdir())]
+    assert modes == ([0o777, 0o666] if sys.platform == "win32" else [0o700, 0o600])
+
+
 async def test_a_ticket_is_for_one_file_and_one_method(tmp_path: Path) -> None:
     """SDK-defined: a target's authorization works for that target only."""
     store = LocalFileStore(tmp_path)
@@ -123,6 +150,50 @@ async def test_an_upload_that_ends_too_late_is_dropped(tmp_path: Path) -> None:
     assert await store.size(key) is None
 
 
+async def test_an_upload_that_is_too_slow_is_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: a client that stops sending cannot keep a file on the disk for longer than its target allows."""
+    store = LocalFileStore(tmp_path)
+    key, target = await store.create_upload(FILE, expires_at=soon(10), keep_until=soon())
+    almost_over = int(key.partition("-")[0]) - 0.01
+    monkeypatch.setattr(store_module, "time", SimpleNamespace(time=lambda: almost_over))
+
+    async def body() -> AsyncGenerator[bytes]:
+        yield CONTENT[:5]
+        await anyio.sleep_forever()
+
+    headers = {**(target.headers or {}), "Content-Length": str(len(CONTENT))}
+    with anyio.fail_after(5):
+        async with serve(store) as http, aclosing(body()) as content:
+            response = await http.put(f"/files/{key}", content=content, headers=headers)
+    assert response.status_code == 403
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_target_takes_one_upload_at_a_time(tmp_path: Path) -> None:
+    """SDK-defined: one target cannot fill the disk with many copies of its file."""
+    store = LocalFileStore(tmp_path)
+    key, target = await store.create_upload(FILE, expires_at=soon(), keep_until=soon())
+    started, refused = anyio.Event(), anyio.Event()
+
+    async def body() -> AsyncGenerator[bytes]:
+        yield CONTENT[:5]
+        started.set()
+        await refused.wait()
+        yield CONTENT[5:]
+
+    async def send_slowly() -> None:
+        headers = {**(target.headers or {}), "Content-Length": str(len(CONTENT))}
+        assert (await http.put(f"/files/{key}", content=body(), headers=headers)).status_code == 201
+
+    with anyio.fail_after(5):
+        async with serve(store) as http, anyio.create_task_group() as tg:
+            tg.start_soon(send_slowly)
+            await started.wait()
+            assert await send(store, target) == 409
+            refused.set()
+    assert await read(store, key) == CONTENT
+
+
 async def test_servers_that_share_a_directory_and_a_secret_share_files(tmp_path: Path) -> None:
     """Spec-mandated (Uploads): any instance that can reach the storage can process the retry."""
     first, second = (LocalFileStore(tmp_path, secret=b"shared secret") for _ in range(2))
@@ -148,6 +219,21 @@ async def test_old_files_are_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert await store.size(key) is None
 
 
+async def test_old_files_are_looked_for_once_a_minute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: a call with many files does not read the whole directory for each of them."""
+    now = [datetime.now(UTC).timestamp()]
+    monkeypatch.setattr(store_module, "time", SimpleNamespace(time=lambda: now[0]))
+    store = LocalFileStore(tmp_path)
+    await store.create_upload(FILE, expires_at=soon(), keep_until=soon())
+    await store.claim("token", keep_until=soon(-1))
+    left: list[int] = []
+    for seconds in (59, 2):
+        now[0] += seconds
+        await store.create_upload(FILE, expires_at=soon(), keep_until=soon())
+        left.append(len(list(tmp_path.iterdir())))
+    assert left == [1, 0]
+
+
 async def fetch(store: LocalFileStore, target: DownloadTarget) -> httpx2.Response:
     async with serve(store) as http:
         return await http.get(str(target.path), headers=target.headers)
@@ -156,7 +242,7 @@ async def fetch(store: LocalFileStore, target: DownloadTarget) -> httpx2.Respons
 async def test_published_bytes_can_be_downloaded(tmp_path: Path) -> None:
     """SDK-defined: a browser that gets the file saves it, and does not guess another type."""
     store = LocalFileStore(tmp_path)
-    target = await store.publish(CONTENT, name="note.txt", mime_type="text/plain")
+    target = await store.publish(CONTENT, name="note.txt")
     assert (target.name, target.mime_type, target.size) == ("note.txt", "text/plain", len(CONTENT))
     assert target.digest == FileDigest.from_hash(hashlib.sha256(CONTENT).digest())
     response = await fetch(store, target)
@@ -175,10 +261,18 @@ async def test_a_published_path_is_copied(tmp_path: Path) -> None:
     source = tmp_path / "made up.bin"
     source.write_bytes(CONTENT)
     store = LocalFileStore(tmp_path / "store")
-    target = await store.publish(source)
+    target = await store.publish(str(source))
     source.write_bytes(b"changed")
     assert (target.name, target.mime_type, target.size) == ("made up.bin", "application/octet-stream", len(CONTENT))
     assert (await fetch(store, target)).content == CONTENT
+
+
+async def test_a_path_that_cannot_be_read_leaves_nothing(tmp_path: Path) -> None:
+    """SDK-defined."""
+    store = LocalFileStore(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        await store.publish(tmp_path / "missing.txt")
+    assert list(tmp_path.iterdir()) == []
 
 
 async def test_a_download_that_was_deleted_is_not_found(tmp_path: Path) -> None:

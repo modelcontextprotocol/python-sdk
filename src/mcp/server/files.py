@@ -22,14 +22,19 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
+import os
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
+from contextlib import aclosing
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, TypeGuard, cast
 
+import anyio.to_thread
+import httpx2
 from mcp_types import (
     INVALID_PARAMS,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
@@ -61,11 +66,13 @@ from mcp.shared.files import (
     FileInput,
     FileInputDescriptor,
     FormField,
+    InvalidTargetError,
     UploadForm,
     UploadTarget,
     essence,
     find_file_arguments,
     has_file_input,
+    is_loopback,
     parse_target,
 )
 
@@ -82,7 +89,10 @@ __all__ = [
     "UploadTarget",
 ]
 
+logger = logging.getLogger(__name__)
+
 _Context = ServerRequestContext[Any, Any]
+_MAX_FILES = 1000
 
 
 class FileStore(Protocol):
@@ -95,7 +105,7 @@ class FileStore(Protocol):
     async def create_upload(
         self, file: FileInput, *, expires_at: datetime, keep_until: datetime
     ) -> tuple[str, UploadTarget]:
-        """Return a new key, and the target that the client sends the file to.
+        """Return a new key, and the target that the client sends the file to. Its `file_id` is `file.id`.
 
         The target must refuse a transfer that starts after `expires_at`. It should accept one write of exactly
         `file.size` bytes. Keep the file until `keep_until`, and then delete it.
@@ -106,7 +116,7 @@ class FileStore(Protocol):
         """Return how many bytes the storage holds for `key`, or `None` if the upload is not complete."""
         ...
 
-    def stream(self, key: str) -> AsyncIterator[bytes]:
+    def stream(self, key: str) -> AsyncGenerator[bytes]:
         """Read an uploaded file. If its target still accepts writes, read from a copy that they cannot change."""
         ...
 
@@ -120,7 +130,10 @@ class FileStore(Protocol):
 
 
 Check = Callable[[ServerRequestContext[Any, Any], CallToolRequestParams], Awaitable[str | None]]
-"""`async (ctx, params) -> reason`: a reason to refuse a call that has files, or `None` to accept it."""
+"""`async (ctx, params) -> reason`: a reason to refuse a call that has files, or `None` to accept it.
+
+The tool's other arguments have not been validated at that point.
+"""
 
 
 @dataclass(frozen=True)
@@ -173,7 +186,12 @@ class Files(Extension):
     """Lets tools receive files from the client, and return files for it to download.
 
     The tool runs once the bytes of every file are there and match what the client declared. A retry runs the
-    tool at most once, unless the tool's annotations say that it is idempotent or read-only.
+    tool at most once, unless the tool's annotations say that it is idempotent or read-only. The extension finds the
+    files with the input schema that `tools/list` returns for the tool.
+
+    An upload has to start in the first half of the lifetime of `requestState`, and the call has to end within all
+    of it. That is 10 minutes by default. For large files, pass `MCPServer` a longer `ttl` in
+    `request_state_security=RequestStateSecurity(keys=[...], ttl=...)`.
 
     Provisional: may change in a 2.x minor release.
     """
@@ -192,14 +210,17 @@ class Files(Extension):
 
         Args:
             store: Receives uploads. Without one, clients can only send files in the call.
-            max_inline_bytes: The most file bytes that a client may send in one call, before base64. The HTTP
-                transport also limits the request, to 4 MiB by default. `0` refuses files in the call.
+            max_inline_bytes: The most file bytes that a client may send in one call, before base64. `0` refuses
+                files in the call. Over HTTP, stay below 3 MiB, because the transport refuses requests over 4 MiB
+                by default, and the client then gets an error instead of uploading.
             check: Refuses a call before the client uploads, for example because of a quota.
             download_tools: The names of tools whose result is useless without a download. A client that cannot
                 download gets error `-32021` instead of running them.
         """
         if max_inline_bytes < 0:
             raise ValueError("max_inline_bytes cannot be negative")
+        if isinstance(download_tools, str):
+            raise TypeError("download_tools takes a list of names")
         self._handler = _FileHandler(store, max_inline_bytes, check, frozenset(download_tools))
 
     def settings(self) -> dict[str, Any]:
@@ -221,8 +242,10 @@ class Files(Extension):
         """
         return b"".join([chunk async for chunk in self.stream(file)])
 
-    async def stream(self, file: FileInput) -> AsyncIterator[bytes]:
+    async def stream(self, file: FileInput) -> AsyncGenerator[bytes]:
         """Yield the bytes of a file argument of the running tool, without loading all of them.
+
+        If you stop early, close the generator, for example with `contextlib.aclosing`.
 
         Raises:
             RuntimeError: No tool is running, or `file` is not one of its arguments.
@@ -231,10 +254,13 @@ class Files(Extension):
         if file.id in call.inline:
             yield call.inline[file.id]
         elif call.store is not None and file.id in call.uploads:
-            async for chunk in call.store.stream(call.uploads[file.id]):
-                yield chunk
+            async with aclosing(call.store.stream(call.uploads[file.id])) as chunks:
+                async for chunk in chunks:
+                    yield chunk
         else:
-            raise RuntimeError(f"The file {file.id!r} is not an argument of this tool call")
+            raise RuntimeError(
+                f"The file {file.id!r} is not an argument of this tool call, or tools/list does not mark it as a file"
+            )
 
     @property
     def can_download(self) -> bool:
@@ -285,15 +311,18 @@ class _FileHandler(MethodMiddleware):
     ) -> Result:
         if params.name in self.download_tools:
             _require(ctx, "download")
-        # Only an object can be a file, so most calls need no lookup.
-        tool = await ctx.get_tool(params.name) if _has_object(params.arguments) else None
-        arguments = find_file_arguments(tool.input_schema, params.arguments or {}) if tool else []
-        if tool is None or not arguments:
-            return await _run(_Call(ctx, self.store), params, call_next)
-        try:
-            return await self._call_with_files(ctx, params, call_next, arguments, is_repeatable=_is_repeatable(tool))
-        except _Refused as exc:
-            return CallToolResult(content=[TextContent(text=str(exc))], is_error=True)
+        arguments = params.arguments or {}
+        # Most calls have nothing that can be a file, so they need no lookup.
+        tool = await ctx.get_tool(params.name) if any(map(_can_have_file, arguments.values())) else None
+        if tool is not None and has_file_input(tool.input_schema):
+            try:
+                # A few megabytes of arguments can have a million objects, which would block the event loop.
+                params.arguments, files = await anyio.to_thread.run_sync(_find_files, tool.input_schema, arguments)
+                if files:
+                    return await self._call_with_files(ctx, params, call_next, files, _is_repeatable(tool))
+            except _Refused as exc:
+                return CallToolResult(content=[TextContent(text=str(exc))], is_error=True)
+        return await _run(_Call(ctx, self.store), params, call_next)
 
     async def _call_with_files(
         self,
@@ -301,7 +330,6 @@ class _FileHandler(MethodMiddleware):
         params: CallToolRequestParams,
         call_next: MethodHandler[CallToolRequestParams, Result],
         arguments: Sequence[FileArgument],
-        *,
         is_repeatable: bool,
     ) -> Result:
         # Only a protected state can be trusted to be one that this class created.
@@ -327,7 +355,9 @@ class _FileHandler(MethodMiddleware):
             if record.input_responses is not None:
                 params.input_responses = _parse_responses(record.input_responses)
         if single_use is not None and record.expires_at is not None:
-            if not await single_use.claim(record.token, keep_until=_utc(record.expires_at)):
+            claimed = await single_use.claim(record.token, keep_until=_utc(record.expires_at))
+            # The store can forget an earlier claim once the state has expired.
+            if not claimed or time.time() >= record.expires_at:
                 raise _invalid_state()
 
         params.request_state = record.tool_state
@@ -369,6 +399,8 @@ class _FileHandler(MethodMiddleware):
                 item.file, expires_at=_utc(now + ttl / 2), keep_until=_utc(now + ttl)
             )
             _check_target(ctx, target)
+            if target.file_id != item.file.id:
+                raise InvalidTargetError("the target's file_id is not the ID of the file")
             uploads[item.file.id] = key
             targets.append(target.wire())
         responses = params.model_dump(by_alias=True, mode="json", exclude_none=True).get("inputResponses")
@@ -378,16 +410,22 @@ class _FileHandler(MethodMiddleware):
     async def _confirm(self, item: _File, key: str) -> None:
         """Check an uploaded file against what the client declared."""
         assert self.store is not None
-        size = await self.store.size(key)
+        sha256 = hashlib.sha256()
+        head = b""
+        try:
+            size = await self.store.size(key)
+            if size == item.file.size:
+                async with aclosing(self.store.stream(key)) as chunks:
+                    async for chunk in chunks:
+                        sha256.update(chunk)
+                        head += chunk[: _HEAD_BYTES - len(head)]
+        except Exception:
+            logger.exception("Could not read an uploaded file")
+            raise _Refused(f"{item.label} could not be read after the upload.") from None
         if size is None:
             raise _Refused(f"{item.label} has not arrived.")
         if size != item.file.size:
             raise _Refused(f"{item.label} has {size} bytes instead of {item.file.size}.")
-        sha256 = hashlib.sha256()
-        head = b""
-        async for chunk in self.store.stream(key):
-            sha256.update(chunk)
-            head += chunk[: _HEAD_BYTES - len(head)]
         item.check_digest(sha256.digest())
         item.check_content(head)
 
@@ -418,15 +456,27 @@ class _File:
             raise _Refused(f"{self.label} does not match its digest.")
 
     def check_content(self, content: bytes) -> None:
-        """If the tool restricts types, check that the bytes start as the declared type does, where that is known."""
-        signatures = _SIGNATURES.get(essence(self.file.mime_type), ())
-        if self.descriptor.accept and signatures and not content.startswith(signatures):
-            raise _Refused(f"{self.label} is not {self.file.mime_type}.")
+        """If the tool restricts types, check that the bytes start as the declared type and extension say."""
+        extension = os.path.splitext(self.file.name or "")[1].lower()
+        for declared in (essence(self.file.mime_type), extension) if self.descriptor.accept else ():
+            if not content.startswith(_SIGNATURES.get(declared, b"")):
+                raise _Refused(f"{self.label} has content that does not match its type.")
+
+    def find_problem(self) -> str | None:
+        """Return why the tool does not accept the file, as far as the descriptor shows."""
+        file, descriptor = self.file, self.descriptor
+        if descriptor.max_size is not None and file.size > descriptor.max_size:
+            return f"{self.label} is larger than {descriptor.max_size} bytes."
+        if not descriptor.accepts(file.name, file.mime_type):
+            return f"{self.label} is not of an accepted type: {', '.join(descriptor.accept)}."
+        if descriptor.require_digest and file.digest is None:
+            return f"{self.label} needs a digest."
+        return None
 
 
 def _parse(arguments: Sequence[FileArgument]) -> list[_File]:
     """Validate what the client says about each file."""
-    files: list[_File] = []
+    files: dict[str, _File] = {}
     for argument in arguments:
         try:
             file = FileInput.model_validate(argument.value, by_name=False)
@@ -435,18 +485,15 @@ def _parse(arguments: Sequence[FileArgument]) -> list[_File]:
             raise _Refused(f"A file argument is not valid. Check {', '.join(names)}.") from None
         if "data" in argument.value and file.data is None:
             raise _Refused("A file argument is not valid. Check data.")
-        item = _File(file, argument.descriptor, is_inline=file.data is not None or file.size == 0)
-        if any(file.id == other.file.id for other in files):
+        if file.id in files:
             raise _Refused(f"Two files have the ID {file.id!r}.")
-        max_size = item.descriptor.max_size
-        if max_size is not None and file.size > max_size:
-            raise _Refused(f"{item.label} is larger than {max_size} bytes.")
-        if not item.descriptor.accepts(file.name, file.mime_type):
-            raise _Refused(f"{item.label} is not of an accepted type: {', '.join(item.descriptor.accept)}.")
-        if item.descriptor.require_digest and file.digest is None:
-            raise _Refused(f"{item.label} needs a digest.")
-        files.append(item)
-    return files
+        is_inline = file.data is not None or file.size == 0
+        options = [_File(file, descriptor, is_inline) for descriptor in argument.descriptors]
+        problems = [item.find_problem() for item in options]
+        if all(problems):
+            raise _Refused(" ".join(cast(list[str], problems)))
+        files[file.id] = options[problems.index(None)]
+    return [*files.values()]
 
 
 def _parse_responses(responses: dict[str, Any]) -> InputResponses | None:
@@ -456,12 +503,12 @@ def _parse_responses(responses: dict[str, Any]) -> InputResponses | None:
 
 _HEAD_BYTES = 8
 _SIGNATURES: dict[str, tuple[bytes, ...]] = {
-    "application/pdf": (b"%PDF-",),
-    "application/zip": (b"PK\x03\x04", b"PK\x05\x06"),
-    "application/gzip": (b"\x1f\x8b",),
-    "image/gif": (b"GIF87a", b"GIF89a"),
-    "image/jpeg": (b"\xff\xd8\xff",),
-    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    **dict.fromkeys(("application/pdf", ".pdf"), (b"%PDF-",)),
+    **dict.fromkeys(("application/zip", ".zip"), (b"PK\x03\x04", b"PK\x05\x06")),
+    **dict.fromkeys(("application/gzip", ".gz"), (b"\x1f\x8b",)),
+    **dict.fromkeys(("image/gif", ".gif"), (b"GIF87a", b"GIF89a")),
+    **dict.fromkeys(("image/jpeg", ".jpg", ".jpeg"), (b"\xff\xd8\xff",)),
+    **dict.fromkeys(("image/png", ".png"), (b"\x89PNG\r\n\x1a\n",)),
 }
 
 
@@ -486,9 +533,37 @@ def _require_call() -> _Call:
     return call
 
 
-def _has_object(arguments: Any) -> bool:
-    items = cast(Iterable[Any], arguments.values() if isinstance(arguments, dict) else arguments or ())
-    return any(isinstance(item, dict) or (isinstance(item, list) and _has_object(item)) for item in items)
+def _can_have_file(value: Any) -> bool:
+    return isinstance(value, dict | list) or _is_json(value)
+
+
+def _is_json(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and value.lstrip().startswith(("{", "["))
+
+
+def _find_files(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> tuple[dict[str, Any], list[FileArgument]]:
+    """Return the arguments of a tool, and the files in them.
+
+    An argument can have its files in a string of JSON. It is decoded here, because `MCPServer` would do that after
+    the checks.
+    """
+    decoded = dict(arguments)
+    found: list[FileArgument] = []
+    for name, value in arguments.items():
+        content = _from_json(value) if _is_json(value) else value
+        if files := find_file_arguments(schema, {name: content}, limit=_MAX_FILES + 1):
+            decoded[name] = content
+            found += files
+        if len(found) > _MAX_FILES:
+            raise _Refused(f"This server accepts at most {_MAX_FILES} files in a call.")
+    return decoded, found
+
+
+def _from_json(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        return None
 
 
 def _is_repeatable(tool: Tool) -> bool:
@@ -527,8 +602,16 @@ def _check_target(ctx: _Context, target: UploadTarget | DownloadTarget) -> None:
         parse_target(UploadTarget, target.wire())
     else:
         parse_target(DownloadTarget, target.wire())
+    if (
+        target.url is not None
+        and not target.url.lower().startswith("https:")
+        and not is_loopback(httpx2.URL(target.url))
+    ):
+        raise InvalidTargetError("the URL is not https")
     if ctx.request is None and (target.path is not None or target.credentials == "include"):
-        raise RuntimeError("Without HTTP, a target needs a url and credentials='omit'")
+        raise RuntimeError(
+            "Without HTTP, a target needs a url and credentials='omit'. Pass base_url to LocalFileStore."
+        )
 
 
 def _invalid_state() -> MCPError:

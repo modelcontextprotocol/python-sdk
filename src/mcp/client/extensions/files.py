@@ -20,7 +20,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
-import mimetypes
+import logging
 import os
 import re
 import secrets
@@ -37,6 +37,7 @@ import anyio
 import anyio.to_thread
 import httpx2
 from mcp_types import HEADER_MISMATCH, CallToolResult, TextContent
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel
 
 from mcp.client._middleware import ClientMiddleware
@@ -47,7 +48,6 @@ from mcp.client.session import ClientSession
 from mcp.shared._middleware import MCPMessage, SendNext
 from mcp.shared.exceptions import MCPError
 from mcp.shared.files import (
-    DEFAULT_MIME_TYPE,
     EXTENSION_ID,
     DownloadTarget,
     FileDigest,
@@ -56,6 +56,7 @@ from mcp.shared.files import (
     InvalidTargetError,
     UploadTarget,
     base_name,
+    guess_mime_type,
     has_file_input,
     parse_target,
 )
@@ -70,9 +71,13 @@ __all__ = [
     "has_file_input",
 ]
 
+logger = logging.getLogger(__name__)
+
 _WINDOWS_DEVICE_RE = re.compile(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³]", re.IGNORECASE)
 _MAX_CONCURRENT_UPLOADS = 4
 _MAX_OPEN_CALLS = 1000
+_MAX_INLINE_BYTES = 4 * 1024 * 1024
+"""More than this is uploaded where the server allows it, because files in a call are held in memory."""
 
 
 class AttachedFile(dict[str, Any]):
@@ -109,19 +114,32 @@ class AttachedFile(dict[str, Any]):
             raise FileTransferError("the file changed after it was attached")
 
 
+_OpenCall = tuple[str | None, frozenset[str]]
+"""What a retry has in common with the round before it: the `requestState`, and the IDs of the files to upload.
+
+The server chooses the state, so it can give the same one to several calls. It does not choose the IDs.
+"""
+
+
 @dataclass(frozen=True)
 class _Connection:
     """What `Files` keeps for one connected client."""
 
     transfers: TransferClient
     attached: WeakValueDictionary[str, AttachedFile] = field(default_factory=WeakValueDictionary[str, AttachedFile])
-    uploaded: OrderedDict[str, None] = field(default_factory=OrderedDict[str, None])
-    """The `requestState` values of open calls that have uploaded their files."""
+    uploaded: OrderedDict[_OpenCall, int] = field(default_factory=OrderedDict[_OpenCall, int])
+    """The open calls that have uploaded their files. The number is above 1 if calls at the same time are alike."""
 
-    def remember(self, state: str) -> None:
-        self.uploaded[state] = None
+    def remember(self, call: _OpenCall) -> None:
+        self.uploaded[call] = self.uploaded.pop(call, 0) + 1
         if len(self.uploaded) > _MAX_OPEN_CALLS:
             self.uploaded.popitem(last=False)
+
+    def forget(self, call: _OpenCall) -> None:
+        # The call is gone already if too many others are open.
+        count = self.uploaded.pop(call, 0)
+        if count > 1:
+            self.uploaded[call] = count - 1
 
 
 class _Failed(Exception):
@@ -132,7 +150,13 @@ class Files(ClientExtension):
     """Sends files to tools, and fetches the files that tools return.
 
     If a file cannot be uploaded, the tool does not run, and `call_tool` returns a result with `is_error` that says
-    so. If the server does not answer after an upload, the result says that the tool may have run.
+    so. If the server answers with an error after an upload, or not in time, the result says that the tool may have
+    run. The tool may also have run if `call_tool` raises after an upload, for example because the connection is lost.
+
+    A transfer has no time limit. To set one, use `call_tool` and `FileTransfers.save` inside `anyio.fail_after()`.
+
+    This adds middleware, so the client's cache is off by default. Here it is safe to turn on, with
+    `Client(..., cache=CacheConfig())`.
 
     Provisional: may change in a 2.x minor release.
     """
@@ -143,7 +167,7 @@ class Files(ClientExtension):
         self,
         *,
         server_url: str | None = None,
-        authorization: Callable[[], Awaitable[str | None]] | None = None,
+        authorization: Callable[[str], Awaitable[str | None]] | None = None,
         allowed_origins: Collection[str] = (),
         only_allowed_origins: bool = False,
         transport: httpx2.AsyncBaseTransport | None = None,
@@ -152,13 +176,15 @@ class Files(ClientExtension):
 
         Args:
             server_url: The URL of the MCP server, for targets on the server itself. The default is the URL given to
-                `Client`. Pass it if you give `Client` a transport.
-            authorization: Returns the value of the `Authorization` header that you send on MCP requests, for targets
-                on the server that ask for it. Without this, the client refuses those targets.
+                `Client`. Pass it if you give `Client` a transport, or a URL that redirects. Then use this object for
+                that server only.
+            authorization: Receives the URL of the MCP server, and returns the value of the `Authorization` header that
+                you send on requests to it, for targets on that server that ask for it. Without this, the client
+                refuses those targets.
             allowed_origins: Origins, such as `"https://storage.internal"`, that may have a private address. An
-                `http` origin works only on this machine.
+                `http` origin works for targets on the MCP server, and otherwise only on this machine.
             only_allowed_origins: Refuse every other origin, so that a server cannot send your files elsewhere.
-                Targets on the MCP server itself are still accepted.
+                Targets with a `path`, which are below the URL of the MCP server, are still accepted.
             transport: Sends the transfers, for example through a proxy. It must refuse private addresses itself, after
                 it resolves a name, and it must not add credentials. By default the client checks the addresses,
                 connects directly and ignores the proxy environment variables.
@@ -166,7 +192,7 @@ class Files(ClientExtension):
         self._transfers = TransferClient(
             server_url=None if server_url is None else httpx2.URL(server_url),
             authorization=authorization,
-            allowed_origins=frozenset(origin(httpx2.URL(allowed)) for allowed in allowed_origins),
+            allowed_origins=frozenset(map(_parse_origin, allowed_origins)),
             only_allowed_origins=only_allowed_origins,
             transport=transport,
         )
@@ -193,10 +219,10 @@ class Files(ClientExtension):
             return await call_next(message)
         # Without `bind` nothing can be attached, so an upload request fails.
         connection = self._connections.get(message.context) or _Connection(self._transfers)
-        state = message.params.get("requestState")
-        uploaded = state in connection.uploaded
         try:
             message, pending = await _prepare(message, connection.attached)
+            call: _OpenCall = message.params.get("requestState"), frozenset(pending)
+            uploaded = call in connection.uploaded
             try:
                 result = await call_next(message)
             except MCPError as exc:
@@ -207,7 +233,8 @@ class Files(ClientExtension):
                     f"The files were uploaded, but the call ended with an error: {exc.message}. "
                     "The tool may have run, so check before you call it again."
                 ) from exc
-            connection.uploaded.pop(cast(str, state), None)
+            if uploaded:
+                connection.forget(call)
             if result.get("resultType") != "input_required":
                 return result
             return await _continue(connection, result, pending, uploaded)
@@ -239,10 +266,13 @@ class FileTransfers:
 
         Raises:
             OSError: The file cannot be read.
-            ValueError: The server does not support file transfer.
+            ValueError: The server did not advertise file transfer, or uses a protocol version before `2026-07-28`.
+                If `Client.mode` is a protocol version, the client only knows what `Client.prior_discover` says.
         """
         if _server_settings(self._session) is None:
-            raise ValueError(f"The server does not support the extension {EXTENSION_ID!r}")
+            raise ValueError(
+                f"The extension {EXTENSION_ID!r} was not negotiated (protocol version {self._session.protocol_version})"
+            )
         if not isinstance(source, bytes):
             source = Path(source)
             name = name or source.name
@@ -254,17 +284,19 @@ class FileTransfers:
         """Return the files that a tool offers for download. A target stops working at its `expires_at`.
 
         Everything in a target comes from the server, so check `name` and `size` before you save it. Don't show
-        `result.meta` to a model, because the targets in it can be secrets.
-
-        Raises:
-            InvalidTargetError: A target breaks one of the extension's rules.
+        `result.meta` to a model, because the targets in it can be secrets. A target that breaks one of the
+        extension's rules is left out, and logged.
         """
-        targets: Any = _files_meta({"_meta": result.meta}).get("downloads")
-        if targets is None or _server_settings(self._session) is None:
-            return []
-        if not isinstance(targets, list):
-            raise InvalidTargetError("the list of downloads is not valid")
-        return [parse_target(DownloadTarget, target) for target in cast(list[Any], targets)]
+        entries = _files_meta({"_meta": result.meta}).get("downloads")
+        targets: list[DownloadTarget] = []
+        if isinstance(entries, list) and _server_settings(self._session) is not None:
+            for entry in cast(list[Any], entries):
+                try:
+                    targets.append(parse_target(DownloadTarget, entry))
+                except InvalidTargetError as exc:
+                    # %r keeps the server's text on one line.
+                    logger.warning("Ignored a download that the server offered: %r", str(exc))
+        return targets
 
     async def save(self, target: DownloadTarget, directory: str | os.PathLike[str]) -> Path:
         """Fetch a file into a directory that exists, and return its path.
@@ -306,8 +338,11 @@ async def _prepare(
     if len({attached.file.id for attached in found}) < len(found):
         raise _Failed("The call was not sent: a file is used twice. Attach it once for each argument.")
     settings = _server_settings(message.context) or {}
+    can_upload = settings.get("upload") is not None
     limit = settings.get("maxInlineBytes")
     budget = limit if isinstance(limit, int | float) else 0
+    if can_upload:
+        budget = min(budget, _MAX_INLINE_BYTES)
     inline: dict[str, str] = {}
     pending: dict[str, AttachedFile] = {}
     for attached in sorted(found, key=lambda attached: attached.file.size):
@@ -319,7 +354,7 @@ async def _prepare(
             except FileTransferError as exc:
                 raise _Failed(f"The call was not sent: {exc}.") from exc
             inline[file.id] = base64.b64encode(content).decode()
-        elif file.size and settings.get("upload") is None:
+        elif file.size and not can_upload:
             raise _Failed("The call was not sent: the server does not accept files of this size.")
         elif file.size:
             pending[file.id] = attached
@@ -350,7 +385,7 @@ async def _continue(
         if uploaded and not isinstance(state, str):
             raise _Failed("The call was stopped because the server lost its state. The tool may have run.")
         if uploaded:
-            connection.remember(cast(str, state))
+            connection.remember((state, frozenset(pending)))
         return result
     if uploaded:
         raise _Failed("The call was stopped because the server asked for the files twice. The tool may have run.")
@@ -363,7 +398,7 @@ async def _continue(
         await _upload_all(connection.transfers, targets, pending)
     except FileTransferError as exc:
         raise _Failed(f"The tool did not run because an upload failed: {exc}.") from exc
-    connection.remember(state)
+    connection.remember((state, frozenset(pending)))
     # Nothing else needs the targets, and they are secrets.
     meta = {key: value for key, value in result["_meta"].items() if key != EXTENSION_ID}
     return {**result, "_meta": meta}
@@ -376,10 +411,11 @@ async def _upload_all(
 
     Raises:
         FileTransferError: A target is not allowed, or a file was not uploaded.
+        Exception: Whatever `authorization` raised.
     """
     for target in targets:
         transfers.resolve(target)
-    failures: list[FileTransferError] = []
+    failures: list[Exception] = []
     limiter = anyio.CapacityLimiter(_MAX_CONCURRENT_UPLOADS)
 
     async def run(target: UploadTarget) -> None:
@@ -387,7 +423,7 @@ async def _upload_all(
         async with limiter, aclosing(attached.chunks()) as chunks:
             try:
                 await transfers.upload(target, attached.file, chunks)
-            except FileTransferError as exc:
+            except Exception as exc:
                 failures.append(exc)
                 tg.cancel_scope.cancel()
 
@@ -401,8 +437,17 @@ async def _upload_all(
 def _server_settings(session: ClientSession) -> Mapping[str, Any] | None:
     """Return what the server declared for this extension, or `None` if this client cannot use it."""
     capabilities = session.server_capabilities
-    settings = (capabilities.extensions or {}).get(EXTENSION_ID) if capabilities else None
+    if capabilities is None or session.protocol_version not in MODERN_PROTOCOL_VERSIONS:
+        return None
+    settings = (capabilities.extensions or {}).get(EXTENSION_ID)
     return None if settings is None or settings.get("revision") is not None else settings
+
+
+def _parse_origin(value: str) -> str:
+    url = httpx2.URL(value)
+    if url.scheme not in ("http", "https") or not url.host:
+        raise ValueError(f"{value!r} is not an origin such as 'https://files.example.com'")
+    return origin(url)
 
 
 def _files_meta(result: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -432,14 +477,10 @@ def _describe(source: bytes | Path, name: str | None, mime_type: str | None) -> 
     with _open(source) as file:
         sha256 = hashlib.file_digest(file, "sha256").digest()
         size = file.seek(0, io.SEEK_END)
-    guess, compression = mimetypes.guess_type(name or "")
-    if compression is not None:
-        # The guess is the type of what is inside, as for `orders.csv.gz`.
-        guess = {"gzip": "application/gzip"}.get(compression)
     return FileInput(
         id=secrets.token_urlsafe(16),
         name=name,
-        mime_type=mime_type or guess or DEFAULT_MIME_TYPE,
+        mime_type=mime_type or guess_mime_type(name),
         size=size,
         digest=FileDigest.from_hash(sha256),
     )

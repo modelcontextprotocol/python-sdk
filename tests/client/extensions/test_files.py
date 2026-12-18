@@ -7,6 +7,7 @@ here. No test opens a connection: each transfer goes to a function in this proce
 import gzip
 import hashlib
 import re
+import tracemalloc
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,9 +18,11 @@ import httpx2
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    CONNECTION_CLOSED,
     HEADER_MISMATCH,
     INTERNAL_ERROR,
     INVALID_PARAMS,
+    REQUEST_TIMEOUT,
     CallToolRequestParams,
     CallToolResult,
     ElicitRequest,
@@ -34,9 +37,9 @@ from mcp_types import (
 )
 
 import mcp.client.extensions.files as files_module
-from mcp import Client, MCPError
+from mcp import Client, ConnectionClosedError, MCPError, RequestTimeoutError
 from mcp.client import ClientExtension, ClientMiddleware, ClientRequestContext, ClientSession, MCPMessage, SendNext
-from mcp.client.extensions.files import DownloadTarget, Files, FileTransferError, FileTransfers, InvalidTargetError
+from mcp.client.extensions.files import DownloadTarget, Files, FileTransferError, FileTransfers
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.files import FileDigest, FileInput, FormField, UploadForm, UploadTarget
 
@@ -307,6 +310,7 @@ async def test_each_form_has_its_own_boundary() -> None:
         ('a"b\r\nc%22.txt', None, 'filename="a%22b%0D%0Ac%22.txt"|text/plain'),
         ("résumé 1.txt", None, 'filename="résumé 1.txt"|text/plain'),
         ("a.txt", "text/plain; charset=utf-8", 'filename="a.txt"|text/plain; charset=utf-8'),
+        ("a.txt", "text/plain;", 'filename="a.txt"|text/plain;'),
         ("a.txt", "not a type", 'filename="a.txt"|application/octet-stream'),
         ("a.txt", "text/plain\r\nX-Injected: 1", 'filename="a.txt"|application/octet-stream'),
     ],
@@ -343,7 +347,8 @@ async def test_a_target_on_the_server_can_ask_for_its_credential(
     its query. `include` sends the MCP credential, and only to the server's own origin."""
     storage = Storage()
 
-    async def authorization() -> str:
+    async def authorization(url: str) -> str:
+        assert url == server_url
         return "Bearer made-up"
 
     files = Files(server_url=server_url, authorization=authorization, transport=storage)
@@ -359,13 +364,40 @@ async def test_a_target_that_omits_the_credential_does_not_get_it() -> None:
     """Spec-mandated (Credentials). The extension also sends no credential if the application has none now."""
     storage = Storage()
 
-    async def authorization() -> str | None:
+    async def authorization(url: str) -> str | None:
         return None
 
     files = Files(server_url="https://drive.test/mcp", authorization=authorization, transport=storage)
     await upload_to(files, url=None, path="/u", credentials="omit")
     await upload_to(files, url=None, path="/u", credentials="include")
     assert ["authorization" in request.headers for request in storage.requests] == [False, False]
+
+
+async def test_an_error_from_the_application_is_raised_as_it_is() -> None:
+    """SDK-defined: the file is not sent, and the caller sees why its own function failed."""
+    storage = Storage()
+
+    async def authorization(url: str) -> str:
+        raise LookupError("Nobody is signed in")
+
+    def ask(params: CallToolRequestParams) -> Answer:
+        return ask_for(target_for(params, url=None, path="/u", credentials="include"))
+
+    files = Files(server_url="https://drive.test/mcp", authorization=authorization, transport=storage)
+    async with Client(scripted(ask), extensions=[files]) as client:
+        file = await client.extension(Files).attach(CONTENT)
+        with pytest.raises(LookupError):
+            await client.call_tool("save", {"file": file})
+    assert storage.requests == []
+
+
+@pytest.mark.parametrize(
+    "allowed_origins", ["https://storage.test", ["storage.test"], ["ftp://storage.test"], ["https://"]]
+)
+def test_an_allowed_origin_needs_a_scheme_and_a_host(allowed_origins: Sequence[str]) -> None:
+    """SDK-defined: no target could match another value."""
+    with pytest.raises(ValueError):
+        Files(allowed_origins=allowed_origins)
 
 
 FORM: dict[str, Any] = {"fields": [{"name": "key", "value": "a"}], "fileField": "file"}
@@ -469,7 +501,7 @@ FORM: dict[str, Any] = {"fields": [{"name": "key", "value": "a"}], "fileField": 
 async def test_a_target_that_breaks_a_rule_fails_the_call(target: dict[str, Any], message: str) -> None:
     """Spec-mandated (Targets, Transfer): the client rejects the target, sends nothing and does not retry."""
 
-    async def authorization() -> str:
+    async def authorization(url: str) -> str:
         raise NotImplementedError
 
     storage = Storage()
@@ -486,7 +518,7 @@ async def test_a_target_that_breaks_a_rule_fails_the_call(target: dict[str, Any]
         (
             Files(),
             {"url": None, "path": "/u"},
-            snapshot("the target is a path, but the URL of the MCP server is not known."),
+            snapshot("the target is on the MCP server, whose URL is not known without server_url."),
         ),
         (
             Files(server_url="https://drive.test/mcp"),
@@ -496,12 +528,17 @@ async def test_a_target_that_breaks_a_rule_fails_the_call(target: dict[str, Any]
         (
             Files(server_url="http://drive.test/mcp"),
             {"url": None, "path": "/u"},
-            snapshot("the target is a path under an http URL."),
+            snapshot("the target is on an http server that is not in allowed_origins."),
         ),
         (
             Files(only_allowed_origins=True, allowed_origins=["https://other.test"]),
             {},
-            snapshot("the URL's origin is not allowed."),
+            snapshot("the URL's origin is not in allowed_origins."),
+        ),
+        (
+            Files(server_url="https://drive.test/mcp", only_allowed_origins=True),
+            {"url": "https://drive.test/u"},
+            snapshot("the URL's origin is not in allowed_origins."),
         ),
         (
             Files(allowed_origins=["http://storage.test"]),
@@ -568,6 +605,49 @@ async def test_a_failed_upload_ends_the_call(
     assert text_of(result) == message
     assert calls == 1
     assert len(storage.requests) == (0 if target else 1)
+
+
+async def test_no_file_is_sent_if_the_last_target_breaks_a_rule() -> None:
+    """Spec-mandated (Targets): the client checks every target before it starts the first upload."""
+    storage = Storage()
+
+    def save(params: CallToolRequestParams) -> Answer:
+        assert params.request_state is None
+        *names, last = arguments_of(params)
+        valid = [target_for(params, name) for name in names]
+        return ask_for(*valid, target_for(params, last, url="http://storage.test/last"))
+
+    async with Client(scripted(save), extensions=[Files(transport=storage)]) as client:
+        arguments = {f"file-{number}": await client.extension(Files).attach(CONTENT) for number in range(10)}
+        result = await client.call_tool("save", arguments)
+    assert text_of(result) == snapshot("The tool did not run because an upload failed: the URL is not https.")
+    assert storage.requests == []
+
+
+async def test_a_call_uploads_a_few_files_at_a_time() -> None:
+    """SDK-defined: a call with many files opens four connections at once, and not one for each file."""
+    running, most, enough = 0, 0, anyio.Event()
+
+    class SlowStorage(httpx2.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            if running == 4:
+                enough.set()
+            await enough.wait()
+            running -= 1
+            return httpx2.Response(200)
+
+    def save(params: CallToolRequestParams) -> Answer:
+        return done() if params.request_state else ask_for(*(target_for(params, name) for name in arguments_of(params)))
+
+    with anyio.fail_after(5):
+        async with Client(scripted(save), extensions=[Files(transport=SlowStorage())]) as client:
+            arguments = {f"file-{number}": await client.extension(Files).attach(CONTENT) for number in range(10)}
+            result = await client.call_tool("save", arguments)
+    assert text_of(result) == "Saved"
+    assert most == 4
 
 
 async def test_the_first_failed_upload_stops_the_others() -> None:
@@ -768,28 +848,37 @@ async def test_an_error_after_the_upload_says_that_the_tool_may_have_run(code: i
     assert states == [None, "state-1"]
 
 
-async def test_no_answer_after_the_upload_says_that_the_tool_may_have_run() -> None:
-    """Spec-mandated (Repeated Retries): the same holds if the response does not arrive in time."""
-    released = anyio.Event()
+@pytest.mark.parametrize(
+    "error",
+    [
+        RequestTimeoutError(code=REQUEST_TIMEOUT, message="Made up"),
+        ConnectionClosedError(code=CONNECTION_CLOSED, message="Made up"),
+    ],
+)
+async def test_no_answer_after_the_upload_says_that_the_tool_may_have_run(error: MCPError) -> None:
+    """Spec-mandated (Repeated Retries): the same holds if no response arrives. A second extension raises what the
+    session raises then, so this test does not have to wait."""
 
-    async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
-        raise NotImplementedError
+    class Losing(ClientExtension):
+        identifier = "com.example/losing"
 
-    async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> Answer:
-        if params.request_state is None:
-            return ask_for(target_for(params))
-        await released.wait()
-        raise NotImplementedError
+        def middleware_layers(self) -> Sequence[ClientMiddleware]:
+            return [self.lose]
 
-    server = Server("Drive", on_list_tools=list_tools, on_call_tool=call_tool)
-    server.extensions[EXTENSION_ID] = {"upload": {}}
-    with anyio.fail_after(5):
-        async with Client(server, extensions=[Files(transport=Storage())]) as client:
-            file = await client.extension(Files).attach(CONTENT)
-            # The server never answers the retry, so this test waits for the real timeout.
-            result = await client.call_tool("save", {"file": file}, read_timeout_seconds=0.05)
+        async def lose(self, message: MCPMessage[ClientSession], call_next: SendNext) -> dict[str, Any]:
+            if "requestState" in message.params:
+                raise error
+            return await call_next(message)
+
+    server = scripted(lambda params: ask_for(target_for(params)))
+    async with Client(server, extensions=[Files(transport=Storage()), Losing()]) as client:
+        file = await client.extension(Files).attach(CONTENT)
+        result = await client.call_tool("save", {"file": file})
     assert result.is_error
-    assert "The tool may have run" in text_of(result)
+    assert text_of(result) == snapshot(
+        "The files were uploaded, but the call ended with an error: Made up. "
+        "The tool may have run, so check before you call it again."
+    )
 
 
 async def test_an_error_before_an_upload_is_raised_as_usual() -> None:
@@ -826,6 +915,115 @@ async def test_a_header_mismatch_after_the_upload_is_retried() -> None:
     assert len(storage.requests) == 1
 
 
+@pytest.mark.parametrize("same_file", [False, True])
+async def test_a_server_cannot_get_a_file_twice_by_repeating_a_state(same_file: bool) -> None:
+    """Spec-mandated (Upload Request): a second upload request fails the call. That also holds if another call had
+    the same `requestState` and has ended."""
+    storage = Storage()
+    answers = [done()]
+
+    def save(params: CallToolRequestParams) -> Answer:
+        return answers.pop() if params.request_state and answers else ask_for(target_for(params), state="same")
+
+    async with Client(scripted(save), extensions=[Files(transport=storage)]) as client:
+        calls = [{"file": await client.extension(Files).attach(CONTENT)} for _ in range(2)]
+        if same_file:
+            calls[1] = calls[0]
+        for arguments in calls:
+            await client.session.call_tool("save", arguments, allow_input_required=True)
+        results = [await client.session.call_tool("save", arguments, request_state="same") for arguments in calls]
+    assert [text_of(result) for result in results] == snapshot(
+        ["Saved", "The call was stopped because the server asked for the files twice. The tool may have run."]
+    )
+    assert len(storage.requests) == 2
+
+
+async def test_a_server_cannot_get_a_file_twice_with_the_state_of_another_call() -> None:
+    """Spec-mandated (Upload Request): a second upload request also fails the call if a call without a file had the
+    same `requestState` at that time."""
+    storage = Storage()
+
+    def save(params: CallToolRequestParams) -> Answer:
+        if arguments_of(params):
+            return ask_for(target_for(params), state="same")
+        return done() if params.request_state else InputRequiredResult(request_state="same")
+
+    async with Client(scripted(save), extensions=[Files(transport=storage)]) as client:
+        first, second = [{"file": await client.extension(Files).attach(CONTENT)} for _ in range(2)]
+        for arguments in (first, {}, second):
+            await client.session.call_tool("save", arguments, allow_input_required=True)
+        results = [
+            await client.session.call_tool("save", arguments, request_state="same") for arguments in ({}, first, second)
+        ]
+    stopped = "The call was stopped because the server asked for the files twice. The tool may have run."
+    assert [text_of(result) for result in results] == ["Saved", stopped, stopped]
+    assert len(storage.requests) == 2
+
+
+async def test_a_file_can_be_sent_in_several_calls() -> None:
+    """SDK-defined: the client forgets the upload of a call that has ended, also if the next one gets its state."""
+    storage = Storage()
+
+    def save(params: CallToolRequestParams) -> Answer:
+        if params.request_state is None:
+            return InputRequiredResult(input_requests={"name": ask_user()}, request_state="same")
+        return ask_for(target_for(params), state="same") if params.input_responses else done()
+
+    files = Files(transport=storage)
+    async with Client(scripted(save), extensions=[files], elicitation_callback=accept) as client:
+        file = await client.extension(Files).attach(CONTENT)
+        results = [await client.call_tool("save", {"file": file}) for _ in range(2)]
+    assert [text_of(result) for result in results] == ["Saved", "Saved"]
+    assert len(storage.requests) == 2
+
+
+@pytest.mark.parametrize(("settings", "uploads"), [({}, 1), ({"upload": None}, 0)])
+async def test_the_client_limits_how_much_it_sends_in_a_call(
+    settings: dict[str, Any], uploads: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SDK-defined: the server cannot make it hold a file of any size in memory, if it can upload the file instead."""
+    monkeypatch.setattr(files_module, "_MAX_INLINE_BYTES", 10)
+    storage = Storage()
+
+    def save(params: CallToolRequestParams) -> Answer:
+        return done() if params.request_state or uploads == 0 else ask_for(target_for(params))
+
+    async with Client(
+        scripted(save, maxInlineBytes=10**15, **settings), extensions=[Files(transport=storage)]
+    ) as client:
+        result = await client.call_tool("save", {"file": await client.extension(Files).attach(CONTENT)})
+    assert text_of(result) == "Saved"
+    assert len(storage.requests) == uploads
+
+
+async def test_a_call_that_is_forgotten_while_it_runs_still_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: the client remembers a limited number of open calls, so another call can push this one out."""
+    monkeypatch.setattr(files_module, "_MAX_OPEN_CALLS", 1)
+    first_is_running, second_is_done = anyio.Event(), anyio.Event()
+
+    async def save(ctx: ServerRequestContext, params: CallToolRequestParams) -> Answer:
+        title = arguments_of(params)["title"]
+        if params.request_state is None:
+            return ask_for(target_for(params), state=title)
+        if title == "first":
+            first_is_running.set()
+            await second_is_done.wait()
+        return done(title)
+
+    async def call(title: str) -> None:
+        file = await client.extension(Files).attach(CONTENT)
+        assert text_of(await client.call_tool("save", {"file": file, "title": title})) == title
+
+    server = scripted(never)
+    server.add_request_handler("tools/call", CallToolRequestParams, save)
+    with anyio.fail_after(5):
+        async with Client(server, extensions=[Files(transport=Storage())]) as client, anyio.create_task_group() as tg:
+            tg.start_soon(call, "first")
+            await first_is_running.wait()
+            await call("second")
+            second_is_done.set()
+
+
 async def test_a_call_that_was_forgotten_still_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     """SDK-defined: the client remembers a limited number of open calls, so abandoned ones cannot fill the memory.
     Past the limit it can no longer tell that an error came after an upload."""
@@ -841,19 +1039,40 @@ async def test_a_call_that_was_forgotten_still_ends(monkeypatch: pytest.MonkeyPa
             await client.call_tool("save", {"file": await client.extension(Files).attach(CONTENT)})
 
 
-@pytest.mark.parametrize("settings", [None, {"upload": {}, "revision": "2"}])
-async def test_files_cannot_be_attached_for_a_server_without_the_extension(settings: dict[str, Any] | None) -> None:
+@pytest.mark.parametrize(
+    ("settings", "mode", "message"),
+    [
+        (
+            None,
+            "auto",
+            snapshot("The extension 'io.modelcontextprotocol/files' was not negotiated (protocol version 2026-07-28)"),
+        ),
+        (
+            {"upload": {}, "revision": "2"},
+            "auto",
+            snapshot("The extension 'io.modelcontextprotocol/files' was not negotiated (protocol version 2026-07-28)"),
+        ),
+        (
+            {"upload": {}},
+            "legacy",
+            snapshot("The extension 'io.modelcontextprotocol/files' was not negotiated (protocol version 2025-11-25)"),
+        ),
+    ],
+)
+async def test_files_cannot_be_attached_for_a_server_without_the_extension(
+    settings: dict[str, Any] | None, mode: Any, message: str
+) -> None:
     """Spec-mandated (Capabilities): the client does not use the extension with a server that did not advertise it,
-    or that advertised a revision it does not know."""
+    that advertised a revision it does not know, or that uses an earlier protocol version."""
     server = Server("Drive")
     if settings is not None:
         server.extensions[EXTENSION_ID] = settings
-    async with Client(server, extensions=[Files()]) as client:
+    async with Client(server, mode=mode, extensions=[Files()]) as client:
         with pytest.raises(ValueError) as exc_info:
             await client.extension(Files).attach(CONTENT)
         result = CallToolResult(content=[], _meta={EXTENSION_ID: {"downloads": [{}]}})
         assert client.extension(Files).downloads(result) == []
-    assert str(exc_info.value) == snapshot("The server does not support the extension 'io.modelcontextprotocol/files'")
+    assert str(exc_info.value) == message
 
 
 def never(params: CallToolRequestParams) -> Answer:
@@ -987,8 +1206,8 @@ async def test_a_host_with_a_private_address_is_refused(monkeypatch: pytest.Monk
     """Spec-mandated (Addresses): the client does not connect to an address that is not globally reachable."""
     network = Network(monkeypatch, *addresses)
     result, calls = await upload_to(Files())
-    assert text_of(result) == snapshot(
-        "The tool did not run because an upload failed: the URL's host does not have a public address."
+    assert text_of(result).partition(": ")[2] == snapshot(
+        "the URL's host has no public address, and its origin is not in allowed_origins."
     )
     assert (network.requests, calls) == ([], 1)
 
@@ -1143,11 +1362,13 @@ async def test_the_name_of_a_download_cannot_choose_the_directory(tmp_path: Path
 GZIP = {"content-encoding": "gzip"}
 
 
-async def test_a_compressed_download_is_unpacked(tmp_path: Path) -> None:
-    """Spec-mandated (Downloads): `size` and `digest` describe the file without its `Content-Encoding`."""
-    content = b"made up " * 100_000
+@pytest.mark.parametrize("parts", [[b"made up " * 100_000], [b"0" * 64 * 1024, b"", CONTENT]])
+async def test_a_compressed_download_is_unpacked(tmp_path: Path, parts: list[bytes]) -> None:
+    """Spec-mandated (Downloads): `size` and `digest` describe the file without its `Content-Encoding`. A gzip file
+    can have several members, one after the other."""
+    content = b"".join(parts)
     digest = FileDigest.from_hash(hashlib.sha256(content).digest()).model_dump()
-    storage = serve(gzip.compress(content), headers=GZIP)
+    storage = serve(b"".join(map(gzip.compress, parts)), headers=GZIP)
     path = await fetch(storage, tmp_path, size=len(content), digest=digest)
     assert path.read_bytes() == content
 
@@ -1177,7 +1398,7 @@ BROKEN: list[tuple[Storage, dict[str, Any], str]] = [
     (
         serve(gzip.compress(CONTENT) + b"!", headers=GZIP),
         {},
-        snapshot("the target sent data after the end of the file"),
+        snapshot("the target sent incomplete gzip data"),
     ),
     (serve(gzip.compress(b"0" * 10_000_000), headers=GZIP), {}, snapshot("the file is larger than declared")),
     (serve(), {"expiresAt": "2026-01-01T00:00:00Z"}, snapshot("the target has expired")),
@@ -1196,6 +1417,27 @@ async def test_a_download_that_fails_a_check_leaves_nothing(
             await files.save(target, tmp_path)
     assert str(exc_info.value) == message
     assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_small_response_that_expands_does_not_fill_the_memory(tmp_path: Path) -> None:
+    """Spec-mandated (Downloads): the client aborts once the decoded bytes exceed `size`, and not only after it has
+    decoded all that it received."""
+    expanded = 32 * 1024 * 1024
+    compressed = gzip.compress(bytes(expanded))
+
+    async def body() -> AsyncIterator[bytes]:
+        yield compressed
+
+    storage = Storage(lambda request: httpx2.Response(200, headers=GZIP, content=body()))
+    async with offered(storage) as (files, target):
+        tracemalloc.start()
+        try:
+            with pytest.raises(FileTransferError):
+                await files.save(target, tmp_path)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    assert peak < expanded / 8
 
 
 async def test_a_cancelled_download_leaves_nothing(tmp_path: Path) -> None:
@@ -1218,25 +1460,29 @@ async def test_a_cancelled_download_leaves_nothing(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "downloads",
+    "broken",
     [
-        {},
-        ["target"],
-        [offer(url=None)],
-        [offer(size=-1)],
-        [offer(mimeType=None)],
-        [offer(digest={"algorithm": "sha-256", "value": "A" * 43, "salt": "1"})],
+        "target",
+        offer(url=None),
+        offer(size=-1),
+        offer(mimeType=None),
+        offer(digest={"algorithm": "sha-256", "value": "A" * 43, "salt": "1"}),
+        offer(**{"made\nup": 1}),
     ],
 )
-async def test_downloads_that_are_not_valid_are_refused(downloads: Any) -> None:
-    """Spec-mandated (Targets): the client rejects a target that does not conform to its type."""
-    result = CallToolResult(content=[], _meta={EXTENSION_ID: {"downloads": downloads}})
+async def test_a_download_that_breaks_a_rule_is_left_out(broken: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """Spec-mandated (Targets): the client rejects a target that does not conform to its type. SDK-defined: the other
+    files can still be fetched, because the tool has already run."""
+    result = CallToolResult(content=[], _meta={EXTENSION_ID: {"downloads": [broken, offer()]}})
     async with Client(scripted(never), extensions=[Files()]) as client:
-        with pytest.raises(InvalidTargetError):
-            client.extension(Files).downloads(result)
+        [target] = client.extension(Files).downloads(result)
+    assert target.url == "https://storage.test/1"
+    [record] = [record for record in caplog.records if record.name == files_module.__name__]
+    assert record.getMessage().startswith("Ignored a download that the server offered: ")
+    assert "\n" not in record.getMessage()
 
 
-@pytest.mark.parametrize("meta", [None, {}, {EXTENSION_ID: {}}, {EXTENSION_ID: "a"}, {EXTENSION_ID: {"downloads": []}}])
+@pytest.mark.parametrize("meta", [None, {}, {EXTENSION_ID: {}}, {EXTENSION_ID: "a"}, {EXTENSION_ID: {"downloads": {}}}])
 async def test_most_results_have_no_downloads(meta: dict[str, Any] | None) -> None:
     """SDK-defined."""
     async with Client(scripted(never), extensions=[Files()]) as client:

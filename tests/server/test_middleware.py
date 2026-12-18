@@ -623,22 +623,48 @@ async def test_middleware_can_look_up_a_tool(over: str) -> None:
     assert unknown is None
 
 
-async def test_looking_up_a_tool_ends_if_the_server_cannot_list_it(caplog: pytest.LogCaptureFixture) -> None:
-    """SDK-defined: a low-level server can have no `tools/list` handler, or one whose pages never end."""
+async def describe_tool(ctx: ServerRequestContext, params: types.GetPromptRequestParams) -> types.GetPromptResult:
+    """A prompt that is the title of the tool with its name."""
+    tool = await ctx.get_tool(params.name)
+    return types.GetPromptResult(messages=[], description="No tool" if tool is None else tool.title)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "message"),
+    [
+        ("", snapshot("gave up looking for tool 'greet' after 2 pages of tools/list")),
+        ("+", snapshot("gave up looking for tool 'greet' after 100 pages of tools/list")),
+    ],
+)
+async def test_looking_up_a_tool_ends_if_the_list_does_not(
+    suffix: str, message: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """SDK-defined: a low-level server can return the same cursor again, or always a new one."""
 
     async def list_tools(
         ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=[], next_cursor="more")
+        assert params is not None
+        return types.ListToolsResult(tools=[], next_cursor=(params.cursor or "page") + suffix)
 
-    async def get_prompt(ctx: ServerRequestContext, params: types.GetPromptRequestParams) -> types.GetPromptResult:
-        return types.GetPromptResult(messages=[], description=str(await ctx.get_tool(params.name)))
+    async with Client(Server("shop", on_list_tools=list_tools, on_get_prompt=describe_tool)) as client:
+        assert (await client.get_prompt("greet")).description == "No tool"
+    assert [record.getMessage() for record in caplog.records if record.name == "mcp.server.runner"] == [message]
 
-    endless = Server("endless", on_list_tools=list_tools, on_get_prompt=get_prompt)
-    silent = Server("silent", on_get_prompt=get_prompt)
-    for server in (endless, silent):
-        async with Client(server) as client:
-            assert (await client.get_prompt("greet")).description == "None"
-    assert [record.getMessage() for record in caplog.records if record.name == "mcp.server.runner"] == snapshot(
-        ["gave up looking for tool 'greet' after 100 pages of tools/list"]
-    )
+
+async def test_a_server_without_a_list_of_tools_has_no_tool() -> None:
+    """SDK-defined."""
+    async with Client(Server("shop", on_get_prompt=describe_tool)) as client:
+        assert (await client.get_prompt("greet")).description == "No tool"
+
+
+async def test_a_tool_is_found_in_a_list_that_is_a_dict() -> None:
+    """SDK-defined: a low-level handler can return the wire format."""
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams) -> dict[str, Any]:
+        return {"tools": [{"name": "greet", "title": "Greet", "inputSchema": {"type": "object"}}]}
+
+    server = Server("shop", on_get_prompt=describe_tool)
+    server.add_request_handler("tools/list", types.PaginatedRequestParams, list_tools)
+    async with Client(server) as client:
+        assert (await client.get_prompt("greet")).description == "Greet"

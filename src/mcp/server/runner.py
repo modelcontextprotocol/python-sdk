@@ -152,18 +152,21 @@ async def _find_tool(server: Server[Any], ctx: ServerRequestContext[Any, Any], n
     if entry is None:
         return None
     cursor: str | None = None
-    for _ in range(_TOOL_LIST_PAGE_CAP):
+    seen: set[str | None] = set()
+    while cursor not in seen and len(seen) < _TOOL_LIST_PAGE_CAP:
+        seen.add(cursor)
         params = PaginatedRequestParams(cursor=cursor)
         wire_params = params.model_dump(by_alias=True, exclude_none=True)
         result = await entry.handler(replace(ctx, method="tools/list", params=wire_params), params)
-        listing = ListToolsResult.model_validate(_dump_result(result), by_name=False)
-        for tool in listing.tools:
+        if not isinstance(result, ListToolsResult):
+            result = ListToolsResult.model_validate(_dump_result(result), by_name=False)
+        for tool in result.tools:
             if tool.name == name:
                 return tool
-        cursor = listing.next_cursor
+        cursor = result.next_cursor
         if cursor is None:
             return None
-    logger.warning("gave up looking for tool %r after %d pages of tools/list", name, _TOOL_LIST_PAGE_CAP)
+    logger.warning("gave up looking for tool %r after %d pages of tools/list", name, len(seen))
     return None
 
 

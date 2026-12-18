@@ -253,10 +253,10 @@ async def test_a_retry_can_spell_the_numbers_in_its_arguments_differently() -> N
 
     with anyio.fail_after(5):
         async with Client(mcp) as client:
-            token = await _first_round(client, "scale", {"size": {"cm": [1, 2.5]}})
-            second = await _retry(client, "scale", {"size": {"cm": [1.0, 2.5]}}, token)
+            token = await _first_round(client, "scale", {"size": {"cm": [1, 2.5, 1e300]}})
+            second = await _retry(client, "scale", {"size": {"cm": [1.0, 2.5, 1e300]}}, token)
             with pytest.raises(MCPError) as exc:
-                await _retry(client, "scale", {"size": {"cm": [1, 2]}}, token)
+                await _retry(client, "scale", {"size": {"cm": [1, 2, 1e300]}}, token)
 
     assert isinstance(second, CallToolResult)
     assert second.structured_content == {"result": "scaled"}

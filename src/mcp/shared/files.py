@@ -2,13 +2,15 @@
 
 Provisional: the extension is a draft, so this API may change in a 2.x minor release.
 
-Shared by the server (`mcp.server.files`) and client (`mcp.client.extensions.files`) surfaces. See
-https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/main/specification/draft/file-uploads.md.
+Shared by the server (`mcp.server.files`) and client (`mcp.client.extensions.files`) surfaces. They implement
+https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/0608027/specification/draft/file-uploads.md.
 """
 
 from __future__ import annotations
 
 import base64
+import ipaddress
+import mimetypes
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -56,9 +58,9 @@ DEFAULT_MIME_TYPE = "application/octet-stream"
 _TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
 _HEADER_NAME_RE = re.compile(_TOKEN)
 _HEADER_VALUE_RE = re.compile(r"(?:[\x21-\x7e\x80-\xff](?:[\t \x21-\x7e\x80-\xff]*[\x21-\x7e\x80-\xff])?)?")
-_MEDIA_TYPE_RE = re.compile(
-    rf'{_TOKEN}/{_TOKEN}(?:[ \t]*;[ \t]*{_TOKEN}=(?:{_TOKEN}|"(?:[^"\\\x00-\x1f\x7f]|\\[ -~])*"))*'
-)
+_PARAMETER = rf'{_TOKEN}=(?:{_TOKEN}|"(?:[^"\\\x00-\x08\x0a-\x1f\x7f]|\\[\t -~])*")'
+# A parameter can be empty, as in `text/plain;`: https://www.rfc-editor.org/rfc/rfc9110#name-parameters
+_MEDIA_TYPE_RE = re.compile(rf"{_TOKEN}/{_TOKEN}(?:[ \t]*;[ \t]*(?:{_PARAMETER})?)*")
 _PATH_RE = re.compile(r"(?:/(?!\.{1,2}(?:/|\Z))[A-Za-z0-9\-_~.]+)+")
 _URL_RE = re.compile(r"https?://(?P<authority>[A-Za-z0-9\-._~!$&'()*+,;=:@\[\]]+)(?:[/?#][!-\[\]-~]*)?", re.IGNORECASE)
 _RFC3339_RE = re.compile(r"\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)")
@@ -210,11 +212,19 @@ class FileInputDescriptor:
     """
 
     accept: Sequence[str] = ()
-    """Media types, such as `"application/pdf"` or `"image/*"`, and extensions, such as `".csv"`."""
+    """Media types, such as `"application/pdf"` or `"image/*"`, and extensions, such as `".csv"`.
+
+    The server compares them with the media type and the name that the client declared. It also checks that PDF,
+    ZIP, gzip, GIF, JPEG and PNG files start the way that such files do. Check any other content in the tool.
+    """
     max_size: int | None = None
     """The largest decoded size of the file in bytes."""
     require_digest: bool = False
     """Whether the client must send the SHA-256 of the file. The server checks it."""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.accept, str):
+            raise TypeError("accept takes a list of types")
 
     def __get_pydantic_json_schema__(self, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         descriptor: dict[str, Any] = {}
@@ -406,6 +416,14 @@ def _check_form(target: UploadTarget, form: UploadForm) -> None:
         raise InvalidTargetError("a form field has a value that is not allowed")
 
 
+def is_loopback(url: httpx2.URL) -> bool:
+    """Whether a URL can only lead to the machine that opens it."""
+    try:
+        return ipaddress.ip_address(url.host).is_loopback
+    except ValueError:
+        return url.host.lower() == "localhost"
+
+
 def essence(mime_type: str) -> str:
     """Return a media type in lower case, without its parameters."""
     return mime_type.partition(";")[0].strip().lower()
@@ -414,6 +432,15 @@ def essence(mime_type: str) -> str:
 def is_media_type(value: str) -> bool:
     """Whether `value` can be sent as a `Content-Type`."""
     return _MEDIA_TYPE_RE.fullmatch(value) is not None
+
+
+def guess_mime_type(name: str | None) -> str:
+    """Guess a file's media type from its name. The first call reads files of the operating system."""
+    guess, compression = mimetypes.guess_type(name or "")
+    if compression is not None:
+        # The guess is the type of what is inside, as for `orders.csv.gz`.
+        guess = {"gzip": "application/gzip"}.get(compression)
+    return guess or DEFAULT_MIME_TYPE
 
 
 def base_name(name: str | None) -> str:
@@ -427,66 +454,83 @@ class FileArgument:
     """An object in a tool call's arguments that the tool's schema marks with `x-mcp-file`."""
 
     value: dict[str, Any]
-    schema: Mapping[str, Any]
-
-    @property
-    def descriptor(self) -> FileInputDescriptor:
-        """What the schema says about accepted files. Members of the wrong type are ignored."""
-        raw = self.schema.get(X_MCP_FILE)
-        members = cast(Mapping[str, Any], raw if isinstance(raw, Mapping) else {})
-        accept, max_size = members.get("accept"), members.get("maxSize")
-        return FileInputDescriptor(
-            accept=[entry for entry in cast(list[Any], accept) if isinstance(entry, str)]
-            if isinstance(accept, list)
-            else (),
-            max_size=max_size if isinstance(max_size, int) else None,
-            require_digest="digest" in self.schema.get("required", ()),
-        )
+    descriptors: list[FileInputDescriptor]
+    """One for each marked schema that describes the object, as in a union. The file has to fit one of them."""
 
 
-def find_file_arguments(schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> list[FileArgument]:
-    """Return the file arguments in `arguments`, each object once, in document order."""
+def find_file_arguments(schema: Mapping[str, Any], arguments: Mapping[str, Any], *, limit: int) -> list[FileArgument]:
+    """Return the file arguments in `arguments`, each object once, in document order. Stop after `limit`."""
     found: dict[int, FileArgument] = {}
-    for argument in _walk(schema, schema, arguments):
-        found.setdefault(id(argument.value), argument)
+    visited: set[tuple[int, int, bool]] = set()
+    path: list[Iterator[tuple[Any, Any, bool]]] = [iter([(schema, arguments, False)])]
+    while path and len(found) < limit:
+        step = next(path[-1], None)
+        if step is None:
+            path.pop()
+            continue
+        node, value, in_union = step
+        # Visiting each pair once keeps this fast also for a recursive schema.
+        visit = (id(node), id(value), in_union)
+        if visit in visited:
+            continue
+        visited.add(visit)
+        if X_MCP_FILE not in node:
+            nested = _subschemas(schema, node, value, in_union)
+            path.append(it for it in nested if isinstance(it[0], Mapping) and isinstance(it[1], dict | list))
+        elif isinstance(value, dict):
+            file = cast(dict[str, Any], value)
+            if not in_union or _is_complete(file):
+                found.setdefault(id(file), FileArgument(file, [])).descriptors.append(_read_descriptor(node))
     return list(found.values())
 
 
-def _walk(
-    root: Mapping[str, Any], schema: Any, value: Any, *, in_union: bool = False, refs: frozenset[str] = frozenset()
-) -> Iterator[FileArgument]:
-    if not isinstance(schema, Mapping) or not isinstance(value, dict | list):
-        return
-    node = cast(Mapping[str, Any], schema)
-    if X_MCP_FILE in node:
-        # In a union, an object that is not a complete `FileInput` can belong to another branch.
-        if isinstance(value, dict) and (not in_union or {"id", "mimeType", "size"} <= value.keys()):
-            yield FileArgument(cast(dict[str, Any], value), node)
-        return
-    container = cast("dict[str, Any] | list[Any]", value)
-    ref = node.get("$ref")
-    if isinstance(ref, str) and ref not in refs:
-        yield from _walk(root, _resolve(root, ref), container, in_union=in_union, refs=refs | {ref})
+def _is_complete(value: dict[str, Any]) -> bool:
+    """Whether an object has what a `FileInput` needs. Otherwise it can belong to another branch of a union."""
+    return {"id", "size"} <= value.keys() and ("mimeType" in value or "mime_type" in value)
+
+
+def _subschemas(
+    root: Mapping[str, Any], node: Mapping[str, Any], value: dict[str, Any] | list[Any], in_union: bool
+) -> Iterator[tuple[Any, Any, bool]]:
+    """Yield the schemas inside `node` with what they describe: `value` itself, or an item of it."""
+    if isinstance(ref := node.get("$ref"), str):
+        yield _resolve(root, ref), value, in_union
     for keyword in ("allOf", "anyOf", "oneOf"):
         for branch in node.get(keyword, ()):
-            yield from _walk(root, branch, container, in_union=in_union or keyword != "allOf", refs=refs)
-    if isinstance(container, dict):
+            yield branch, value, in_union or keyword != "allOf"
+    if isinstance(value, dict):
         properties = node.get("properties", {})
-        for key, item in container.items():
-            yield from _walk(root, properties.get(key, node.get("additionalProperties")), item)
+        for key, item in value.items():
+            yield properties.get(key, node.get("additionalProperties")), item, False
     else:
         prefix = node.get("prefixItems", [])
-        for index, item in enumerate(container):
-            yield from _walk(root, prefix[index] if index < len(prefix) else node.get("items"), item)
+        for index, item in enumerate(value):
+            yield prefix[index] if index < len(prefix) else node.get("items"), item, False
+
+
+def _read_descriptor(schema: Mapping[str, Any]) -> FileInputDescriptor:
+    """Return what a marked schema says about accepted files. Members of the wrong type are ignored."""
+    raw = schema.get(X_MCP_FILE)
+    members = cast(Mapping[str, Any], raw if isinstance(raw, Mapping) else {})
+    accept, max_size = members.get("accept"), members.get("maxSize")
+    return FileInputDescriptor(
+        accept=[entry for entry in cast(list[Any], accept) if isinstance(entry, str)]
+        if isinstance(accept, list)
+        else (),
+        # JSON has one number type, so `150e6` is a limit too.
+        max_size=int(max_size) if isinstance(max_size, int | float) else None,
+        require_digest="digest" in schema.get("required", ()),
+    )
 
 
 def _resolve(root: Mapping[str, Any], ref: str) -> Any:
     """Follow a `$ref` inside the document, such as `#/$defs/Attachment`."""
-    node: Any = root
-    for part in ref.split("/")[1:]:
+    document, *path = ref.split("/")
+    node: Any = root if document == "#" else None
+    for part in path:
         key = part.replace("~1", "/").replace("~0", "~")
         node = cast(Mapping[str, Any], node).get(key) if isinstance(node, Mapping) else None
-    return node if ref.startswith("#") else None
+    return node
 
 
 def has_file_input(input_schema: Any) -> bool:

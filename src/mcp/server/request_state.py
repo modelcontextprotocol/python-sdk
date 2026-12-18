@@ -284,7 +284,8 @@ def _request_identity(method: str, params: Mapping[str, Any] | None) -> tuple[st
 
 def _unify_numbers(value: Any) -> Any:
     """Write each number one way. JSON has one number type, so a retry can send `1` as `1.0`."""
-    if isinstance(value, float) and value.is_integer():
+    # JSON encoders use an exponent from about this size, and all the digits of `1e308` would only cost memory.
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
         return int(value)
     if isinstance(value, dict):
         return {key: _unify_numbers(item) for key, item in cast(dict[str, Any], value).items()}

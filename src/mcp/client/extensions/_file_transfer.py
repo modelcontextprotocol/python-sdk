@@ -23,6 +23,7 @@ from mcp.shared.files import (
     UploadForm,
     UploadTarget,
     base_name,
+    is_loopback,
     is_media_type,
 )
 
@@ -38,7 +39,7 @@ class TransferClient:
     """Sends requests to the targets that one MCP server chose, as far as its application allows them."""
 
     server_url: httpx2.URL | None
-    authorization: Callable[[], Awaitable[str | None]] | None
+    authorization: Callable[[str], Awaitable[str | None]] | None
     allowed_origins: frozenset[str]
     only_allowed_origins: bool
     transport: httpx2.AsyncBaseTransport | None
@@ -53,24 +54,23 @@ class TransferClient:
             raise InvalidTargetError("the target asks for the credential of the MCP server, which is not configured")
         if target.path is not None:
             if self.server_url is None:
-                raise InvalidTargetError("the target is a path, but the URL of the MCP server is not known")
+                raise InvalidTargetError("the target is on the MCP server, whose URL is not known without server_url")
             path, _, query = self.server_url.raw_path.decode("ascii").partition("?")
             raw_path = path.rstrip("/") + target.path + (f"?{query}" if query else "")
             url = self.server_url.copy_with(raw_path=raw_path.encode("ascii"), userinfo=b"", fragment=None)
-            if url.scheme != "https" and not _is_loopback(url) and origin(url) not in self.allowed_origins:
-                raise InvalidTargetError("the target is a path under an http URL")
+            if url.scheme != "https" and not is_loopback(url) and origin(url) not in self.allowed_origins:
+                raise InvalidTargetError("the target is on an http server that is not in allowed_origins")
             return url
 
         assert target.url is not None
         url = httpx2.URL(target.url).copy_with(fragment=None)
         allowed = origin(url) in self.allowed_origins
-        if url.scheme != "https" and not (allowed and _is_loopback(url)):
+        if url.scheme != "https" and not (allowed and is_loopback(url)):
             raise InvalidTargetError("the URL is not https")
-        if target.credentials == "include":
-            if self.server_url is None or origin(url) != origin(self.server_url):
-                raise InvalidTargetError("the target asks for the credential of the MCP server on another origin")
-        elif self.only_allowed_origins and not allowed:
-            raise InvalidTargetError("the URL's origin is not allowed")
+        if target.credentials == "include" and (self.server_url is None or origin(url) != origin(self.server_url)):
+            raise InvalidTargetError("the target asks for the credential of the MCP server on another origin")
+        if self.only_allowed_origins and not allowed:
+            raise InvalidTargetError("the URL's origin is not in allowed_origins")
         return url
 
     async def upload(self, target: UploadTarget, file: FileInput, chunks: AsyncIterator[bytes]) -> None:
@@ -123,9 +123,10 @@ class TransferClient:
         url = self.resolve(target)
         if target.expires_at is not None and datetime.now(UTC) >= target.expires_at:
             raise FileTransferError("the target has expired")
-        credential = await self.authorization() if self.authorization and target.credentials == "include" else None
-        if credential is not None:
-            headers["Authorization"] = credential
+        if target.credentials == "include" and self.authorization is not None:
+            credential = await self.authorization(str(self.server_url))
+            if credential is not None:
+                headers["Authorization"] = credential
         headers.setdefault("User-Agent", _USER_AGENT)
         extensions = {"timeout": _TIMEOUT.as_dict()}
         request = httpx2.Request(method, url, headers=headers, content=content, extensions=extensions)
@@ -156,14 +157,6 @@ def origin(url: httpx2.URL) -> str:
     """Return `scheme://host:port`, always with the port."""
     port = url.port or {"http": 80, "https": 443}.get(url.scheme)
     return f"{url.scheme}://{url.raw_host.decode('ascii').lower()}:{port}"
-
-
-def _is_loopback(url: httpx2.URL) -> bool:
-    """Whether a URL can only lead to this machine."""
-    try:
-        return ipaddress.ip_address(url.host).is_loopback
-    except ValueError:
-        return url.host.lower() == "localhost"
 
 
 def _is_public(address: str) -> bool:
@@ -201,14 +194,14 @@ async def _decoded(response: httpx2.Response) -> AsyncGenerator[bytes]:
     decoder = zlib.decompressobj(wbits=31)
     try:
         async for chunk in response.aiter_raw():
-            more = True
-            while more and not decoder.eof:
+            piece = b""
+            while chunk or (len(piece) == CHUNK_SIZE and not decoder.eof):
+                if decoder.eof:
+                    # A gzip file can consist of several members, one after the other.
+                    decoder = zlib.decompressobj(wbits=31)
                 piece = decoder.decompress(chunk, CHUNK_SIZE)
                 yield piece
-                chunk = decoder.unconsumed_tail
-                more = len(piece) == CHUNK_SIZE
-            if decoder.eof and (chunk or decoder.unused_data):
-                raise FileTransferError("the target sent data after the end of the file")
+                chunk = decoder.unused_data or decoder.unconsumed_tail
     except zlib.error:
         raise FileTransferError("the target sent invalid gzip data") from None
     if not decoder.eof:
@@ -244,7 +237,7 @@ class _PublicTransport(httpx2.AsyncBaseTransport):
         host = request.url.raw_host.decode("ascii")
         addresses = await _lookup(host, request.url.port or 443)
         if not all(_is_public(address) for address in addresses):
-            raise InvalidTargetError("the URL's host does not have a public address")
+            raise InvalidTargetError("the URL's host has no public address, and its origin is not in allowed_origins")
         *others, last = addresses
         for address in others:
             try:

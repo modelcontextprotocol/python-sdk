@@ -6,10 +6,15 @@ here, and no test opens a connection.
 
 import base64
 import hashlib
-from collections.abc import AsyncIterator, Sequence
+import json
+import threading
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from datetime import datetime
 from typing import Annotated, Any
 
+import anyio
+import anyio.from_thread
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
@@ -33,6 +38,7 @@ from mcp_types import (
 from pydantic import BaseModel
 
 import mcp.server.files as files_module
+import mcp.shared.files as shared_module
 from mcp import Client, MCPError
 from mcp.client import ClientRequestContext, advertise
 from mcp.server import MCPServer, Server, ServerRequestContext, apply_extensions
@@ -66,7 +72,7 @@ class MemoryStore:
     async def size(self, key: str) -> int | None:
         return len(self.files[key]) if key in self.files else None
 
-    async def stream(self, key: str) -> AsyncIterator[bytes]:
+    async def stream(self, key: str) -> AsyncGenerator[bytes]:
         for start in range(0, len(self.files[key]), 5):
             yield self.files[key][start : start + 5]
 
@@ -346,6 +352,15 @@ async def test_a_file_that_is_not_as_declared_is_refused_before_the_tool_runs(
             {"files": [], "signed": describe(b"a", mimeType="TEXT/PLAIN; charset=utf-8")},
             snapshot("The file 'note.txt' needs a digest."),
         ),
+        (
+            {"files": [], "signed": {"id": "file-1", "mime_type": "text/plain", "size": 1}},
+            snapshot("A file argument is not valid. Check mimeType."),
+        ),
+        (
+            {"files": [describe(b"a", id=f"file-{number}") for number in range(1000)], "signed": describe(b"a")},
+            snapshot("This server accepts at most 1000 files in a call."),
+        ),
+        ({"files": json.dumps([{}] * 1001)}, snapshot("This server accepts at most 1000 files in a call.")),
     ],
 )
 async def test_a_file_that_breaks_the_descriptor_is_refused_before_the_upload(
@@ -367,6 +382,100 @@ async def test_a_file_that_breaks_the_descriptor_is_refused_before_the_upload(
     assert result.is_error
     assert text_of(result) == message
     assert store.created == []
+
+
+@pytest.mark.parametrize(
+    ("file", "message"),
+    [
+        (describe(b"a,b", mimeType="text/csv", data=encode(b"a,b")), snapshot("Saved text/csv")),
+        (
+            describe(b"a,b"),
+            snapshot(
+                "The file 'note.txt' is larger than 2 bytes. The file 'note.txt' is not of an accepted type: text/csv."
+            ),
+        ),
+    ],
+)
+async def test_a_file_has_to_fit_one_branch_of_a_union(file: dict[str, Any], message: str) -> None:
+    """SDK-defined: the draft does not say what applies if several branches are marked."""
+    mcp = MCPServer("Drive", extensions=[Files()])
+
+    @mcp.tool()
+    async def save(
+        file: Annotated[FileInput, FileInputDescriptor(accept=["text/plain"], max_size=2)]
+        | Annotated[FileInput, FileInputDescriptor(accept=["text/csv"])],
+    ) -> str:
+        return f"Saved {file.mime_type}"
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        result = await client.call_tool("save", {"file": file})
+    assert text_of(result) == message
+
+
+@pytest.mark.parametrize(
+    ("file", "message"),
+    [
+        (describe(data=encode(CONTENT)), snapshot("[1] {made up 21")),
+        (describe(b"x" * 31), snapshot("The file 'note.txt' is larger than 30 bytes.")),
+    ],
+)
+async def test_a_file_in_a_string_of_json_gets_the_same_checks(file: dict[str, Any], message: str) -> None:
+    """SDK-defined: `MCPServer` decodes such a string for a parameter that is not text."""
+    files = Files()
+    mcp = MCPServer("Drive", extensions=[files])
+
+    @mcp.tool()
+    async def save(file: Annotated[FileInput, FileInputDescriptor(max_size=30)], title: str, note: str) -> str:
+        return f"{title} {note} {len(await files.read(file))}"
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        result = await client.call_tool("save", {"file": json.dumps(file), "title": "[1]", "note": "{made up"})
+    assert text_of(result) == message
+
+
+async def test_a_recursive_schema_does_not_slow_the_server_down() -> None:
+    """SDK-defined: the server compares each object with each schema once, although many paths lead there."""
+    either = {"anyOf": [{"$ref": "#/$defs/a"}, {"$ref": "#/$defs/b"}]}
+    branches = {name: {"type": "object", "properties": {"item": dict(either)}} for name in ("a", "b")}
+    server = low_level(Files(), properties={"tree": either}, **branches)
+    tree: dict[str, Any] = {}
+    for _ in range(20):
+        tree = {"item": tree}
+    with anyio.fail_after(5):
+        async with Client(server, extensions=[FULL]) as client:
+            result = await client.call_tool("count", {"file": describe(data=encode(CONTENT)), "tree": tree})
+    assert text_of(result) == "21"
+
+
+async def test_a_call_with_too_many_files_does_not_block_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: the server looks for the files in another thread, and stops when there are too many."""
+    threads: list[int] = []
+    read_descriptor = shared_module._read_descriptor
+
+    def record(schema: Any) -> FileInputDescriptor:
+        threads.append(threading.get_ident())
+        return read_descriptor(schema)
+
+    monkeypatch.setattr(shared_module, "_read_descriptor", record)
+    mcp = MCPServer("Drive", extensions=[Files()])
+
+    @mcp.tool()
+    async def save(files: list[FileInput]) -> str:
+        raise NotImplementedError
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        result = await client.call_tool("save", {"files": [{} for _ in range(100_000)]})
+    assert text_of(result) == "This server accepts at most 1000 files in a call."
+    assert len(threads) == 1001
+    assert threading.get_ident() not in threads
+
+
+def test_a_string_in_place_of_a_list_is_refused() -> None:
+    """SDK-defined: its characters would match nothing."""
+    with pytest.raises(TypeError):
+        FileInputDescriptor(accept="text/plain")
+    with pytest.raises(TypeError):
+        Files(download_tools="export")
 
 
 @pytest.mark.parametrize(
@@ -443,7 +552,12 @@ async def test_the_tool_runs_once_the_upload_is_there() -> None:
     [
         (describe(), CONTENT[:-1], snapshot("The file 'note.txt' has 20 bytes instead of 21.")),
         (describe(digest=digest(CONTENT)), CONTENT.upper(), snapshot("The file 'note.txt' does not match its digest.")),
-        (describe(mimeType="image/png"), CONTENT, snapshot("The file 'note.txt' is not image/png.")),
+        (
+            describe(mimeType="image/png"),
+            CONTENT,
+            snapshot("The file 'note.txt' has content that does not match its type."),
+        ),
+        (describe(name="note.PDF"), CONTENT, snapshot("The file 'note.PDF' has content that does not match its type.")),
     ],
 )
 async def test_an_upload_that_is_not_as_declared_fails_the_call(
@@ -463,6 +577,32 @@ async def test_an_upload_that_is_not_as_declared_fails_the_call(
         result = await finish(client, "save", {"file": declared}, state)
     assert result.is_error
     assert text_of(result) == message
+
+
+@pytest.mark.parametrize("method", ["size", "stream"])
+async def test_an_upload_that_cannot_be_read_fails_the_call(
+    method: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec-mandated (Errors): the server cannot confirm the bytes. The client can repeat the retry."""
+    store = MemoryStore()
+    mcp, saved = drive(Files(store))
+    arguments = {"file": describe()}
+
+    def fail(key: str) -> Any:
+        raise OSError("The storage is down")
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        state = (await begin(client, "save", arguments)).request_state
+        store.files["key-0"] = CONTENT
+        with monkeypatch.context() as patch:
+            patch.setattr(store, method, fail)
+            failed = await finish(client, "save", arguments, state)
+        assert saved == []
+        await finish(client, "save", arguments, state)
+    assert failed.is_error
+    assert text_of(failed) == snapshot("The file 'note.txt' could not be read after the upload.")
+    assert "The storage is down" in caplog.text
+    assert saved == [CONTENT]
 
 
 async def test_a_tool_runs_once_for_one_upload() -> None:
@@ -572,6 +712,28 @@ async def test_uploads_expire_together_with_every_later_state(monkeypatch: pytes
             await finish(client, "save", arguments, state)
     [(_, expires_at, keep_until)] = store.created
     assert (expires_at.timestamp(), keep_until.timestamp()) == (1_000_050, 1_000_100)
+    assert exc_info.value.code == INVALID_PARAMS
+    assert saved == []
+
+
+async def test_a_state_that_expires_during_the_checks_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec-mandated (Repeated Retries): after that time the store may have forgotten that the state was used."""
+    clock = Clock(1_000_000.0)
+    monkeypatch.setattr(files_module, "time", clock)
+    store = MemoryStore()
+    mcp, saved = drive(Files(store), request_state_security=RequestStateSecurity.ephemeral(ttl=100))
+    arguments = {"file": describe()}
+
+    async def slow_size(key: str) -> int:
+        clock.now += 100
+        return len(CONTENT)
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        state = (await begin(client, "save", arguments)).request_state
+        store.files["key-0"] = CONTENT
+        store.size = slow_size
+        with pytest.raises(MCPError) as exc_info:
+            await finish(client, "save", arguments, state)
     assert exc_info.value.code == INVALID_PARAMS
     assert saved == []
 
@@ -749,6 +911,29 @@ async def test_files_are_found_wherever_the_schema_allows_them() -> None:
     assert result.structured_content == {"result": [1, 2, 3, 4]}
 
 
+async def test_a_list_in_place_of_a_file_is_refused_like_any_other_wrong_argument() -> None:
+    """SDK-defined: only an object can be a file, so `Files` leaves this to `MCPServer`."""
+    mcp, saved = drive(Files())
+    async with Client(mcp, extensions=[FULL]) as client:
+        result = await client.call_tool("save", {"file": [describe(data=encode(CONTENT))]})
+    assert result.is_error
+    assert saved == []
+
+
+async def test_a_tool_in_a_worker_thread_reads_a_file() -> None:
+    """SDK-defined: `MCPServer` runs a tool that is a plain function there."""
+    files = Files()
+    mcp = MCPServer("Drive", extensions=[files])
+
+    @mcp.tool()
+    def count(file: FileInput) -> int:
+        return len(anyio.from_thread.run(files.read, file))
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        result = await client.call_tool("count", {"file": describe(data=encode(CONTENT))})
+    assert result.structured_content == {"result": len(CONTENT)}
+
+
 async def test_a_tool_returns_a_download() -> None:
     """Spec-mandated (Downloads): the targets are in `_meta`, next to a result that describes them."""
     files = Files(download_tools=["export"])
@@ -837,11 +1022,11 @@ async def test_a_failed_tool_returns_no_download() -> None:
     [
         (
             DownloadTarget(path="/files/1", mime_type="text/csv", size=3),
-            snapshot("Without HTTP, a target needs a url and credentials='omit'"),
+            snapshot("Without HTTP, a target needs a url and credentials='omit'. Pass base_url to LocalFileStore."),
         ),
         (
             DownloadTarget(url="https://a.test", credentials="include", mime_type="text/csv", size=3),
-            snapshot("Without HTTP, a target needs a url and credentials='omit'"),
+            snapshot("Without HTTP, a target needs a url and credentials='omit'. Pass base_url to LocalFileStore."),
         ),
         (
             DownloadTarget(url="http://a.test", headers={"Cookie": "a"}, mime_type="text/csv", size=3),
@@ -867,6 +1052,78 @@ async def test_a_target_that_clients_would_reject_is_an_error_on_the_server(
     assert text_of(result) == message
 
 
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"file_id": "another"}, snapshot("the target's file_id is not the ID of the file")),
+        ({"url": "http://storage.test/1"}, snapshot("the URL is not https")),
+    ],
+)
+async def test_an_upload_target_that_clients_would_reject_is_an_error_on_the_server(
+    changes: dict[str, Any], message: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Spec-mandated (Upload Request, Targets): each `fileId` matches a file, and a `url` uses https."""
+    store = MemoryStore()
+    mcp, _ = drive(Files(store))
+
+    async def create_upload(file: FileInput, **kwargs: Any) -> tuple[str, UploadTarget]:
+        return "key", UploadTarget.model_validate({"file_id": file.id, "url": "https://storage.test/1", **changes})
+
+    store.create_upload = create_upload
+    async with Client(mcp, extensions=[FULL]) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("save", {"file": describe()})
+    assert exc_info.value.code == INTERNAL_ERROR
+    assert caplog.records[-1].exc_info is not None
+    assert str(caplog.records[-1].exc_info[1]) == message
+
+
+async def test_a_target_on_the_same_machine_can_use_http() -> None:
+    """SDK-defined: a client accepts it if the application allows its origin, for example during development."""
+    files = Files()
+    mcp = MCPServer("Drive", extensions=[files])
+
+    @mcp.tool()
+    async def export() -> str:
+        files.add_download(DownloadTarget(url="http://127.0.0.1:9000/1", mime_type="text/csv", size=3))
+        return "Exported"
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        assert text_of(await client.call_tool("export")) == "Exported"
+
+
+async def test_a_tool_can_stop_reading_early() -> None:
+    """SDK-defined: closing the generator also closes the store's."""
+    closed: list[str] = []
+
+    class Store(MemoryStore):
+        async def stream(self, key: str) -> AsyncGenerator[bytes]:
+            async with aclosing(super().stream(key)) as chunks:
+                try:
+                    async for chunk in chunks:
+                        yield chunk
+                finally:
+                    closed.append(key)
+
+    store = Store()
+    files = Files(store)
+    mcp = MCPServer("Drive", extensions=[files])
+
+    @mcp.tool()
+    async def preview(file: FileInput) -> str:
+        assert closed == ["key-0"]
+        async with aclosing(files.stream(file)) as chunks:
+            first = await anext(chunks)
+        assert closed == ["key-0", "key-0"]
+        return first.decode()
+
+    async with Client(mcp, extensions=[FULL]) as client:
+        state = (await begin(client, "preview", {"file": describe()})).request_state
+        store.files["key-0"] = CONTENT
+        result = await finish(client, "preview", {"file": describe()}, state)
+    assert text_of(result) == "made "
+
+
 async def test_only_the_files_of_the_running_call_can_be_read() -> None:
     """SDK-defined: `Files` never returns bytes that it has not checked."""
     files = Files()
@@ -881,7 +1138,9 @@ async def test_only_the_files_of_the_running_call_can_be_read() -> None:
 
     async with Client(mcp) as client:
         result = await client.call_tool("save")
-    assert text_of(result) == snapshot("The file 'stranger' is not an argument of this tool call")
+    assert text_of(result) == snapshot(
+        "The file 'stranger' is not an argument of this tool call, or tools/list does not mark it as a file"
+    )
     with pytest.raises(RuntimeError) as exc_info:
         await files.read(stranger)
     assert str(exc_info.value) == snapshot(
@@ -889,12 +1148,14 @@ async def test_only_the_files_of_the_running_call_can_be_read() -> None:
     )
 
 
-def low_level(files: Files) -> Server:
+def low_level(files: Files, *, properties: dict[str, Any] | None = None, **definitions: Any) -> Server:
     """A low-level server whose only tool, `count`, is on the second page of its list."""
+    file = {"type": "object", "x-mcp-file": {"maxSize": "unlimited", "accept": "text/plain"}}
+    other = {"$ref": "https://schemas.test/other"}
     schema = {
         "type": "object",
-        "properties": {"file": {"$ref": "#/$defs/file"}, "other": {"$ref": "https://schemas.test/other"}},
-        "$defs": {"file": {"type": "object", "x-mcp-file": {"maxSize": "unlimited", "accept": "text/plain"}}},
+        "properties": {"file": {"$ref": "#/$defs/file"}, "other": other, **(properties or {})},
+        "$defs": {"file": file, **definitions},
     }
 
     async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
@@ -923,6 +1184,14 @@ async def test_a_low_level_server_receives_files() -> None:
         store.files["key-0"] = CONTENT
         result = await finish(client, "count", arguments, state)
     assert text_of(result) == "21"
+
+
+async def test_a_size_limit_can_be_any_json_number() -> None:
+    """SDK-defined: `2e1` is 20."""
+    server = low_level(Files(), file={"type": "object", "x-mcp-file": {"maxSize": 2e1}})
+    async with Client(server, extensions=[FULL]) as client:
+        result = await client.call_tool("count", {"file": describe(data=encode(CONTENT))})
+    assert text_of(result) == snapshot("The file 'note.txt' is larger than 20 bytes.")
 
 
 async def test_a_low_level_server_without_protected_states_asks_for_no_upload() -> None:
