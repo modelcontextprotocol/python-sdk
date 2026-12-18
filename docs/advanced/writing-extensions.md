@@ -203,6 +203,10 @@ This extension puts the cost in each result's `_meta`, the field that MCP provid
 
 With `extensions=[Costs({"translate": 5})]`, a server reports 5 credits for each call to its `translate` tool.
 
+If you only need to run code around tool calls, you can instead override
+`Extension.intercept_tool_call(params, ctx, call_next)`, which isn't provisional. In it, `await call_next(ctx)` runs the
+tool and returns its result.
+
 ### On the client
 
 This extension adds up the costs:
