@@ -66,6 +66,7 @@ def test_default_rich_handler_disables_regex_highlighting() -> None:
         assert len(root.handlers) == 1
         assert isinstance(root.handlers[0], RichHandler)
         assert isinstance(root.handlers[0].highlighter, NullHighlighter)
+        assert root.handlers[0].rich_tracebacks is False
     finally:
         root.handlers, root.level = handlers, level
 

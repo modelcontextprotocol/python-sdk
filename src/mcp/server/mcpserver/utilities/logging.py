@@ -30,7 +30,7 @@ def configure_logging(
         from rich.highlighter import NullHighlighter
         from rich.logging import RichHandler
 
-        handlers.append(RichHandler(console=Console(stderr=True), rich_tracebacks=True, highlighter=NullHighlighter()))
+        handlers.append(RichHandler(console=Console(stderr=True), highlighter=NullHighlighter()))
     except ImportError:  # pragma: no cover
         pass
 
