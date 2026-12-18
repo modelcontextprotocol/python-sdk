@@ -24,17 +24,19 @@ class History(ResourceProvider):
         self.texts: dict[str, str] = {}
 
     def record(self, uri: str, text: str) -> None:
-        """Keep a version of a resource. The application calls this before it changes one."""
+        """Keep a version of a resource. The server's code calls this before it changes the resource."""
         version_uri = f"history://{uuid4()}"
         self.version_uris.setdefault(uri, []).append(version_uri)
         self.texts[version_uri] = text
 
-    def methods(self) -> list[MethodBinding]:
-        return [LIST_VERSIONS.server_binding(self.list_versions)]
-
-    async def list_versions(self, ctx: ServerRequestContext, params: VersionsParams) -> VersionsResult:
+    async def handle_list(self, ctx: ServerRequestContext, params: VersionsParams) -> VersionsResult:
         return VersionsResult(uris=self.version_uris.get(params.uri, []))
 
+    # Overrides Extension.methods().
+    def methods(self) -> list[MethodBinding]:
+        return [LIST_VERSIONS.server_binding(self.handle_list)]
+
+    # Overrides ResourceProvider.read_resource().
     async def read_resource(
         self, ctx: ServerRequestContext, params: ReadResourceRequestParams
     ) -> ReadResourceResult | None:

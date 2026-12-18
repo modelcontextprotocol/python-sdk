@@ -72,7 +72,8 @@ nav:
       - Pagination: advanced/pagination.md
       - Middleware: advanced/middleware.md
       - Header parameters: advanced/header-parameters.md
-      - Extensions: advanced/extensions.md
+      - Using extensions: advanced/extensions.md
+      - Writing an extension: advanced/writing-extensions.md
       - Extension points: advanced/extension-points.md
       - MCP Apps: advanced/apps.md
       - Skills: advanced/skills.md

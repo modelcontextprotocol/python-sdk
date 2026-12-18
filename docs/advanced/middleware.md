@@ -52,7 +52,7 @@ That is the point. Middleware wraps **every** inbound message:
 * Every request and every notification that reaches the server. For a notification,
   `ctx.request_id is None`, `call_next(ctx)` returns `None`, and whatever you return is discarded.
   (Over Streamable HTTP on `2026-07-28`, a notification reaches the server only if it is registered
-  as a [`Method`](extensions.md#sending-notifications).)
+  as a [`Method`](writing-extensions.md#sending-notifications).)
 * Even a method the server has no handler for: `call_next` raises the
   `MCPError(-32601, "Method not found")` *through* your middleware on its way to the client.
 
