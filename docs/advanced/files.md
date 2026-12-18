@@ -86,15 +86,14 @@ If several processes on one machine share the directory, give each `LocalFileSto
 [share the keys for `requestState`](../run/deploy.md#requeststate-across-workers).
 
 For several machines, or to have clients upload straight to an object store, write a class with the five methods of
-`FileStore` and pass it to `Files`:
+`FileStore` and pass it to `Files`. With an object store:
 
-| Method | With an object store |
-| --- | --- |
-| `create_upload` | Choose a key. Return it with a pre-signed `PUT` URL that allows one write of the declared size. |
-| `size` | Read the object's size. |
-| `stream` | Read the object. |
-| `claim` | Create an object named after the token, if it doesn't exist yet. This makes the tool run once. |
-| `is_claimed` | Check that this object exists. |
+* `create_upload` chooses a key, and returns it with a pre-signed `PUT` URL that allows one write of the declared
+  size.
+* `size` reads the object's size.
+* `stream` reads the object.
+* `claim` creates an object named after the token, if it doesn't exist yet. This makes the tool run once.
+* `is_claimed` checks that this object exists.
 
 ### On stdio
 
