@@ -131,14 +131,22 @@ class TransportSecurityMiddleware:
             return None
 
         # Validate Host header
-        host = request.headers.get("host")
-        if self.settings.validate_host and not self._validate_host(host):
-            return Response("Invalid Host header", status_code=421)
+        if self.settings.validate_host:
+            hosts = request.headers.getlist("host")
+            if len(hosts) > 1:
+                logger.warning("Multiple Host headers in request")
+                return Response("Invalid Host header", status_code=421)
+            if not self._validate_host(hosts[0] if hosts else None):
+                return Response("Invalid Host header", status_code=421)
 
         # Validate Origin header
-        origin = request.headers.get("origin")
-        if self.settings.validate_origin and not self._validate_origin(origin):
-            return Response("Invalid Origin header", status_code=403)
+        if self.settings.validate_origin:
+            origins = request.headers.getlist("origin")
+            if len(origins) > 1:
+                logger.warning("Multiple Origin headers in request")
+                return Response("Invalid Origin header", status_code=403)
+            if not self._validate_origin(origins[0] if origins else None):
+                return Response("Invalid Origin header", status_code=403)
 
         return None
 
