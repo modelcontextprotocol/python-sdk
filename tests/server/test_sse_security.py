@@ -197,6 +197,22 @@ async def test_sse_security_post_valid_content_type() -> None:
             assert response.text == "Could not find session"
 
 
+@pytest.mark.anyio
+async def test_invalid_session_id_is_truncated_when_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """SDK-defined: an oversized malformed `session_id` parameter is truncated to 64 characters in warning logs."""
+    long_session_id = "x" * 200
+    async with sse_security_client() as client:
+        with caplog.at_level(logging.WARNING, logger="mcp.server.sse"):
+            response = await client.post(
+                f"/messages/?session_id={long_session_id}",
+                headers={"Content-Type": "application/json"},
+                json={"test": "data"},
+            )
+
+    assert response.status_code == 400
+    assert f"Received invalid session ID: {long_session_id[:64]}" in caplog.messages
+
+
 def _authenticated_user(client_id: str, subject: str | None = None, issuer: str | None = None) -> AuthenticatedUser:
     """Build the scope["user"] value that AuthenticationMiddleware would set for this principal."""
     claims = {"iss": issuer} if issuer is not None else None
