@@ -376,13 +376,9 @@ class OAuthClientProvider(RedirectAwareAuth):
                 f"client_metadata_url must be a valid HTTPS URL with a non-root pathname, got: {client_metadata_url}"
             )
 
-        if select_scopes is not None:
-            # The selection is kept on the metadata, where another provider sharing it could overwrite it.
-            client_metadata = client_metadata.model_copy()
-
         self.context = OAuthContext(
             server_url=server_url,
-            client_metadata=client_metadata,
+            client_metadata=client_metadata.model_copy(),
             storage=storage,
             redirect_handler=redirect_handler,
             callback_handler=callback_handler,

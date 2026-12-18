@@ -268,6 +268,49 @@ async def test_another_provider_sharing_the_client_metadata_cannot_widen_the_sel
 
     assert [token.scopes for token in provider.access_tokens.values()] == [["read", "admin"], ["read"]]
     assert requested_scopes(headless) == ["read"]
+    assert shared_metadata.scope is None
+
+
+@requirement("client-auth:scope-selection:callback")
+async def test_sharing_client_metadata_without_select_scopes_isolates_provider_scopes() -> None:
+    """SDK-defined: two providers sharing one `OAuthClientMetadata` without `select_scopes` do not share scopes."""
+    shared_metadata = oauth_client_metadata()
+    first_provider = InMemoryAuthorizationServerProvider()
+    second_provider = InMemoryAuthorizationServerProvider()
+    server = Server("guarded", on_list_tools=list_tools)
+
+    first_settings = auth_settings(
+        required_scopes=["payroll:read"],
+        scopes_supported=["payroll:read"],
+        valid_scopes=["payroll:read"],
+    )
+    second_settings = auth_settings(
+        required_scopes=["notes:read"],
+        scopes_supported=["notes:read"],
+        valid_scopes=["notes:read"],
+    )
+    recorded_second, on_second_request = record_requests()
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server, provider=first_provider, settings=first_settings, client_metadata=shared_metadata
+        ) as (first_client, _):
+            await first_client.list_tools()
+
+        async with connect_with_oauth(
+            server,
+            provider=second_provider,
+            settings=second_settings,
+            client_metadata=shared_metadata,
+            app_shim=step_up_shim('Bearer error="insufficient_scope", scope="notes:read"'),
+            on_request=on_second_request,
+        ) as (second_client, _):
+            await second_client.list_tools()
+
+    assert shared_metadata.scope is None
+    registrations = [json.loads(r.content) for r in recorded_second if r.path == "/register"]
+    assert registrations and "payroll:read" not in (registrations[0].get("scope") or "")
+    assert [token.scopes for token in second_provider.access_tokens.values()] == [["notes:read"], ["notes:read"]]
 
 
 @requirement("client-auth:scope-selection:callback")
