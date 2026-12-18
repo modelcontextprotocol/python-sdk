@@ -5,6 +5,8 @@ from typing import Any
 import anyio
 import mcp_types as types
 import pytest
+from inline_snapshot import snapshot
+from mcp_types import ErrorData
 
 from mcp import MCPError
 from mcp.client.subscriptions import SubscriptionLost, ToolsListChanged
@@ -140,3 +142,21 @@ async def test_concurrent_listen_streams_each_receive_their_own_ack(connect: Con
         "prompts": types.SubscriptionFilter(prompts_list_changed=True),
     }
     assert len(set(arrived)) == 2
+
+
+@requirement("subscriptions:listen:capacity-guard")
+async def test_a_listen_beyond_the_subscription_limit_is_refused(connect: Connect) -> None:
+    """SDK-defined: entering the extra subscription raises, and the open one still delivers."""
+    bus = InMemorySubscriptionBus()
+    server = Server("subs", on_subscriptions_listen=ListenHandler(bus, max_subscriptions=1))
+
+    with anyio.fail_after(5):
+        async with connect(server) as client, client.listen(tools_list_changed=True) as sub:
+            with pytest.raises(MCPError) as exc_info:
+                await client.listen(prompts_list_changed=True).__aenter__()
+            await bus.publish(ToolsListChanged())
+            assert await anext(sub) == ToolsListChanged()
+
+        assert exc_info.value.error == snapshot(
+            ErrorData(code=types.INTERNAL_ERROR, message="Subscription limit reached")
+        )

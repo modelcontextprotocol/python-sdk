@@ -21,7 +21,7 @@ async def test_simple_expansion_maps_the_segment_to_the_argument() -> None:
     async with Client(tutorial001.mcp) as client:
         (content,) = (await client.read_resource("books://978-0441172719")).contents
         assert isinstance(content, TextResourceContents)
-        assert content.text == snapshot('{\n  "title": "Dune",\n  "author": "Frank Herbert"\n}')
+        assert content.text == snapshot('{"title":"Dune","author":"Frank Herbert"}')
 
 
 async def test_an_int_parameter_is_converted_from_the_uri_string() -> None:
@@ -29,7 +29,7 @@ async def test_an_int_parameter_is_converted_from_the_uri_string() -> None:
     async with Client(tutorial001.mcp) as client:
         (content,) = (await client.read_resource("orders://12345")).contents
         assert isinstance(content, TextResourceContents)
-        assert content.text == snapshot('{\n  "order_id": 12345,\n  "next_order": 12346,\n  "status": "shipped"\n}')
+        assert content.text == snapshot('{"order_id":12345,"next_order":12346,"status":"shipped"}')
 
 
 async def test_plus_keeps_the_slashes_in_the_captured_value() -> None:

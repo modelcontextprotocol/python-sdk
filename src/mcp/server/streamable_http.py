@@ -23,7 +23,6 @@ from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStre
 from mcp_types import (
     DEFAULT_NEGOTIATED_VERSION,
     INTERNAL_ERROR,
-    INVALID_PARAMS,
     INVALID_REQUEST,
     PARSE_ERROR,
     ErrorData,
@@ -37,10 +36,11 @@ from mcp_types import (
 from mcp_types.version import is_version_at_least
 from pydantic import ValidationError
 from sse_starlette import EventSourceResponse
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from mcp.server._malformed import check_request_id, recover_request_id
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream, create_context_streams
 from mcp.shared._stream_protocols import ReadStream, WriteStream
@@ -119,6 +119,9 @@ class EventStore(ABC):
     @abstractmethod
     async def store_event(self, stream_id: StreamId, message: JSONRPCMessage | None) -> EventId:
         """Stores an event for later retrieval.
+
+        If this method raises for a message, the transport logs the error and sends
+        the message without an event ID. That message cannot be replayed.
 
         Args:
             stream_id: ID of the stream the event belongs to
@@ -384,6 +387,8 @@ class StreamableHTTPServerTransport:
         status_code: HTTPStatus,
         error_code: int = INVALID_REQUEST,
         headers: dict[str, str] | None = None,
+        *,
+        request_id: RequestId | None = None,
     ) -> Response:
         """Create an error response with a simple string message."""
         response_headers = {"Content-Type": CONTENT_TYPE_JSON}
@@ -396,7 +401,7 @@ class StreamableHTTPServerTransport:
         # Return a properly formatted JSON error response
         error_response = JSONRPCError(
             jsonrpc="2.0",
-            id=None,
+            id=request_id,
             error=ErrorData(code=error_code, message=error_message),
         )
 
@@ -575,22 +580,34 @@ class StreamableHTTPServerTransport:
                 return
 
             # Parse the body - only read it once
-            body = await request.body()
+            try:
+                body = await request.body()
+            except ClientDisconnect:
+                logger.debug("Client disconnected before the request body was read")
+                # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+                await Response(status_code=HTTPStatus.BAD_REQUEST)(scope, receive, send)
+                return
 
             try:
                 raw_message = pydantic_core.from_json(body)
-            except ValueError as e:
-                response = self._create_error_response(f"Parse error: {str(e)}", HTTPStatus.BAD_REQUEST, PARSE_ERROR)
+            except ValueError:
+                logger.debug("POST body is not JSON", exc_info=True)
+                response = self._create_error_response(
+                    "Parse error", HTTPStatus.BAD_REQUEST, PARSE_ERROR, request_id=recover_request_id(body)
+                )
                 await response(scope, receive, send)
                 return
 
             try:
                 message = jsonrpc_message_adapter.validate_python(raw_message, by_name=False)
-            except ValidationError as e:
+                check_request_id(message, body)
+            except ValidationError:
+                logger.debug("POST body is not a JSON-RPC message", exc_info=True)
                 response = self._create_error_response(
-                    f"Validation error: {str(e)}",
+                    "Body must be a single JSON-RPC message",
                     HTTPStatus.BAD_REQUEST,
-                    INVALID_PARAMS,
+                    INVALID_REQUEST,
+                    request_id=recover_request_id(body),
                 )
                 await response(scope, receive, send)
                 return
@@ -626,7 +643,11 @@ class StreamableHTTPServerTransport:
 
                 # Process the message after sending the response
                 session_message = SessionMessage(message, metadata=self._message_metadata(request))
-                await writer.send(session_message)
+                try:
+                    await writer.send(session_message)
+                except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+                    # The 202 is already out, so this must not reach the 500 handler below.
+                    logger.debug(f"Dropped accepted message: session {self.mcp_session_id} has ended")
 
                 return
 
@@ -852,7 +873,8 @@ class StreamableHTTPServerTransport:
         """
 
         self._terminated = True
-        logger.info(f"Terminating session: {self.mcp_session_id}")
+        if self.mcp_session_id is not None:
+            logger.info(f"Terminating session: {self.mcp_session_id}")
 
         # We need a copy of the keys to avoid modification during iteration
         request_stream_keys = list(self._request_streams.keys())
@@ -1089,8 +1111,11 @@ class StreamableHTTPServerTransport:
                         # messages will be replayed on the re-connect
                         event_id = None
                         if self._event_store:
-                            event_id = await self._event_store.store_event(request_stream_id, message)
-                            logger.debug(f"Stored {event_id} from {request_stream_id}")
+                            try:
+                                event_id = await self._event_store.store_event(request_stream_id, message)
+                                logger.debug(f"Stored {event_id} from {request_stream_id}")
+                            except Exception:  # user code: a failing store must not stop the session's router
+                                logger.exception("Failed to store event; it cannot be replayed")
 
                         if request_stream_id in self._request_streams:
                             try:

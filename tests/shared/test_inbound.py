@@ -422,9 +422,10 @@ def test_decode_header_value_passes_none_and_plain_through() -> None:
     assert decode_header_value("plain") == "plain"
 
 
-@pytest.mark.parametrize("bad", ["=?base64?not base64!?=", "=?base64?gA==?="])
+@pytest.mark.parametrize("bad", ["=?base64?not base64!?=", "=?base64?gA==?=", "=?base64?\xe9?="])
 def test_decode_header_value_returns_none_for_malformed_sentinel(bad: str) -> None:
-    """SDK-defined: a sentinel with bad base64 or bad UTF-8 decodes to `None`, so it can never match a body value."""
+    """SDK-defined: a sentinel with bad base64 (non-ASCII included) or bad UTF-8 decodes to `None`, so it can never
+    match a body value."""
     assert decode_header_value(bad) is None
 
 

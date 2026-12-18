@@ -22,7 +22,7 @@ from pydantic import AnyUrl
 
 from mcp.server import Server, ServerRequestContext
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.shared.auth import OAuthClientInformationFull
+from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata
 from tests.interaction._connect import BASE_URL
 from tests.interaction._requirements import requirement
 from tests.interaction.auth._harness import (
@@ -31,6 +31,7 @@ from tests.interaction.auth._harness import (
     auth_settings,
     connect_with_oauth,
     oauth_client_metadata,
+    record_requests,
     shimmed_app,
 )
 from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
@@ -116,6 +117,37 @@ async def test_an_unauthenticated_request_is_challenged_then_the_full_oauth_flow
     authed_mcp = [r for r in requests if r.url.path == "/mcp" and r.headers.get("authorization") == bearer]
     assert len(authed_mcp) > 0
     assert storage.tokens.access_token in provider.access_tokens
+
+
+@requirement("client-auth:user-agent")
+@pytest.mark.parametrize("user_agent", ["my-app/1.0", "Café/1.0"], ids=["ascii", "non-ascii"])
+async def test_oauth_requests_carry_the_clients_user_agent_but_not_its_other_headers(user_agent: str) -> None:
+    """Discovery, registration, code exchange and refresh all send the MCP request's `User-Agent`.
+
+    SDK-defined: firewalls refuse requests without one, while any other header could leak a credential.
+    """
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider(issue_expired_first=True)
+    server = Server("guarded", on_list_tools=list_tools)
+    headers = httpx2.Headers({"User-Agent": user_agent, "X-Api-Key": "for-the-mcp-server"}, encoding="utf-8")
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, headers=headers, on_request=on_request) as (client, _):
+            await client.list_tools()
+
+    # /authorize is the browser's request, not the SDK's.
+    sent = [r for r in recorded if r.path != "/authorize"]
+    assert [r.path for r in sent if r.path != "/mcp"] == snapshot(
+        [
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+            "/register",
+            "/token",
+            "/token",
+        ]
+    )
+    assert {r.headers.get("user-agent") for r in sent} == {user_agent}
+    assert {r.path for r in sent if "x-api-key" in r.headers} == {"/mcp"}
 
 
 @requirement("hosting:auth:authinfo-propagates")
@@ -238,3 +270,44 @@ async def test_shimmed_app_serves_overrides_404s_and_otherwise_forwards_to_the_w
             forwarded = await http.get("/.well-known/oauth-authorization-server")
             assert forwarded.status_code == 200
             assert forwarded.json()["issuer"] == "http://127.0.0.1:8000/"
+
+
+@requirement("flow:oauth:no-handshake")
+@pytest.mark.parametrize("mode", ["auto", "2026-07-28"])
+async def test_a_2026_client_logs_in_and_the_tool_sees_its_token(mode: str) -> None:
+    """The login runs on whichever request is challenged first, discovery or the call itself. Spec-mandated."""
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "whoami"
+        token = get_access_token()
+        assert token is not None
+        return CallToolResult(content=[TextContent(text=token.client_id)])
+
+    server = Server("guarded", on_list_tools=list_tools, on_call_tool=call_tool)
+    provider = InMemoryAuthorizationServerProvider()
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, mode=mode) as (client, _):
+            assert client.protocol_version == "2026-07-28"
+            result = await client.call_tool("whoami")
+
+    [client_id] = provider.clients
+    assert result.content == [TextContent(text=client_id)]
+
+
+@requirement("client-auth:dcr:app-type-override")
+async def test_a_client_can_register_as_a_web_application() -> None:
+    """The authorization server records the `application_type` the application chose. SDK-defined."""
+    server = Server("guarded", on_list_tools=list_tools)
+    provider = InMemoryAuthorizationServerProvider()
+    metadata = OAuthClientMetadata(redirect_uris=[AnyUrl("https://app.example.com/callback")], application_type="web")
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(server, provider=provider, client_metadata=metadata, mode="2026-07-28") as (
+            client,
+            _,
+        ):
+            await client.list_tools()
+
+    [registered] = provider.clients.values()
+    assert registered.application_type == metadata.application_type

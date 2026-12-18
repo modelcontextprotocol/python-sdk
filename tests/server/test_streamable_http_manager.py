@@ -413,7 +413,7 @@ async def test_unknown_session_id_returns_404(caplog: pytest.LogCaptureFixture):
         assert error_data["id"] is None
         assert error_data["error"]["code"] == INVALID_REQUEST
         assert error_data["error"]["message"] == "Session not found"
-        assert "Rejected request with unknown or expired session ID: non-existent-session-id" in caplog.text
+        assert "Rejected request with unknown or expired session ID: 'non-existent-session-id'" in caplog.text
 
 
 @pytest.mark.anyio

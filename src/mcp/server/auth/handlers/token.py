@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AnyHttpUrl, AnyUrl, BaseModel, Field, TypeAdapter, ValidationError
 from starlette.requests import Request
 
+from mcp.server.auth._challenge import basic_challenge_headers
 from mcp.server.auth.errors import stringify_pydantic_error
 from mcp.server.auth.json_response import PydanticJSONResponse
 from mcp.server.auth.middleware.client_auth import AuthenticationError, ClientAuthenticator
@@ -16,33 +17,34 @@ from mcp.server.auth.provider import (
     TokenError,
     TokenErrorCode,
 )
-from mcp.shared.auth import OAuthToken
+from mcp.shared.auth import JWT_BEARER_GRANT_TYPE, OAuthToken
 
 
 class AuthorizationCodeRequest(BaseModel):
     # See https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.3
     grant_type: Literal["authorization_code"]
-    code: str = Field(..., description="The authorization code")
-    redirect_uri: AnyUrl | None = Field(None, description="Must be the same as redirect URI provided in /authorize")
+    code: str
+    # must be the same as the redirect URI provided in /authorize
+    redirect_uri: AnyUrl | None = None
     client_id: str
     # we use the client_secret param, per https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
     client_secret: str | None = None
     # See https://datatracker.ietf.org/doc/html/rfc7636#section-4.5
-    code_verifier: str = Field(..., description="PKCE code verifier")
+    code_verifier: str
     # RFC 8707 resource indicator
-    resource: str | None = Field(None, description="Resource indicator for the token")
+    resource: str | None = None
 
 
 class RefreshTokenRequest(BaseModel):
     # See https://datatracker.ietf.org/doc/html/rfc6749#section-6
     grant_type: Literal["refresh_token"]
-    refresh_token: str = Field(..., description="The refresh token")
-    scope: str | None = Field(None, description="Optional scope parameter")
+    refresh_token: str
+    scope: str | None = None
     client_id: str
     # we use the client_secret param, per https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
     client_secret: str | None = None
     # RFC 8707 resource indicator
-    resource: str | None = Field(None, description="Resource indicator for the token")
+    resource: str | None = None
 
 
 class JwtBearerRequest(BaseModel):
@@ -50,13 +52,13 @@ class JwtBearerRequest(BaseModel):
     # enterprise IdP-issued ID-JAG to the MCP authorization server as the `assertion`.
     grant_type: Literal["urn:ietf:params:oauth:grant-type:jwt-bearer"]
     # See https://datatracker.ietf.org/doc/html/rfc7523#section-2.1
-    assertion: str = Field(..., description="The ID-JAG (a signed JWT) being presented as the grant")
-    scope: str | None = Field(None, description="Optional scope parameter")
+    assertion: str
+    scope: str | None = None
     client_id: str
     # we use the client_secret param, per https://datatracker.ietf.org/doc/html/rfc6749#section-2.3.1
     client_secret: str | None = None
     # RFC 8707 resource indicator
-    resource: str | None = Field(None, description="Resource indicator for the token")
+    resource: str | None = None
 
 
 TokenRequest = Annotated[
@@ -87,6 +89,10 @@ class TokenHandler:
     identity_assertion_enabled: bool = False
 
     def response(self, obj: TokenSuccessResponse | TokenErrorResponse):
+        if isinstance(obj, TokenSuccessResponse):
+            # A provider may return tokens it obtained as an OAuth client. Don't send their client-only fields.
+            obj = obj.model_copy(update={"bound_issuer": None, "bound_client_id": None})
+
         status_code = 200
         if isinstance(obj, TokenErrorResponse):
             status_code = 400
@@ -114,13 +120,28 @@ class TokenHandler:
                 headers={
                     "Cache-Control": "no-store",
                     "Pragma": "no-cache",
+                    **basic_challenge_headers(request),
                 },
             )
 
+        supported_grant_types = ["authorization_code", "refresh_token"]
+        if self.identity_assertion_enabled:
+            supported_grant_types.append(JWT_BEARER_GRANT_TYPE)
+
+        form_data = await request.form()
+        grant_type = form_data.get("grant_type")
+        # A missing or empty grant_type fails validation below, as invalid_request.
+        if grant_type and grant_type not in supported_grant_types:
+            return self.response(
+                TokenErrorResponse(
+                    error="unsupported_grant_type",
+                    error_description="The grant type is not supported by this authorization server",
+                )
+            )
+
         try:
-            form_data = await request.form()
-            # TODO(Marcelo): Can someone check if this `dict()` wrapper is necessary?
-            token_request = token_request_adapter.validate_python(dict(form_data))
+            # The client may have sent its id only in the Basic header.
+            token_request = token_request_adapter.validate_python({**form_data, "client_id": client_info.client_id})
         except ValidationError as validation_error:
             return self.response(
                 TokenErrorResponse(
@@ -132,8 +153,8 @@ class TokenHandler:
         if token_request.grant_type not in client_info.grant_types:
             return self.response(
                 TokenErrorResponse(
-                    error="unsupported_grant_type",
-                    error_description=(f"Unsupported grant type (supported grant types are {client_info.grant_types})"),
+                    error="unauthorized_client",
+                    error_description=f"Client was not registered with grant type {token_request.grant_type}",
                 )
             )
 
@@ -221,11 +242,13 @@ class TokenHandler:
                         )
                     )
 
-                # Parse scopes if provided
-                scopes = token_request.scope.split(" ") if token_request.scope else refresh_token.scopes
+                # Parse scopes if provided; whitespace-only counts as omitted (RFC 6749 §6).
+                requested_scopes = token_request.scope.split() if token_request.scope else []
+                scopes = requested_scopes or refresh_token.scopes
 
+                granted_scopes = set(refresh_token.scopes)
                 for scope in scopes:
-                    if scope not in refresh_token.scopes:
+                    if scope not in granted_scopes:
                         return self.response(
                             TokenErrorResponse(
                                 error="invalid_scope",
@@ -240,14 +263,6 @@ class TokenHandler:
                     return self.response(TokenErrorResponse(error=e.error, error_description=e.error_description))
 
             case JwtBearerRequest():  # pragma: no branch
-                if not self.identity_assertion_enabled:
-                    return self.response(
-                        TokenErrorResponse(
-                            error="unsupported_grant_type",
-                            error_description="The JWT bearer grant is not supported by this authorization server",
-                        )
-                    )
-
                 # SDK policy, adopting the SHOULD in draft-ietf-oauth-identity-assertion-authz-grant-04
                 # §9.1: only confidential clients may present an ID-JAG. ClientAuthenticator already
                 # rejects a secret-based method with no stored secret; this additionally rejects the

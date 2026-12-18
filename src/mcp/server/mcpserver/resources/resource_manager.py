@@ -17,6 +17,7 @@ from mcp.server.mcpserver.resources.templates import (
     ResourceTemplate,
 )
 from mcp.server.mcpserver.utilities.logging import get_logger
+from mcp.shared._uri_encoding import encode_literal
 
 if TYPE_CHECKING:
     from mcp.server.context import LifespanContextT, RequestT
@@ -25,11 +26,18 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _literals_need_encoding(template: ResourceTemplate) -> bool:
+    literals = template.parsed_template.expand({})
+    return encode_literal(literals) != literals
+
+
 class ResourceManager:
     """Manages MCPServer resources."""
 
     def __init__(self, warn_on_duplicate_resources: bool = True, *, resources: list[Resource] | None = None):
         self._resources: dict[str, Resource] = {}
+        # Percent-encoded URI -> key in `_resources`, so removing a resource there removes both spellings.
+        self._encoded_uris: dict[str, str] = {}
         self._templates: dict[str, ResourceTemplate] = {}
         self.warn_on_duplicate_resources = warn_on_duplicate_resources
 
@@ -55,6 +63,8 @@ class ResourceManager:
                 logger.warning(f"Resource already exists: {resource.uri}")
             return existing
         self._resources[str(resource.uri)] = resource
+        if (encoded := encode_literal(str(resource.uri))) != str(resource.uri):
+            self._encoded_uris.setdefault(encoded, str(resource.uri))
         return resource
 
     def add_template(
@@ -70,7 +80,7 @@ class ResourceManager:
         meta: dict[str, Any] | None = None,
         security: ResourceSecurity = DEFAULT_RESOURCE_SECURITY,
     ) -> ResourceTemplate:
-        """Add a template from a function."""
+        """Add a template from a function, replacing any existing one with the same URI template."""
         template = ResourceTemplate.from_function(
             fn,
             uri_template=uri_template,
@@ -83,6 +93,8 @@ class ResourceManager:
             meta=meta,
             security=security,
         )
+        if self.warn_on_duplicate_resources and template.uri_template in self._templates:
+            logger.warning(f"Resource template already exists, replacing it: {template.uri_template}")
         self._templates[template.uri_template] = template
         return template
 
@@ -90,6 +102,8 @@ class ResourceManager:
         self, uri: AnyUrl | str, context: Context[LifespanContextT, RequestT]
     ) -> Resource | InputRequiredResult:
         """Get resource by URI, checking concrete resources first, then templates.
+
+        If neither matches as written, a concrete resource is also found by its percent-encoded URI.
 
         A template function may return an `InputRequiredResult` instead of
         resource content (the 2026-07-28 multi-round-trip flow); it is passed
@@ -115,14 +129,23 @@ class ResourceManager:
         if resource := self._resources.get(uri_str):
             return resource
 
+        encoded_match = self._resources.get(self._encoded_uris.get(uri_str, uri_str))
+
         # Then check templates
         for template in self._templates.values():
+            # When both would match only in encoded form, the concrete resource still comes first.
+            if encoded_match and _literals_need_encoding(template):
+                continue
             try:
                 params = template.matches(uri_str)
             except ResourceSecurityError as e:
                 raise ResourceNotFoundError(f"Unknown resource: {uri}") from e
             if params is not None:
                 return await template.create_resource(uri_str, params, context=context)
+
+        # Last, so that a template matching this URI as written keeps serving it.
+        if encoded_match:
+            return encoded_match
 
         raise ResourceNotFoundError(f"Unknown resource: {uri}")
 

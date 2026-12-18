@@ -1,6 +1,17 @@
 from typing import Any, Literal, cast
 
-from pydantic import AnyHttpUrl, AnyUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
+from mcp_types._wire_base import enable_collection_fail_fast
+from pydantic import (
+    AnyHttpUrl,
+    AnyUrl,
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import CoreSchema
 
 # RFC 7523 JWT bearer grant; SEP-990 leg 2 uses this to present the ID-JAG.
 JWT_BEARER_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -31,6 +42,10 @@ class OAuthToken(BaseModel):
     expires_in: int | None = None
     scope: str | None = None
     refresh_token: str | None = None
+    # SEP-2352: who issued these tokens and to which client, recorded by the SDK's client (not
+    # RFC 6749 fields) so that a stored refresh token is never sent to another authorization server.
+    bound_issuer: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    bound_client_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("token_type", mode="before")
     @classmethod
@@ -40,6 +55,12 @@ class OAuthToken(BaseModel):
             # https://datatracker.ietf.org/doc/html/rfc6750#section-4
             return v.title()
         return v  # pragma: no cover
+
+    def __setstate__(self, state: dict[Any, Any]) -> None:
+        # Unpickling applies no defaults, and tokens pickled by 2.3 or earlier lack these fields.
+        super().__setstate__(state)
+        self.__dict__.setdefault("bound_issuer", None)
+        self.__dict__.setdefault("bound_client_id", None)
 
 
 class AuthorizationCodeResult(BaseModel):
@@ -64,7 +85,13 @@ class InvalidRedirectUriError(Exception):
         self.message = message
 
 
-class OAuthClientMetadataBase(BaseModel):
+class _FailFastModel(BaseModel):
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: type[BaseModel], handler: GetCoreSchemaHandler) -> CoreSchema:
+        return enable_collection_fail_fast(handler(source))
+
+
+class OAuthClientMetadataBase(_FailFastModel):
     """RFC 7591 OAuth 2.0 Dynamic Client Registration metadata shared verbatim by the
     registration request (`OAuthClientMetadata`) and the authorization server's record of a
     registered client (`OAuthClientInformationFull`). Fields whose acceptable values differ
@@ -175,10 +202,10 @@ class OAuthClientInformationFull(OAuthClientMetadataBase):
         return data
 
     def validate_scope(self, requested_scope: str | None) -> list[str] | None:
-        if requested_scope is None:
+        requested_scopes = requested_scope.split() if requested_scope else []
+        if not requested_scopes:
             return None
-        requested_scopes = requested_scope.split(" ")
-        allowed_scopes = [] if self.scope is None else self.scope.split(" ")
+        allowed_scopes: set[str] = set() if self.scope is None else set(self.scope.split())
         for scope in requested_scopes:
             if scope not in allowed_scopes:
                 raise InvalidScopeError(f"Client was not registered with scope {scope}")
@@ -198,7 +225,7 @@ class OAuthClientInformationFull(OAuthClientMetadataBase):
             )
 
 
-class OAuthMetadata(BaseModel):
+class OAuthMetadata(_FailFastModel):
     """RFC 8414 OAuth 2.0 Authorization Server Metadata.
     See https://datatracker.ietf.org/doc/html/rfc8414#section-2
     """
@@ -233,7 +260,7 @@ class OAuthMetadata(BaseModel):
     authorization_grant_profiles_supported: list[str] | None = None
 
 
-class ProtectedResourceMetadata(BaseModel):
+class ProtectedResourceMetadata(_FailFastModel):
     """RFC 9728 OAuth 2.0 Protected Resource Metadata.
     See https://datatracker.ietf.org/doc/html/rfc9728#section-2
     """

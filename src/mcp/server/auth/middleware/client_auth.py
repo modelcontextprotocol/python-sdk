@@ -1,5 +1,4 @@
 import base64
-import binascii
 import hmac
 import time
 from typing import Any
@@ -52,7 +51,12 @@ class ClientAuthenticator:
             AuthenticationError: If authentication fails
         """
         form_data = await request.form()
+        auth_header = request.headers.get("Authorization", "")
         client_id = form_data.get("client_id")
+        # The id may be only in the Basic header (RFC 6749 §2.3.1). That identifies any client;
+        # its registered auth method still decides where the secret is read from.
+        if not client_id and auth_header.startswith("Basic "):
+            client_id, _ = _decode_basic_credentials(auth_header)
         if not client_id:
             raise AuthenticationError("Missing client_id")
 
@@ -61,27 +65,14 @@ class ClientAuthenticator:
             raise AuthenticationError("Invalid client_id")  # pragma: no cover
 
         request_client_secret: str | None = None
-        auth_header = request.headers.get("Authorization", "")
 
         if client.token_endpoint_auth_method == "client_secret_basic":
             if not auth_header.startswith("Basic "):
                 raise AuthenticationError("Missing or invalid Basic authentication in Authorization header")
 
-            try:
-                encoded_credentials = auth_header[6:]  # Remove "Basic " prefix
-                decoded = base64.b64decode(encoded_credentials).decode("utf-8")
-                if ":" not in decoded:
-                    raise ValueError("Invalid Basic auth format")
-                basic_client_id, request_client_secret = decoded.split(":", 1)
-
-                # URL-decode both parts per RFC 6749 Section 2.3.1
-                basic_client_id = unquote(basic_client_id)
-                request_client_secret = unquote(request_client_secret)
-
-                if basic_client_id != client_id:
-                    raise AuthenticationError("Client ID mismatch in Basic auth")
-            except (ValueError, UnicodeDecodeError, binascii.Error):
-                raise AuthenticationError("Invalid Basic authentication header")
+            basic_client_id, request_client_secret = _decode_basic_credentials(auth_header)
+            if basic_client_id != client_id:
+                raise AuthenticationError("Client ID mismatch in Basic auth")
 
         elif client.token_endpoint_auth_method == "client_secret_post":
             raw_form_data = form_data.get("client_secret")
@@ -117,3 +108,13 @@ class ClientAuthenticator:
                 raise AuthenticationError("Client secret has expired")  # pragma: no cover
 
         return client
+
+
+def _decode_basic_credentials(auth_header: str) -> tuple[str, str]:
+    """Decode `Basic base64(client_id:client_secret)`, URL-decoding both parts per RFC 6749 §2.3.1."""
+    try:
+        decoded = base64.b64decode(auth_header.removeprefix("Basic ")).decode("utf-8")
+        client_id, client_secret = decoded.split(":", 1)
+    except ValueError as exc:
+        raise AuthenticationError("Invalid Basic authentication header") from exc
+    return unquote(client_id), unquote(client_secret)

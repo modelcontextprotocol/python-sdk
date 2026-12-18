@@ -103,7 +103,7 @@ async def test_dict_return_becomes_json_text() -> None:
     async with Client(tutorial003.mcp) as client:
         (content,) = (await client.read_resource("stats://catalog")).contents
         assert isinstance(content, TextResourceContents)
-        assert content.text == snapshot('{\n  "books": 1204,\n  "authors": 391\n}')
+        assert content.text == snapshot('{"books":1204,"authors":391}')
 
 
 async def test_bytes_return_becomes_a_blob() -> None:

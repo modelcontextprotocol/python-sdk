@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 # Windows-specific imports for Job Objects
 if sys.platform == "win32":
+    import ctypes
     import msvcrt
 
     import pywintypes
@@ -53,6 +54,16 @@ def rebind_std_handle_to_fd(fd: int) -> None:
 
 # How often FallbackProcess polls the underlying Popen for exit.
 _EXIT_POLL_INTERVAL = 0.01
+
+# How long to wait for a process that could not be resumed to die once killed.
+_DISCARD_TIMEOUT = 2.0
+
+# Creation flags. Servers never get a console window of their own.
+_START_RUNNING = win32con.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+_START_SUSPENDED = (_START_RUNNING | win32con.CREATE_SUSPENDED) if sys.platform == "win32" else 0
+
+# The process access right that resuming requires.
+_PROCESS_SUSPEND_RESUME = 0x0800
 
 # Job Object handle per spawned process, for tree termination at shutdown.
 # Values stay pywin32 PyHANDLEs: if no pop site ever runs, the dying weak entry
@@ -145,31 +156,49 @@ async def create_windows_process(
     Spawns via anyio's open_process; event loops without async subprocess
     support (notably the SelectorEventLoop) raise NotImplementedError, in which
     case the spawn falls back to a Popen-backed FallbackProcess. Either way the
-    process is then assigned to a Job Object so its children can be terminated
-    with it; children spawned before the assignment completes are not captured
-    (see the inline note below).
+    process starts suspended and is assigned to a Job Object before it runs, so
+    its children can be terminated with it. If Windows refuses to resume it, it is
+    replaced by one that starts running, whose earliest children may miss the job.
 
     Returns:
         Process | FallbackProcess: The spawned process with async stdin/stdout streams.
-    """
-    try:
-        process = await anyio.open_process(
-            [command, *args],
-            env=env,
-            # Ensure we don't create console windows for each process
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            stderr=errlog,
-            cwd=cwd,
-        )
-    except NotImplementedError:
-        # Windows event loops without async subprocess support (SelectorEventLoop)
-        process = await _create_windows_fallback_process(command, args, env, errlog, cwd)
 
-    # Children spawned before the assignment completes land outside the job
-    # (membership is inherited at CreateProcess, never acquired retroactively);
-    # if that ever bites, the fix is a CREATE_SUSPENDED spawn -> assign -> resume.
-    job = _create_job_object()
-    _maybe_assign_process_to_job(process, job)
+    Raises:
+        OSError: The process could not be started.
+    """
+
+    async def spawn(creationflags: int) -> Process | FallbackProcess:
+        try:
+            return await anyio.open_process(
+                [command, *args],
+                env=env,
+                creationflags=creationflags,
+                stderr=errlog,
+                cwd=cwd,
+            )
+        except NotImplementedError:
+            # Windows event loops without async subprocess support (SelectorEventLoop)
+            return await _create_windows_fallback_process(command, args, env, errlog, cwd, creationflags=creationflags)
+
+    process = await spawn(_START_SUSPENDED)
+    resumed = False
+    try:
+        # Assign before resuming: children inherit job membership at CreateProcess,
+        # never retroactively.
+        _maybe_assign_process_to_job(process, _create_job_object())
+        _resume_process(process)
+        resumed = True
+    except OSError:
+        logger.warning("Failed to resume process %d; starting it again unsuspended", process.pid, exc_info=True)
+    finally:
+        if not resumed:
+            # A suspended process never exits on its own.
+            await _discard_process(process)
+
+    if not resumed:
+        # The discarded process never ran, so the command still runs only once.
+        process = await spawn(_START_RUNNING)
+        _maybe_assign_process_to_job(process, _create_job_object())
     return process
 
 
@@ -179,6 +208,8 @@ async def _create_windows_fallback_process(
     env: dict[str, str] | None = None,
     errlog: TextIO | None = sys.stderr,
     cwd: Path | str | None = None,
+    *,
+    creationflags: int,
 ) -> FallbackProcess:
     """Spawns via subprocess.Popen and wraps it in FallbackProcess."""
     popen_obj = subprocess.Popen(
@@ -189,7 +220,7 @@ async def _create_windows_fallback_process(
         env=env,
         cwd=cwd,
         bufsize=0,  # Unbuffered output
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        creationflags=creationflags,
     )
     return FallbackProcess(popen_obj)
 
@@ -243,6 +274,42 @@ def _maybe_assign_process_to_job(process: Process | FallbackProcess, job: object
     except pywintypes.error:
         logger.warning("Failed to assign process %d to Job Object", process.pid, exc_info=True)
         _close_job_handle(job)
+
+
+def _resume_process(process: Process | FallbackProcess) -> None:
+    """Lets a process spawned with CREATE_SUSPENDED start running.
+
+    Uses NtResumeProcess because Popen closes the thread handle ResumeThread needs.
+
+    Raises:
+        OSError: The process could not be resumed.
+    """
+    if sys.platform != "win32":
+        return
+
+    try:
+        process_handle = win32api.OpenProcess(_PROCESS_SUSPEND_RESUME, False, process.pid)
+    except pywintypes.error as exc:
+        raise ctypes.WinError(exc.winerror) from exc
+
+    try:
+        ntdll = ctypes.WinDLL("ntdll")
+        status = ntdll.NtResumeProcess(ctypes.c_void_p(int(process_handle)))
+    finally:
+        win32api.CloseHandle(process_handle)
+    if status < 0:
+        raise ctypes.WinError(ntdll.RtlNtStatusToDosError(status))
+
+
+async def _discard_process(process: Process | FallbackProcess) -> None:
+    """Kills a process that never ran and closes its pipes."""
+    assert process.stdin and process.stdout, "server process is spawned with pipes"
+
+    with anyio.move_on_after(_DISCARD_TIMEOUT, shield=True):
+        await terminate_windows_process_tree(process)
+        await process.stdin.aclose()
+        await process.stdout.aclose()
+        await process.wait()
 
 
 def close_process_job(process: Process | FallbackProcess) -> None:

@@ -3,8 +3,7 @@
 Register and call a vendor-prefixed JSON-RPC method that is not part of the
 MCP spec. The server uses the low-level `Server.add_request_handler` (there is
 no `MCPServer` surface for this, so `server.py` is lowlevel-native and there is
-no `server_lowlevel.py` sibling); the client drops to `client.session` to send
-it.
+no `server_lowlevel.py` sibling); the client sends it with `client.request`.
 
 ## Run it
 
@@ -27,17 +26,14 @@ uv run python -m stories.custom_methods.client --http
 - `server.py` `add_request_handler("acme/search", SearchParams, search)` — the
   method string is the wire `method`; use a vendor prefix so it can never
   collide with a future spec method.
-- `client.py` `client.session.send_request(...)` — `Client` only exposes spec
-  verbs, so vendor methods go through the underlying `ClientSession`.
-  `send_request` accepts any `types.Request` subclass.
+- `client.py` `client.request(SEARCH, ...)` — the `Method` holds the name and the
+  params and result types, so the result is a validated `SearchResult`.
 
 ## Caveats
 
 - The TypeScript SDK's equivalent example also shows a custom server→client
-  **notification** (`acme/searchProgress`). The Python client can observe
-  vendor notifications via `NotificationBinding` (see
-  `docs/advanced/extensions.md`). That half is omitted here because the
-  lowlevel server has no surface for emitting vendor notifications yet.
+  **notification** (`acme/searchProgress`). That half is omitted here; see
+  "Sending notifications" in `docs/advanced/extensions.md`.
 
 ## Spec
 

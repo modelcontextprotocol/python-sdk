@@ -144,6 +144,31 @@ async def test_json_post_answers_500_when_session_terminates_mid_request() -> No
 
 
 @pytest.mark.anyio
+async def test_notification_still_unread_when_session_terminates_is_answered_once() -> None:
+    """A notification left waiting on a busy session keeps its 202 when that session ends (SDK-defined).
+
+    Drives the transport with no server attached, so that nothing reads the notification.
+    """
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid")
+    post = _AsgiPost(
+        b'{"jsonrpc":"2.0","method":"notifications/initialized"}',
+        [
+            (b"accept", b"application/json, text/event-stream"),
+            (b"content-type", b"application/json"),
+            (b"mcp-session-id", b"sid"),
+        ],
+    )
+
+    with anyio.fail_after(5):
+        async with transport.connect(), anyio.create_task_group() as tg:
+            tg.start_soon(transport.handle_request, post.scope, post.receive, post.send)
+            await anyio.wait_all_tasks_blocked()
+            await transport.terminate()
+
+    assert [message["status"] for message in post.sent if message["type"] == "http.response.start"] == [202]
+
+
+@pytest.mark.anyio
 async def test_terminated_transport_answers_404() -> None:
     """A request that still reaches a transport after its session was terminated is answered 404."""
     transport = StreamableHTTPServerTransport(mcp_session_id="sid")

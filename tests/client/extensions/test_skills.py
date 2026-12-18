@@ -3,10 +3,11 @@
 import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
-from mcp_types import INVALID_PARAMS, Resource
+from mcp_types import INVALID_PARAMS, ErrorData, Resource
+from pydantic import ValidationError
 
 from mcp.client.client import Client
 from mcp.client.extensions.skills import Skills as ClientSkills
@@ -20,6 +21,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.skills import (
     EXTENSION_ID,
     METHOD_GET,
+    METHOD_READ_DIRECTORY,
     GetSkillParams,
     GetSkillResult,
     ListSkillsParams,
@@ -372,3 +374,108 @@ async def test_list_skills_threads_request_meta_onto_every_page() -> None:
     # reaching the server on both the first page and the cursor-following second one.
     assert len(seen_meta) == 2
     assert all(m is not None and m.get("progress_token") == "t" for m in seen_meta)
+
+
+@pytest.mark.parametrize(
+    ("template", "reason"),
+    [
+        ("skill://acme/../{}", "contains a traversal segment"),
+        ("skill://acme/%2e%2E/{}", "contains a traversal segment"),
+        ("skill://acme/..%5Cprivate/{}", "contains a traversal segment"),
+        ("skill://../{}", "contains a traversal segment"),
+        ("skill://user@..:80/{}", "contains a traversal segment"),
+        ("skill://acme//etc/{}", "contains an empty segment"),
+        ("skill://%2Fetc/{}", "contains an empty segment"),
+        ("skill://acme/{}%2F", "contains an empty segment"),
+        ("skill://acme/{}\n", "is not a valid absolute resource URI"),
+        (" skill://acme/{}", "is not a valid absolute resource URI"),
+        ("skill://acme/{}?", "is not a valid absolute resource URI"),
+        ("skill://acme/{}#", "is not a valid absolute resource URI"),
+    ],
+)
+async def test_server_refuses_a_malformed_uri_before_any_handler_runs(template: str, reason: str) -> None:
+    """SDK-defined: `skills/get` and `resources/directory/read` both answer Invalid params."""
+    skill_uri = template.format("pdf/SKILL.md")
+    directory_uri = template.format("pdf")
+
+    async def unreachable(ctx: ServerRequestContext, params: object) -> NoReturn:
+        raise NotImplementedError
+
+    extension = Skills(list_skills=unreachable, get_skill=unreachable, read_directory=unreachable)
+
+    async with _skills(MCPServer("catalog", extensions=[extension])) as skills:
+        with pytest.raises(MCPError) as get:
+            await skills.get_skill(skill_uri)
+        with pytest.raises(MCPError) as read:
+            await skills.read_directory(directory_uri)
+
+    assert get.value.error == ErrorData(code=INVALID_PARAMS, message=f"skill URI {skill_uri!r} {reason}")
+    assert read.value.error == ErrorData(code=INVALID_PARAMS, message=f"directory URI {directory_uri!r} {reason}")
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("%2e", "contains a traversal segment"),
+        ("%2e%2e", "contains a traversal segment"),
+        ("..%2Fsecret.md", "contains a traversal segment"),
+        (r"..\secret.md", "contains a traversal segment"),
+        ("%2Fetc%2Fpasswd", "contains an empty segment"),
+        ("notes%2F", "contains an empty segment"),
+        ("notes.md?", "is not a valid absolute resource URI"),
+        ("notes.md#", "is not a valid absolute resource URI"),
+    ],
+)
+async def test_client_refuses_a_malformed_file_uri_in_a_manifest_or_directory(name: str, reason: str) -> None:
+    """SEP-2640: a listed file lies within its skill or directory. The server extension is
+    hand-written because the SDK's own would refuse to send these results."""
+    root = "skill://git-workflow"
+    uri = f"{root}/{name}"
+
+    async def get_skill(ctx: ServerRequestContext, params: GetSkillParams) -> dict[str, Any]:
+        assert params.uri == _SKILL_URI
+        skill = _skill().model_dump(exclude_none=True)
+        skill["resources"].append({"uri": uri, "digest": _SKILL_DIGEST, "size": 1})
+        return {"skill": skill}
+
+    async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+        assert params.uri == root
+        return ReadDirectoryResult(resources=[Resource(uri=uri, name=name)])
+
+    class UncheckedSkills(Extension):
+        identifier = EXTENSION_ID
+
+        def settings(self) -> dict[str, Any]:
+            return {"directoryRead": True}
+
+        def methods(self) -> list[MethodBinding]:
+            return [
+                MethodBinding(METHOD_GET, GetSkillParams, get_skill),
+                MethodBinding(METHOD_READ_DIRECTORY, ReadDirectoryParams, read_directory),
+            ]
+
+    async with _skills(MCPServer("catalog", extensions=[UncheckedSkills()])) as skills:
+        with pytest.raises(ValidationError) as get:
+            await skills.get_skill(_SKILL_URI)
+        with pytest.raises(ValueError) as read:
+            await skills.read_directory(root)
+
+    # Pydantic wraps the SDK's message in its own text.
+    assert f"resource URI {uri!r} {reason}" in str(get.value)
+    assert str(read.value) == f"directory {root!r} child {uri!r} {reason}"
+
+
+@pytest.mark.parametrize("root", ["skill://pdf", "file:///skills/pdf", "file:///C:/skills/pdf"])
+async def test_file_names_that_only_resemble_a_malformed_uri_reach_the_client(root: str) -> None:
+    """SDK-defined: only whole segments count, decoded once, and an empty authority is not an empty segment."""
+    names = [".hidden", "...", "v1..2.md", "why%3F.md", "a%5Cb.md", "%252e%252e"]
+    files = [Resource(uri=f"{root}/{name}", name=name) for name in names]
+
+    async def read_directory(ctx: ServerRequestContext, params: ReadDirectoryParams) -> ReadDirectoryResult:
+        assert params.uri == root
+        return ReadDirectoryResult(resources=files)
+
+    extension = Skills(list_skills=_paginated_list_handler(), get_skill=_get_skill, read_directory=read_directory)
+
+    async with _skills(MCPServer("catalog", extensions=[extension])) as skills:
+        assert await skills.read_directory(root) == files

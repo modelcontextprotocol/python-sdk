@@ -31,7 +31,7 @@ From those type hints the SDK generates a JSON Schema and sends it to the client
 }
 ```
 
-Both arguments are in `required` because neither has a default. You'll fix that in a moment. There are no `title` keys: the ones Pydantic would derive from the class and field names only repeat them. A title you set yourself with `Field(title=...)` is kept.
+Both arguments are in `required` because neither has a default. You'll fix that in a moment. There are no `title` keys: the SDK removes the titles Pydantic generates, because they only repeat the class and field names. A title you set yourself with `Field(title=...)` is kept.
 
 There is no `$schema` key either: MCP treats a schema without one as **JSON Schema 2020-12**, which is what Pydantic generates, so there is nothing to choose until you write schemas by hand on the **[low-level Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)**.
 
@@ -118,6 +118,18 @@ Three new things, all on the parameters:
     If you've used FastAPI or Pydantic, you already know all of this. It's the same `Field`,
     the same `Annotated`, the same validation. There is nothing MCP-specific to learn here.
 
+### Renaming an argument
+
+Sometimes the name you want for an argument isn't one Python allows, like `from`. Give the parameter an `alias`:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+The schema says `from`, the model sends `from`, and your function receives it as `from_`.
+
+If you wrap the function in a decorator that forwards `**kwargs`, write `Field(validation_alias="from")` instead. With `alias`, the decorator is handed `from`, which your function can't take.
+
 ## A model as a parameter
 
 When a tool takes more than a couple of arguments, group them into a Pydantic model:
@@ -160,6 +172,22 @@ A well-behaved client uses them to decide things like *"do I need to ask the use
     `name=` and `description=` are also accepted by `@mcp.tool()` if you don't want to derive them
     from the function name and docstring. Most of the time you do.
 
+## Server instructions
+
+A docstring describes one tool. To tell the model how your tools work **together**, give the server `instructions`:
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+The client receives that string when it connects, as `client.instructions`. The **host** (the application the user is talking to) can then give it to the model, usually in the system prompt.
+
+Use `instructions` for guidance that involves several tools: which to call first, when to pick one over another, a limit they all share. Keep it short, and don't repeat your docstrings.
+
+!!! warning
+    Instructions are advice. A host can leave them out, a model can ignore them, and nothing stops
+    a client from calling `reserve_book` first. To enforce a rule, check it in the tool.
+
 ## Recap
 
 * `@mcp.tool()` on a function makes it a tool. Name from the function, description from the docstring.
@@ -168,5 +196,6 @@ A well-behaved client uses them to decide things like *"do I need to ask the use
 * A Pydantic model parameter is how you take a structured "body".
 * Bad arguments are rejected for you, with an error the model can read and recover from.
 * `async def` for I/O, plain `def` for everything else.
+* `instructions=` on the server tells the model how your tools work together.
 
 **[Structured Output](structured-output.md)** is what happens to the value you `return`.

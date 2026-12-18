@@ -764,6 +764,27 @@ def test_match_decodes_percent_encoding():
     assert t.match("file://docs/hello%20world.txt") == {"name": "hello world.txt"}
 
 
+@pytest.mark.parametrize(
+    ("template", "uri", "expected"),
+    [
+        ("docs://café/{name}", "docs://caf%C3%A9/menu", {"name": "menu"}),
+        ("docs://café/{+path}/résumé", "docs://caf%C3%A9/a/b/r%C3%A9sum%C3%A9", {"path": "a/b"}),
+        ("docs://café{?q}", "docs://caf%C3%A9?q=tea", {"q": "tea"}),
+        # Escapes already in the literal are not encoded twice, and values are decoded once.
+        ("file:///my%20café/{name}", "file:///my%20caf%C3%A9/%2520", {"name": "%20"}),
+    ],
+)
+def test_match_accepts_percent_encoded_literals(template: str, uri: str, expected: dict[str, str]):
+    """RFC 6570 §3.1 has expansion percent-encode these literals, so a conforming client sends this form."""
+    assert UriTemplate.parse(template).match(uri) == expected
+
+
+def test_match_prefers_literals_as_written():
+    """SDK-defined: when both spellings of a literal appear, the encoded one belongs to a value."""
+    t = UriTemplate.parse("people:{first} {last}")
+    assert t.match("people:Vincent van%20Gogh") == {"first": "Vincent", "last": "van Gogh"}
+
+
 def test_match_escapes_template_literals():
     # Regression: previous impl didn't escape . in literals, making it
     # a regex wildcard. "fileXtxt" should NOT match "file.txt/{id}".

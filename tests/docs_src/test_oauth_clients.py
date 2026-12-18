@@ -2,18 +2,23 @@
 
 import inspect
 
+import anyio
 import httpx2
 import pytest
 from pydantic import AnyUrl, ValidationError
 
-from docs_src.oauth_clients import tutorial001, tutorial002
+from docs_src.oauth_clients import tutorial001, tutorial002, tutorial003, tutorial004
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, OAuthRegistrationError, OAuthTokenError, TokenStorage
 from mcp.client.auth.extensions.client_credentials import (
     ClientCredentialsOAuthProvider,
     PrivateKeyJWTOAuthProvider,
     static_assertion_provider,
 )
+from mcp.server import Server
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+from tests.interaction._connect import BASE_URL
+from tests.interaction.auth._harness import HeadlessOAuth, connect_with_oauth
+from tests.interaction.auth._provider import InMemoryAuthorizationServerProvider
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")]
@@ -64,6 +69,13 @@ async def test_the_redirect_handler_receives_the_authorization_url(capsys: pytes
     assert capsys.readouterr().out == "Visit: https://auth.example.com/authorize?client_id=abc\n"
 
 
+async def test_read_only_keeps_the_read_scopes_and_offline_access() -> None:
+    """tutorial003: the page's example. `tests/interaction/auth/test_scopes.py` proves what the provider does next."""
+    advertised = ["books:read", "books:write", "billing:admin"]
+    assert await tutorial003.read_only(advertised) == ["books:read"]
+    assert await tutorial003.read_only([*advertised, "offline_access"]) == ["books:read", "offline_access"]
+
+
 async def test_client_credentials_provider_has_no_human_in_the_loop() -> None:
     """tutorial002: `ClientCredentialsOAuthProvider` is the same `httpx2.Auth`, minus the handlers."""
     assert isinstance(tutorial002.oauth, OAuthClientProvider)
@@ -78,7 +90,6 @@ async def test_client_credentials_provider_builds_its_own_metadata() -> None:
     assert metadata.grant_types == ["client_credentials"]
     assert metadata.token_endpoint_auth_method == "client_secret_basic"
     assert metadata.redirect_uris is None
-    assert metadata.scope == "user"
 
 
 @pytest.mark.parametrize("provider_class", [ClientCredentialsOAuthProvider, PrivateKeyJWTOAuthProvider])
@@ -89,12 +100,13 @@ async def test_issuer_is_an_optional_keyword_on_both_machine_to_machine_provider
     assert issuer.default is None
 
 
-async def test_the_two_remaining_keyword_arguments_have_defaults() -> None:
-    """The page names `client_metadata_url` and `validate_resource_url` as the remainder."""
+async def test_the_remaining_keyword_arguments_have_defaults() -> None:
+    """The page says everything tutorial001 leaves out is optional."""
     parameters = inspect.signature(OAuthClientProvider.__init__).parameters
     supplied = ["server_url", "client_metadata", "storage", "redirect_handler", "callback_handler"]
-    remainder = ["client_metadata_url", "validate_resource_url"]
-    assert list(parameters) == ["self", *supplied, *remainder]
+    positional = [name for name, parameter in parameters.items() if parameter.kind is not parameter.KEYWORD_ONLY]
+    assert positional == ["self", *supplied, "client_metadata_url", "validate_resource_url"]
+    remainder = parameters.keys() - {"self", *supplied}
     assert all(parameters[name].default is not inspect.Parameter.empty for name in remainder)
 
 
@@ -110,6 +122,25 @@ async def test_the_one_more_provider_is_private_key_jwt() -> None:
     assert isinstance(provider, OAuthClientProvider)
     assert isinstance(provider, httpx2.Auth)
     assert provider.context.client_metadata.token_endpoint_auth_method == "private_key_jwt"
+
+
+async def test_the_redirect_says_which_shop_signed_in() -> None:
+    """tutorial004: the shop comes back in `state`, and the sign-in completes."""
+    provider = InMemoryAuthorizationServerProvider()
+    shop_id = "corner-books"
+    storage = tutorial001.InMemoryTokenStorage()
+    browser = HeadlessOAuth()
+    auth = tutorial004.provider_for(
+        shop_id, f"{BASE_URL}/mcp", storage, browser.redirect_handler, browser.callback_handler
+    )
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(Server("Bookshop"), provider=provider, auth=auth, headless=browser):
+            redirect = await browser.callback_handler()
+
+    assert redirect.state is not None
+    assert redirect.state.startswith(f"{shop_id}.")
+    assert storage.tokens is not None
 
 
 async def test_every_oauth_error_is_an_oauth_flow_error() -> None:

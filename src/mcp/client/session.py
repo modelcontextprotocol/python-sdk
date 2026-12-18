@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache, reduce
+from functools import cache, partial, reduce
 from operator import or_
 from types import TracebackType, UnionType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Protocol, Self, TypeAlias, cast, get_args, overload
@@ -19,6 +19,7 @@ from mcp_types import (
     CLIENT_INFO_META_KEY,
     CONNECTION_CLOSED,
     INTERNAL_ERROR,
+    INVALID_PARAMS,
     LOG_LEVEL_META_KEY,
     METHOD_NOT_FOUND,
     PROTOCOL_VERSION_META_KEY,
@@ -38,12 +39,15 @@ from mcp_types.version import (
 from pydantic import BaseModel, Discriminator, Tag, TypeAdapter, ValidationError
 from typing_extensions import TypeVar, deprecated
 
+from mcp.client._middleware import ClientMiddleware, NotificationFilter, with_trace_context
 from mcp.client._transport import ReadStream, WriteStream
 from mcp.client.extension import NotificationBinding, ResultClaim, UnexpectedClaimedResult
 from mcp.client.subscriptions import ListenRoute
 from mcp.shared._compat import resync_tracer
+from mcp.shared._middleware import SupportsNotifyFilter, dump_payload, run_filters, send_through
+from mcp.shared._otel import send_span
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, ProgressFnT, as_request_id
-from mcp.shared.exceptions import MCPDeprecationWarning, MCPError
+from mcp.shared.exceptions import ConnectionClosedError, MCPDeprecationWarning, MCPError
 from mcp.shared.inbound import (
     MCP_METHOD_HEADER,
     MCP_NAME_HEADER,
@@ -63,6 +67,8 @@ if TYPE_CHECKING:
     # `jsonschema` is imported lazily inside `validate_tool_result`: pulling it (and its
     # `attrs`/`referencing` tree) in at module scope costs every client that never validates.
     from jsonschema.protocols import Validator
+
+    from mcp._method import Method
 
 DEFAULT_CLIENT_INFO = types.Implementation(name="mcp", version="0.1.0")
 DISCOVER_TIMEOUT_SECONDS = 10.0
@@ -154,7 +160,6 @@ def _make_modern_stamp(
     protocol_version: str,
     client_info: dict[str, Any],
     capabilities: dict[str, Any],
-    resolve_param_headers: Callable[[str, Mapping[str, Any]], dict[str, str]],
     *,
     log_level: types.LoggingLevel | None = None,
 ) -> Callable[[dict[str, Any], CallOptions], None]:
@@ -182,16 +187,12 @@ def _make_modern_stamp(
         headers = opts.setdefault("headers", {})
         headers[MCP_PROTOCOL_VERSION_HEADER] = protocol_version
         headers[MCP_METHOD_HEADER] = data["method"]
-        name_key = NAME_BEARING_METHODS.get(data["method"])
-        if name_key is not None and isinstance(name := params.get(name_key), str):
-            headers[MCP_NAME_HEADER] = encode_header_value(name)
-        if data["method"] == "tools/call" and isinstance(name := params.get("name"), str):
-            headers.update(resolve_param_headers(name, params.get("arguments") or {}))
 
     return stamp
 
 
 ReceiveResultT = TypeVar("ReceiveResultT", bound=BaseModel)
+_ParamsT = TypeVar("_ParamsT", bound=BaseModel)
 
 
 @dataclass(kw_only=True)
@@ -385,6 +386,13 @@ def _input_required_unexpected(method: str) -> RuntimeError:
     )
 
 
+def _declares_elicitation_mode(capability: types.ElicitationCapability, mode: Literal["form", "url"]) -> bool:
+    if mode == "url":
+        return capability.url is not None
+    # A bare `{}` predates modes, so the spec reads it as form only.
+    return capability.form is not None or capability.url is None
+
+
 class ClientSession:
     """Client half of an MCP connection, running on a `Dispatcher`.
 
@@ -399,6 +407,7 @@ class ClientSession:
 
     Extension `result_claims` fold into tools/call parsing at `adopt()`;
     `notification_bindings` observe vendor notifications via bounded FIFOs.
+    `middleware` takes the same entries as `Client.middleware`.
     """
 
     def __init__(
@@ -415,9 +424,12 @@ class ClientSession:
         *,
         log_level: types.LoggingLevel | None = None,
         sampling_capabilities: types.SamplingCapability | None = None,
+        elicitation_capabilities: types.ElicitationCapability | None = None,
         extensions: dict[str, dict[str, Any]] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
         notification_bindings: Sequence[NotificationBinding[Any]] | None = None,
+        middleware: Sequence[ClientMiddleware] | None = None,
+        validate_tool_results: bool = True,
         dispatcher: Dispatcher[Any] | None = None,
     ) -> None:
         self._session_read_timeout_seconds = read_timeout_seconds
@@ -433,10 +445,12 @@ class ClientSession:
             str, tuple[MemoryObjectSendStream[BaseModel], MemoryObjectReceiveStream[BaseModel]]
         ] = {}
         self._elicitation_callback = elicitation_callback or _default_elicitation_callback
+        self._elicitation_capabilities = elicitation_capabilities if elicitation_callback else None
         self._list_roots_callback = list_roots_callback or _default_list_roots_callback
         self._logging_callback = logging_callback or _default_logging_callback
         self._log_level: types.LoggingLevel | None = log_level
         self._message_handler = message_handler or _default_message_handler
+        self._validate_tool_results = validate_tool_results
         self._tool_output_schemas: dict[str, dict[str, Any] | None] = {}
         # Compiled output-schema validators, derived from `_tool_output_schemas` and owned by
         # `_absorb_tool_listing`, which evicts a tool's entry whenever its schema changes.
@@ -469,6 +483,14 @@ class ClientSession:
             self._dispatcher = JSONRPCDispatcher(
                 read_stream, write_stream, on_stream_exception=self._on_stream_exception
             )
+        if isinstance(self._dispatcher, JSONRPCDispatcher):
+            # A raising callback is documented to answer with code 0 and the exception's text.
+            self._dispatcher._send_exception_text = True  # pyright: ignore[reportPrivateUsage]
+        self._layers = [(entry, self) for entry in middleware or () if not isinstance(entry, NotificationFilter)]
+        if filters := [entry.fn for entry in middleware or () if isinstance(entry, NotificationFilter)]:
+            if not isinstance(self._dispatcher, SupportsNotifyFilter):
+                raise TypeError("NotificationFilter is not supported on a custom dispatcher")
+            self._dispatcher.notify_filter = partial(run_filters, filters, self)
 
     async def __aenter__(self) -> Self:
         self._task_group = anyio.create_task_group()
@@ -548,32 +570,71 @@ class ClientSession:
         """Send a request and wait for its typed result.
 
         Args:
+            request: The request to send.
+            result_type: The model class or `TypeAdapter` the result is validated against.
+            request_read_timeout_seconds: How long to wait for the result. Defaults to the
+                session's `read_timeout_seconds`.
             metadata: Streamable HTTP resumption hints.
+            progress_callback: Called with each progress notification the server sends
+                for this request.
 
         Raises:
-            MCPError: Error response, read timeout, or connection closed.
+            MCPError: Error response. Also the base class of the next three.
+            RequestTimeoutError: The read timeout elapsed.
+            ConnectionClosedError: The transport or this request's connection closed or failed
+                before the response arrived.
+            SessionNotFoundError: The Streamable HTTP server no longer has this session.
             RuntimeError: Called before entering the context manager.
             ValueError: The request declares `name_param` but its params carry no string name.
             pydantic.ValidationError: The server returned a result that does not
                 conform to the negotiated protocol version.
         """
         data = request.model_dump(by_alias=True, mode="json", exclude_none=True)
+        raw = await self._request_raw(
+            data, type(request).name_param, request_read_timeout_seconds, progress_callback, metadata
+        )
+        if isinstance(result_type, TypeAdapter):
+            return result_type.validate_python(raw, by_name=False)
+        return result_type.model_validate(raw, by_name=False)
+
+    async def request(
+        self,
+        method: Method[_ParamsT, ReceiveResultT],
+        params: _ParamsT,
+        *,
+        read_timeout_seconds: float | None = None,
+        progress_callback: ProgressFnT | None = None,
+    ) -> ReceiveResultT:
+        """Send a custom request and return its validated result.
+
+        The arguments are the same as for `Client.request`.
+        This does not call `send_request`. To see every message, use `middleware`.
+
+        Raises:
+            MCPError: The server responded with an error, the request timed out, or the connection closed.
+            RuntimeError: The server returned an `InputRequiredResult`, which a custom method cannot use.
+            pydantic.ValidationError: The result does not match `method.result_type`.
+        """
+        if method.result_type is None:
+            raise TypeError(f"{method.name!r} has no result_type, so it is a notification; send it with notify()")
+        data = {"method": method.name, "params": dump_payload(params)}
+        raw = await self._request_raw(data, method.name_param, read_timeout_seconds, progress_callback)
+        if _methods.is_input_required(raw):
+            raise RuntimeError(f"Server returned an InputRequiredResult for the custom method {method.name!r}")
+        return method.result_type.model_validate(raw, by_name=False)
+
+    async def _request_raw(
+        self,
+        data: dict[str, Any],
+        name_param: str | None,
+        read_timeout_seconds: float | None,
+        progress_callback: ProgressFnT | None,
+        metadata: ClientMessageMetadata | None = None,
+    ) -> dict[str, Any]:
         method: str = data["method"]
         opts: CallOptions = {}
         self._stamp(data, opts)
-        # The stamp runs first, so its NAME_BEARING_METHODS rows win; a missing name fails loud.
-        headers = opts.setdefault("headers", {})
-        if (key := type(request).name_param) is not None and MCP_NAME_HEADER not in headers:
-            params_data: dict[str, Any] = data.get("params") or {}
-            name = params_data.get(key)
-            if not isinstance(name, str):
-                raise ValueError(f"{method} requires params[{key!r}] for Mcp-Name")
-            headers[MCP_NAME_HEADER] = encode_header_value(name)
-        timeout = (
-            request_read_timeout_seconds
-            if request_read_timeout_seconds is not None
-            else self._session_read_timeout_seconds
-        )
+        timeout = read_timeout_seconds if read_timeout_seconds is not None else self._session_read_timeout_seconds
         if timeout is not None:
             opts["timeout"] = timeout
         if progress_callback is not None:
@@ -583,7 +644,12 @@ class ClientSession:
                 opts["resumption_token"] = metadata.resumption_token
             if metadata.on_resumption_token_update is not None:
                 opts["on_resumption_token"] = metadata.on_resumption_token_update
-        raw = await self._dispatcher.send_raw_request(method, data.get("params"), opts)
+
+        async def write(method: str, params: Mapping[str, Any] | None, opts: CallOptions) -> dict[str, Any]:
+            headers = opts.get("headers", {}) | self._headers_for_params(data, params or {}, name_param)
+            return await self._dispatcher.send_raw_request(method, params, {**opts, "headers": headers})
+
+        raw = await self._run_middleware(method, data.get("params"), opts, write)
         _clamp_inbound_ttl(raw)
         # Literal fallback covers pre-handshake and stateless; matches runner.py.
         version = self._negotiated_version or "2025-11-25"
@@ -596,9 +662,42 @@ class ClientSession:
         # result type would otherwise apply that revision's constraints to them.
         if not (foreign := _later_revision_fields(method, version)).isdisjoint(raw):
             raw = {key: value for key, value in raw.items() if key not in foreign}
-        if isinstance(result_type, TypeAdapter):
-            return result_type.validate_python(raw, by_name=False)
-        return result_type.model_validate(raw, by_name=False)
+        return raw
+
+    async def _run_middleware(
+        self,
+        method: str,
+        params: Mapping[str, Any] | None,
+        opts: CallOptions,
+        write: Callable[[str, Mapping[str, Any] | None, CallOptions], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        """Pass a request through the middleware, then call `write` with the final params."""
+        if not self._layers or not isinstance(self._dispatcher, JSONRPCDispatcher):
+            return await send_through(self._layers, method, params, lambda final: write(method, final, opts))
+        # Open the dispatcher's span early, so that middleware runs inside it.
+        with send_span(method, params or {}) as span:
+            layers = with_trace_context(span, self._layers)
+            opts = {**opts, "_span": span}
+            return await send_through(layers, method, params, lambda final: write(method, final, opts))
+
+    def _headers_for_params(
+        self, request: Mapping[str, Any], params: Mapping[str, Any], name_param: str | None
+    ) -> dict[str, str]:
+        """Return the `Mcp-Name` and `Mcp-Param-*` headers for `request`, from its `params` after middleware."""
+        method: str = request["method"]
+        core_key = NAME_BEARING_METHODS.get(method) if self._negotiated_version in MODERN_PROTOCOL_VERSIONS else None
+        if core_key is not None and isinstance(name := params.get(core_key), str):
+            headers = {MCP_NAME_HEADER: encode_header_value(name)}
+            if method == "tools/call":
+                # If middleware renames tools, the session knows this tool only by the name the caller used.
+                listed_name = name if name in self._x_mcp_header_maps else request["params"].get("name")
+                headers |= self._resolve_param_headers(listed_name, params.get("arguments") or {})
+            return headers
+        if name_param is None:
+            return {}
+        if not isinstance(name := params.get(name_param), str):
+            raise ValueError(f"{method} requires params[{name_param!r}] for Mcp-Name")
+        return {MCP_NAME_HEADER: encode_header_value(name)}
 
     async def send_notification(self, notification: types.ClientNotification) -> None:
         """Send a one-way notification. Usable before entering the context manager.
@@ -606,10 +705,22 @@ class ClientSession:
         Fire-and-forget: after the connection has closed, the notification is
         dropped with a debug log instead of raising.
         """
-        data = notification.model_dump(by_alias=True, mode="json", exclude_none=True)
+        await self._notify_raw(notification.model_dump(by_alias=True, mode="json", exclude_none=True))
+
+    async def notify(self, method: Method[_ParamsT, None], params: _ParamsT) -> None:
+        """Send a custom notification to the server."""
+        if method.result_type is not None:
+            raise TypeError(f"{method.name!r} is a request, not a notification")
+        await self._notify_raw({"method": method.name, "params": dump_payload(params)})
+
+    async def _notify_raw(self, data: dict[str, Any]) -> None:
         opts: CallOptions = {}
         self._stamp(data, opts)
-        await self._dispatcher.notify(data["method"], data.get("params"), opts)
+
+        async def write(params: Mapping[str, Any] | None) -> None:
+            await self._dispatcher.notify(data["method"], params, opts)
+
+        await send_through(self._layers, data["method"], data.get("params"), write, is_notification=True)
 
     def _build_capabilities(self, version: str) -> types.ClientCapabilities:
         """Build the capability ad for a wire speaking `version`.
@@ -631,8 +742,11 @@ class ClientSession:
             if self._sampling_callback is not _default_sampling_callback
             else None
         )
+        all_modes = types.ElicitationCapability(
+            form=types.FormElicitationCapability(), url=types.UrlElicitationCapability()
+        )
         elicitation = (
-            types.ElicitationCapability(form=types.FormElicitationCapability(), url=types.UrlElicitationCapability())
+            (self._elicitation_capabilities or all_modes)
             if self._elicitation_callback is not _default_elicitation_callback
             else None
         )
@@ -693,9 +807,7 @@ class ClientSession:
             version = mutual[-1]
             client_info = self._client_info.model_dump(by_alias=True, mode="json", exclude_none=True)
             capabilities = self._build_capabilities(version).model_dump(by_alias=True, mode="json", exclude_none=True)
-            self._stamp = _make_modern_stamp(
-                version, client_info, capabilities, self._resolve_param_headers, log_level=self._log_level
-            )
+            self._stamp = _make_modern_stamp(version, client_info, capabilities, log_level=self._log_level)
             self._discover_result = result
             self._discover_server_info = _parse_server_info_stamp(result)
             self._initialize_result = None
@@ -749,7 +861,7 @@ class ClientSession:
             "cancel_on_abandon": False,
             "headers": {MCP_PROTOCOL_VERSION_HEADER: version, MCP_METHOD_HEADER: data["method"]},
         }
-        raw = await self._dispatcher.send_raw_request(data["method"], data.get("params"), opts)
+        raw = await self._run_middleware(data["method"], data.get("params"), opts, self._dispatcher.send_raw_request)
         # Un-floored, a negative ttl fails the mode='auto' probe's validation and silently downgrades the handshake.
         _clamp_inbound_ttl(raw)
         return raw
@@ -942,8 +1054,10 @@ class ClientSession:
         """Send a resources/read request.
 
         Args:
+            uri: The URI of the resource to read.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When `False` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when `True`, it is returned
                 so the caller can resolve the requests and retry.
@@ -1069,9 +1183,19 @@ class ClientSession:
         The annotations are read from the tool's last `list_tools` entry, so list
         the tool before calling it to enable header emission.
 
+        A successful result is checked with `validate_tool_result`, unless the session
+        was created with `validate_tool_results=False`.
+
         Args:
+            name: The name of the tool to call.
+            arguments: Arguments to pass to the tool.
+            read_timeout_seconds: How long to wait for the result. Defaults to the
+                session's `read_timeout_seconds`.
+            progress_callback: Called with each progress notification the server sends
+                for this call.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When ``False`` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when ``True``, it is returned
                 so the caller can resolve the requests and retry.
@@ -1098,7 +1222,7 @@ class ClientSession:
             progress_callback=progress_callback,
         )
 
-        if isinstance(result, types.CallToolResult) and not result.is_error:
+        if self._validate_tool_results and isinstance(result, types.CallToolResult) and not result.is_error:
             await self.validate_tool_result(name, result)
 
         # The input_required arm stays first; a claimed shape is terminal for the multi-round-trip driver.
@@ -1176,7 +1300,7 @@ class ClientSession:
         try:
             validator_cls.check_schema(output_schema)
         except SchemaError as e:
-            raise RuntimeError(f"Invalid schema for tool {name}: {e}")
+            raise RuntimeError(f"Invalid schema for tool {name}: {e}") from e
         # An explicit empty registry: `$ref`s resolve within the schema document and the bundled metaschemas.
         validator = validator_cls(output_schema, registry=Registry())
         self._tool_output_validators[name] = validator
@@ -1227,8 +1351,11 @@ class ClientSession:
         """Send a prompts/get request.
 
         Args:
+            name: The name of the prompt.
+            arguments: Arguments to pass to the prompt.
             input_responses: Responses to a prior `InputRequiredResult.input_requests`.
             request_state: Opaque state echoed from a prior `InputRequiredResult`.
+            meta: Additional metadata for the request.
             allow_input_required: When `False` (default), an `InputRequiredResult`
                 from the server raises `RuntimeError`; when `True`, it is returned
                 so the caller can resolve the requests and retry.
@@ -1377,12 +1504,16 @@ class ClientSession:
         2026-07-28 multi-round-trip driver, which dispatches the embedded
         `InputRequiredResult.input_requests` through the same callbacks.
 
-        Returns the callback's `InputResponse`, or `ErrorData` when the callback declines.
+        Returns the callback's `InputResponse`, or `ErrorData` when the callback declines
+        or the request uses an elicitation mode this client did not declare.
         """
         match request:
             case types.CreateMessageRequest(params=p):
                 return await self._sampling_callback(ctx, p)
             case types.ElicitRequest(params=p):
+                capability = self._elicitation_capabilities
+                if capability is not None and not _declares_elicitation_mode(capability, p.mode):
+                    return types.ErrorData(code=INVALID_PARAMS, message=f"Elicitation mode {p.mode!r} not supported")
                 return await self._elicitation_callback(ctx, p)
             case types.ListRootsRequest():  # pragma: no branch
                 return await self._list_roots_callback(ctx)
@@ -1399,7 +1530,7 @@ class ClientSession:
 
     def _settle_listen_routes_closed(self) -> None:
         """Settle all open listen routes as lost on session exit; cancelled driver tasks cannot."""
-        closed = MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+        closed = ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
         for route in self._listen_routes.values():
             route.settle("lost", error=closed)
         self._listen_routes.clear()

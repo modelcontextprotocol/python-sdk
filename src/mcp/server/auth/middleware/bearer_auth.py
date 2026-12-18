@@ -5,6 +5,7 @@ from typing import Any, TypedDict
 
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.authentication import AuthCredentials, AuthenticationBackend, SimpleUser
+from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 
@@ -41,6 +42,13 @@ def authorization_context(user: AuthenticatedUser) -> AuthorizationContext:
     return AuthorizationContext(client_id=client_id, issuer=issuer, subject=subject)
 
 
+def _bearer_token(headers: Headers) -> str | None:
+    auth_header = next((headers.get(key) for key in headers if key.lower() == "authorization"), None)
+    if not auth_header or not auth_header.lower().startswith("bearer "):
+        return None
+    return auth_header[7:]  # Remove "Bearer " prefix
+
+
 class BearerAuthBackend(AuthenticationBackend):
     """Authentication backend that validates Bearer tokens using a TokenVerifier.
 
@@ -53,14 +61,9 @@ class BearerAuthBackend(AuthenticationBackend):
         self.resource_server_url = resource_server_url
 
     async def authenticate(self, conn: HTTPConnection):
-        auth_header = next(
-            (conn.headers.get(key) for key in conn.headers if key.lower() == "authorization"),
-            None,
-        )
-        if not auth_header or not auth_header.lower().startswith("bearer "):
+        token = _bearer_token(conn.headers)
+        if token is None:
             return None
-
-        token = auth_header[7:]  # Remove "Bearer " prefix
 
         # Validate the token with the verifier
         auth_info = await self.token_verifier.verify_token(token)
@@ -100,6 +103,8 @@ class RequireAuthMiddleware:
         app: Any,
         required_scopes: list[str],
         resource_metadata_url: AnyHttpUrl | None = None,
+        *,
+        scopes_supported: list[str] | None = None,
     ):
         """Initialize the middleware.
 
@@ -107,17 +112,23 @@ class RequireAuthMiddleware:
             app: ASGI application
             required_scopes: List of scopes that the token must have
             resource_metadata_url: Optional protected resource metadata URL for WWW-Authenticate header
+            scopes_supported: Scopes that the WWW-Authenticate header tells clients to request.
+                With `None`, the header lists `required_scopes` on a 403 and no scopes on a 401.
         """
         self.app = app
         self.required_scopes = required_scopes
         self.resource_metadata_url = resource_metadata_url
+        self.scopes_supported = scopes_supported
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         auth_user = scope.get("user")
         if not isinstance(auth_user, AuthenticatedUser):
-            await self._send_auth_error(
-                send, status_code=401, error="invalid_token", description="Authentication required"
-            )
+            error, description = "invalid_token", "Authentication required"
+            if _bearer_token(Headers(raw=list(scope.get("headers", [])))) is None:
+                # RFC 6750 §3.1: the challenge reports no error when no token was sent.
+                await self._send_challenge(send, 401, error, description, error_in_header=False)
+            else:
+                await self._send_auth_error(send, status_code=401, error=error, description=description)
             return
 
         auth_credentials = scope.get("auth")
@@ -133,11 +144,28 @@ class RequireAuthMiddleware:
         await self.app(scope, receive, send)
 
     async def _send_auth_error(self, send: Send, status_code: int, error: str, description: str) -> None:
+        """Refuse the token that was sent. Subclasses outside the SDK override this, so keep its signature."""
+        await self._send_challenge(send, status_code, error, description, error_in_header=True)
+
+    async def _send_challenge(
+        self, send: Send, status_code: int, error: str, description: str, *, error_in_header: bool
+    ) -> None:
         """Send an authentication error response with WWW-Authenticate header."""
+        # Clients prefer the challenge's scopes to the metadata's, so sending `required_scopes` on a 401
+        # would make them request fewer scopes than a server's own metadata route may advertise.
+        scopes = self.scopes_supported
+        if scopes is None and status_code == 403:
+            scopes = self.required_scopes
+
         # Build WWW-Authenticate header value
-        www_auth_parts = [f'error="{error}"', f'error_description="{description}"']
+        www_auth_parts = [f'error="{error}"', f'error_description="{description}"'] if error_in_header else []
         if self.resource_metadata_url:
             www_auth_parts.append(f'resource_metadata="{self.resource_metadata_url}"')
+        if scopes:
+            www_auth_parts.append(f'scope="{" ".join(scopes)}"')
+        if not www_auth_parts:
+            # RFC 6750 §3: a challenge needs at least one parameter.
+            www_auth_parts.append('realm="mcp"')
 
         www_authenticate = f"Bearer {', '.join(www_auth_parts)}"
 

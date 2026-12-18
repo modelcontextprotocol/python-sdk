@@ -11,17 +11,29 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Final, NamedTuple, NotRequired, Required, TypedDict
 
 import annotated_types
+import pydantic_core
 import pytest
 from dirty_equals import IsPartialDict
 from inline_snapshot import snapshot
 from mcp_types import CallToolResult, ContentBlock, EmbeddedResource, InputRequiredResult, TextContent
-from pydantic import BaseModel, Field, ValidationError
-from typing_extensions import ReadOnly
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    GetCoreSchemaHandler,
+    PlainValidator,
+    Tag,
+    ValidationError,
+    WrapValidator,
+)
+from typing_extensions import ReadOnly, TypeAliasType
 
-from mcp import MCPDeprecationWarning
-from mcp.server.mcpserver import Audio, Image
+from mcp import Client, MCPDeprecationWarning
+from mcp.server.mcpserver import Audio, Image, MCPServer
 from mcp.server.mcpserver.exceptions import InvalidSignature
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase, FuncMetadata, func_metadata
+from tests._stamp import unstamped
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -624,6 +636,77 @@ async def test_str_annotation_runtime_validation():
     assert result == f"Handled payload of length {len(json_array_payload)}"
 
 
+OptionalText = TypeAliasType("OptionalText", str | None)
+OptionalShortText = Annotated[str, Field(max_length=50)] | None
+OptionalLowercaseText = Annotated[str, AfterValidator(str.lower)] | None
+OptionalJoinedText = Annotated[str, PlainValidator(",".join)] | None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("text", ['{"blocks": []}', '["a", "b"]', "null"])
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        pytest.param(str | None, id="optional"),
+        pytest.param(str | int | float | bool, id="scalars"),
+        pytest.param(Annotated[str | None, Field(max_length=50)], id="constrained-union"),
+        pytest.param(OptionalShortText, id="constrained-member"),
+        pytest.param(OptionalLowercaseText, id="after-validator"),
+        pytest.param(OptionalText, id="type-alias"),
+        pytest.param(Annotated[str, BeforeValidator(str.lower)], id="plain-str-with-before-validator"),
+    ],
+)
+async def test_text_that_looks_like_json_reaches_a_text_parameter_unchanged(annotation: Any, text: str):
+    """SDK-defined: a parameter that takes `str`, and otherwise only scalars, gets the string the client sent."""
+
+    def echo(value: Any) -> str:
+        return repr(value)
+
+    echo.__annotations__["value"] = annotation
+    mcp = MCPServer("srv")
+    mcp.add_tool(echo)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("echo", {"value": text})
+
+    assert result.content == [TextContent(text=repr(text))]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("annotation", "text", "expected"),
+    [
+        pytest.param(int | None, "null", None, id="no-str-member"),
+        pytest.param(str | list[str] | None, '["a", "b"]', ["a", "b"], id="list-member"),
+        pytest.param(OptionalText | SomeInputModelA, "{}", SomeInputModelA(), id="model-member"),
+        pytest.param(Annotated[str | None, BeforeValidator(",".join)], '["a", "b"]', "a,b", id="before-validator"),
+        pytest.param(OptionalJoinedText, '["a", "b"]', "a,b", id="plain-validator"),
+        pytest.param(
+            Annotated[str | None, WrapValidator(lambda value, handler: handler(",".join(value)))],
+            '["a", "b"]',
+            "a,b",
+            id="wrap-validator",
+        ),
+    ],
+)
+async def test_json_text_is_decoded_for_a_parameter_that_can_use_the_decoded_value(
+    annotation: Any, text: str, expected: Any
+):
+    """SDK-defined: some clients send lists, objects and null as JSON text, and the tool gets the value they meant."""
+
+    def echo(value: Any) -> str:
+        return repr(value)
+
+    echo.__annotations__["value"] = annotation
+    mcp = MCPServer("srv")
+    mcp.add_tool(echo)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("echo", {"value": text})
+
+    assert result.content == [TextContent(text=repr(expected))]
+
+
 # Tests for structured output functionality
 
 
@@ -1077,26 +1160,39 @@ def test_a_bare_list_inside_a_union_keeps_its_schema():
     )
 
 
+@pytest.mark.anyio
+async def test_a_bare_dict_tool_returns_int_keys_and_arbitrary_values_as_text() -> None:
+    """SDK-defined: a bare dict publishes no schema, so a result that `dict[str, Any]` would reject succeeds."""
+    server = MCPServer("test")
+
+    @server.tool()
+    def failures() -> dict:
+        return {404: LookupError("no such page")}
+
+    async with Client(server) as client:
+        [tool] = (await client.list_tools()).tools
+        result = await client.call_tool("failures")
+
+    assert unstamped(result) == snapshot(
+        CallToolResult(
+            content=[TextContent(text='{"404":"no such page"}')],
+        )
+    )
+    assert tool.output_schema is None
+
+
 def _returns_bare_dict() -> dict:
     return {"id": 1}
 
 
-def test_a_bare_dict_is_structured_like_dict_str_any():
+def test_structured_output_true_treats_a_bare_dict_like_dict_str_any():
     """SDK-defined: a bare dict is a JSON object already, so it gets an object schema and is not wrapped."""
-    meta = func_metadata(_returns_bare_dict)
+    meta = func_metadata(_returns_bare_dict, structured_output=True)
 
     assert meta.output_schema == snapshot({"additionalProperties": True, "type": "object"})
     assert meta.convert_result(_returns_bare_dict()) == snapshot(
         CallToolResult(
-            content=[
-                TextContent(
-                    text="""\
-{
-  "id": 1
-}\
-"""
-                )
-            ],
+            content=[TextContent(text='{"id":1}')],
             structured_content={"id": 1},
         )
     )
@@ -1111,9 +1207,15 @@ def _returns_bare_frozenset() -> frozenset:
 
 
 @pytest.mark.parametrize("tool", [_returns_bare_set, _returns_bare_frozenset])
-def test_a_bare_set_is_wrapped(tool: Callable[..., Any]):
-    """SDK-defined: a bare set/frozenset is wrapped like its parameterized form; it cannot hold content blocks."""
-    meta = func_metadata(tool)
+def test_a_bare_set_yields_no_output_schema(tool: Callable[..., Any]) -> None:
+    """SDK-defined: a bare set/frozenset may hold values with no JSON form, so auto-detection derives no schema."""
+    assert func_metadata(tool).output_schema is None
+
+
+@pytest.mark.parametrize("tool", [_returns_bare_set, _returns_bare_frozenset])
+def test_structured_output_true_wraps_a_bare_set(tool: Callable[..., Any]):
+    """SDK-defined: the explicit flag wraps a bare set/frozenset like its parameterized form."""
+    meta = func_metadata(tool, structured_output=True)
 
     assert meta.output_schema == snapshot(
         {
@@ -1124,15 +1226,7 @@ def test_a_bare_set_is_wrapped(tool: Callable[..., Any]):
     )
     assert meta.convert_result(tool()) == snapshot(
         CallToolResult(
-            content=[
-                TextContent(
-                    text="""\
-[
-  1
-]\
-"""
-                )
-            ],
+            content=[TextContent(text="[1]")],
             structured_content={"result": [1]},
         )
     )
@@ -1647,3 +1741,80 @@ def test_union_of_only_input_required_subclasses_yields_no_output_schema():
 
     meta = func_metadata(fn)
     assert meta.output_schema is None
+
+
+def test_tool_argument_validation_fails_fast_on_collection_parameters():
+    """SDK-defined: list and dict tool parameters stop at the first invalid element."""
+
+    def fn(xs: list[int], mapping: dict[str, int]) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+
+    with pytest.raises(ValidationError) as list_exc:
+        meta.validate_arguments({"xs": ["bad"] * 100, "mapping": {"a": 1}})
+    assert len(list_exc.value.errors()) == 1
+
+    with pytest.raises(ValidationError) as dict_exc:
+        meta.validate_arguments({"xs": [1], "mapping": {f"k{i}": "bad" for i in range(100)}})
+    assert len(dict_exc.value.errors()) == 1
+
+
+def test_tool_argument_validation_preserves_dict_defaults_with_schema_like_keys():
+    """SDK-defined: fail-fast schema rewriting leaves opaque dict defaults untouched."""
+
+    def fn(options: dict[str, Any] = {"type": "list"}) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+    assert meta.validate_arguments({}) == {"options": {"type": "list"}}
+
+
+def test_tool_argument_validation_handles_labeled_union_choices():
+    """SDK-defined: `Tag`-labeled union `(schema, label)` tuples build and fail fast on invalid collections."""
+
+    def fn(values: Annotated[list[int], Tag("ints")] | Annotated[list[str], Tag("strs")]) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+    assert meta.validate_arguments({"values": [1, 2]}) == {"values": [1, 2]}
+
+    with pytest.raises(ValidationError) as exc_info:
+        meta.validate_arguments({"values": [{}] * 50})
+    assert len(exc_info.value.errors()) == 2
+
+
+def test_tool_argument_validation_handles_inline_dataclass_schema_with_field_names():
+    """SDK-defined: an inline `dataclass_schema` whose `fields` list holds field-name strings builds and fails fast."""
+
+    @dataclass
+    class Box:
+        items: list[int]
+
+        @classmethod
+        def __get_pydantic_core_schema__(
+            cls, source: type[Any], handler: GetCoreSchemaHandler
+        ) -> pydantic_core.CoreSchema:
+            return pydantic_core.core_schema.dataclass_schema(
+                cls,
+                pydantic_core.core_schema.dataclass_args_schema(
+                    "Box",
+                    [
+                        pydantic_core.core_schema.dataclass_field(
+                            "items",
+                            pydantic_core.core_schema.list_schema(pydantic_core.core_schema.int_schema()),
+                        )
+                    ],
+                ),
+                ["items"],
+            )
+
+    def fn(box: Box) -> None:
+        raise NotImplementedError
+
+    meta = func_metadata(fn)
+    assert meta.validate_arguments({"box": {"items": [3]}}) == {"box": Box(items=[3])}
+
+    with pytest.raises(ValidationError) as exc_info:
+        meta.validate_arguments({"box": {"items": ["bad"] * 50}})
+    assert len(exc_info.value.errors()) == 1

@@ -8,7 +8,8 @@ the closed back-channel on the dispatch context, and the request-validation ladd
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import anyio
@@ -41,22 +42,29 @@ from mcp_types import (
 )
 from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 from pydantic import Field
-from starlette.types import Message, Receive, Scope, Send
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from trio.testing import MockClock
 
+from mcp import Client, Method
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server, ServerRequestContext, _streamable_http_modern, runner
 from mcp.server._streamable_http_modern import (
     _SingleExchangeDispatchContext,
     _to_jsonrpc_response,
     handle_modern_request,
 )
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import AccessToken
 from mcp.server.context import CallNext, HandlerResult
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ServerEvent
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.inbound import MCP_METHOD_HEADER, MCP_NAME_HEADER, MCP_PROTOCOL_VERSION_HEADER
 from mcp.shared.transport_context import TransportContext
+from tests.interaction._connect import BASE_URL, mounted_app
+from tests.interaction.auth._harness import StaticTokenVerifier, auth_settings
 from tests.interaction.transports import StreamingASGITransport
 
 pytestmark = pytest.mark.anyio
@@ -151,6 +159,65 @@ async def test_handle_modern_request_acknowledges_a_notification_post_with_202_a
     assert (response.status_code, response.content) == (202, b"")
 
 
+@pytest.mark.parametrize(
+    ("method", "headers", "dispatched"),
+    [
+        pytest.param("acme/heartbeat", {}, ["middleware", "handler"], id="no-method-header"),
+        pytest.param("acme/heartbeat", {MCP_METHOD_HEADER: "acme/other"}, [], id="different-method-header"),
+        pytest.param("acme/other", {}, [], id="no-handler"),
+        pytest.param("acme/default", {}, [], id="not-declared"),
+        pytest.param("notifications/cancelled", {}, [], id="core"),
+    ],
+)
+async def test_custom_notification_post_is_dispatched_only_if_declared_and_no_header_conflicts(
+    method: str, headers: dict[str, str], dispatched: list[str]
+) -> None:
+    """SEP-3371: a custom notification reaches its handler. SDK-defined: any other is accepted and dropped."""
+    seen: list[str] = []
+
+    async def heartbeat(ctx: ServerRequestContext, params: NotificationParams) -> None:
+        seen.append("handler")
+
+    async def record(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        seen.append("middleware")
+        return await call_next(ctx)
+
+    server = Server("test")
+    server.add_method(Method("acme/heartbeat", NotificationParams), heartbeat)
+    server.add_notification_handler("acme/default", NotificationParams, heartbeat)
+    server.add_notification_handler("notifications/cancelled", NotificationParams, heartbeat)
+    server.middleware.append(record)
+
+    async with _asgi_client(server) as http:
+        response = await http.post("/mcp", json={"jsonrpc": "2.0", "method": method}, headers=headers)
+        await anyio.wait_all_tasks_blocked()
+        assert (response.status_code, response.content, seen) == (202, b"", dispatched)
+
+
+async def test_custom_notification_handler_runs_after_the_202_with_the_callers_access_token() -> None:
+    """SDK-defined: the client does not wait for the handler, and the handler can still tell who sent it."""
+    token = AccessToken(token="secret", client_id="ada", scopes=["mcp"])
+    accepted, handled = anyio.Event(), anyio.Event()
+    seen: list[AccessToken | None] = []
+
+    async def heartbeat(ctx: ServerRequestContext, params: NotificationParams) -> None:
+        await accepted.wait()
+        seen.append(get_access_token())
+        handled.set()
+
+    server = Server("test")
+    server.add_method(Method("acme/heartbeat", NotificationParams), heartbeat)
+    headers = {MCP_PROTOCOL_VERSION_HEADER: LATEST_MODERN_VERSION, "authorization": f"Bearer {token.token}"}
+    verifier = StaticTokenVerifier({token.token: token})
+
+    async with mounted_app(server, auth=auth_settings(), token_verifier=verifier) as (http, _):
+        with anyio.fail_after(5):
+            response = await http.post("/mcp", json={"jsonrpc": "2.0", "method": "acme/heartbeat"}, headers=headers)
+            accepted.set()
+            await handled.wait()
+        assert (response.status_code, seen) == (202, [token])
+
+
 async def test_handle_modern_request_rejects_a_notification_post_at_an_unserved_version() -> None:
     """SDK-defined: the manager routes any non-handshake `MCP-Protocol-Version` here, so a
     notification claiming a version this entry does not serve gets the same
@@ -198,6 +265,19 @@ async def test_handle_modern_request_rejects_a_body_that_is_neither_request_nor_
     assert response.json() == {
         "jsonrpc": "2.0",
         "id": None,
+        "error": {"code": INVALID_REQUEST, "message": "Body must be a single JSON-RPC request or notification object"},
+    }
+
+
+async def test_handle_modern_request_answers_a_malformed_request_with_its_id() -> None:
+    """Spec-mandated: an error carries the id of the request it answers whenever that id can be read."""
+    body = {"jsonrpc": "1.0", "id": 7, "method": "tools/list"}
+    async with _asgi_client(Server("test")) as http:
+        response = await http.post("/mcp", json=body)
+    assert response.status_code == 400
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": body["id"],
         "error": {"code": INVALID_REQUEST, "message": "Body must be a single JSON-RPC request or notification object"},
     }
 
@@ -439,6 +519,23 @@ async def test_handle_modern_request_rejects_mismatched_name_header_with_400_and
     async with _asgi_client(Server("test")) as http:
         response = await http.post(
             "/mcp", json=body, headers={MCP_METHOD_HEADER: "tools/call", MCP_NAME_HEADER: "wrong"}
+        )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == HEADER_MISMATCH
+
+
+async def test_handle_modern_request_rejects_name_header_with_non_ascii_base64_payload_with_400() -> None:
+    """SDK-defined: an `Mcp-Name` sentinel whose payload holds a non-ASCII byte is a malformed sentinel, so it is
+    rejected as HTTP 400 with HEADER_MISMATCH like any other undecodable header."""
+    body = _list_tools_body()
+    body["method"] = "tools/call"
+    body["params"]["name"] = "real"
+    body["params"]["arguments"] = {}
+    async with _asgi_client(Server("test")) as http:
+        response = await http.post(
+            "/mcp",
+            json=body,
+            headers={MCP_METHOD_HEADER.encode(): b"tools/call", MCP_NAME_HEADER.encode(): b"=?base64?\xe9?="},
         )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == HEADER_MISMATCH
@@ -798,7 +895,7 @@ async def test_disconnect_cancels_handler_and_runs_exit_stack() -> None:
         await handler_started.wait()
         return {"type": "http.disconnect"}
 
-    async def send(message: Message) -> None:  # pragma: no cover
+    async def send(message: Message) -> None:
         pass
 
     with anyio.fail_after(5):
@@ -1353,3 +1450,224 @@ async def test_json_response_mode_still_streams_subscriptions_listen() -> None:
         "io.modelcontextprotocol/subscriptionId": 9,
         SERVER_INFO_META_KEY: {"name": "test", "version": "1.2.3"},
     }
+
+
+# --- Cancellation on disconnect --------------------------------------------------
+
+
+class _AccessLog:
+    """ASGI middleware that records each response's status and signals once a request has been fully handled."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+        self.statuses: list[int] = []
+        self.handled = anyio.Event()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def record_status(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                self.statuses.append(message["status"])
+            await send(message)
+
+        await self._app(scope, receive, record_status)
+        self.handled.set()
+
+
+@asynccontextmanager
+async def _connect(server: Server | MCPServer, app: ASGIApp) -> AsyncIterator[Client]:
+    async with (
+        server.session_manager.run(),
+        httpx2.AsyncClient(transport=StreamingASGITransport(app)) as http,
+        Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http), mode=LATEST_MODERN_VERSION) as client,
+    ):
+        yield client
+
+
+async def _abandon_search(client: Client, started: anyio.Event) -> None:
+    """Call `search`, give up once `started` is set, and let the disconnect reach the server."""
+    scope = anyio.CancelScope()
+
+    async def call() -> None:
+        with scope:
+            await client.call_tool("search", {"query": "Dune"}, meta={"progress_token": "tok"})
+            raise NotImplementedError  # unreachable: the call never resolves
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call)
+        await started.wait()
+        scope.cancel()
+    await anyio.wait_all_tasks_blocked()
+
+
+_cancelling_modes = pytest.mark.parametrize(
+    ("json_response", "opt_in"), [pytest.param(False, False, id="sse"), pytest.param(True, True, id="json-opted-in")]
+)
+
+
+@_cancelling_modes
+@pytest.mark.parametrize("shielded", [pytest.param(False, id="interruptible"), pytest.param(True, id="shielded")])
+async def test_call_abandoned_during_the_schema_listing_stops_there(
+    json_response: bool, opt_in: bool, shielded: bool
+) -> None:
+    """The listing is cancelled, and the call is never dispatched even if the listing cannot be interrupted.
+    Spec-mandated in SSE mode (a disconnect is cancellation), SDK-defined in JSON mode."""
+    started = anyio.Event()
+    resume = anyio.Event()
+    dispatched: list[str] = []
+    finished: list[str] = []
+
+    async def record(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        dispatched.append(ctx.method)
+        result = await call_next(ctx)
+        finished.append(ctx.method)
+        return result
+
+    async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+        started.set()
+        with anyio.fail_after(5, shield=shielded):
+            await resume.wait()
+        return ListToolsResult(tools=[Tool(name="search", input_schema={"type": "object"})])
+
+    server = Server("test", on_list_tools=list_tools, on_call_tool=_ok_call_tool)
+    server.middleware.append(record)
+    log = _AccessLog(server.streamable_http_app(json_response=json_response, json_cancel_on_disconnect=opt_in))
+
+    with anyio.fail_after(5):
+        async with _connect(server, log) as client:
+            await _abandon_search(client, started)
+            resume.set()
+            await log.handled.wait()
+
+    assert dispatched == ["tools/list"]
+    assert finished == (["tools/list"] if shielded else [])
+
+
+@_cancelling_modes
+@pytest.mark.parametrize("shielded", [pytest.param(False, id="interruptible"), pytest.param(True, id="shielded")])
+async def test_call_abandoned_before_its_response_starts_is_answered_400(
+    json_response: bool, opt_in: bool, shielded: bool
+) -> None:
+    """SDK-defined: the tool's result is never sent, but ASGI middleware still sees a response, since Starlette's
+    `BaseHTTPMiddleware` raises when there is none."""
+    started = anyio.Event()
+    resume = anyio.Event()
+    server = MCPServer("test")
+
+    @server.tool()
+    async def search(query: str) -> str:
+        started.set()
+        with anyio.fail_after(5, shield=shielded):
+            await resume.wait()
+        return query
+
+    log = _AccessLog(server.streamable_http_app(json_response=json_response, json_cancel_on_disconnect=opt_in))
+
+    with anyio.fail_after(5):
+        async with _connect(server, log) as client:
+            await _abandon_search(client, started)
+            resume.set()
+            await log.handled.wait()
+
+    assert log.statuses == [400]
+
+
+async def test_progress_reported_after_a_disconnect_does_not_block_the_handler() -> None:
+    """SDK-defined: a notification that nobody is left to read is dropped, so shielded work gets past it."""
+    started = anyio.Event()
+    resume = anyio.Event()
+    finished = anyio.Event()
+    server = MCPServer("test")
+
+    @server.tool()
+    async def search(query: str, ctx: Context) -> str:
+        started.set()
+        with anyio.fail_after(5, shield=True):
+            await resume.wait()
+            await ctx.report_progress(1)
+        finished.set()
+        return query
+
+    log = _AccessLog(server.streamable_http_app())
+
+    with anyio.fail_after(5):
+        async with _connect(server, log) as client:
+            await _abandon_search(client, started)
+            resume.set()
+            await log.handled.wait()
+
+    assert finished.is_set()
+
+
+async def test_closing_a_listen_stream_ends_the_request_in_json_mode_without_opting_in() -> None:
+    """Spec-mandated: a listen response is an SSE stream in either mode, so closing it cancels the request and
+    no second response follows."""
+    server = MCPServer("test")
+    log = _AccessLog(server.streamable_http_app(json_response=True))
+
+    with anyio.fail_after(5):
+        async with _connect(server, log) as client:
+            async with client.listen(tools_list_changed=True):
+                assert not log.handled.is_set()
+            await log.handled.wait()
+
+    assert log.statuses == [200]
+
+
+async def test_json_cancel_on_disconnect_still_answers_with_a_single_json_body() -> None:
+    """SDK-defined: opting in does not turn a call that reports progress into an SSE stream.
+    Raw HTTP, because `Client` does not expose the content type."""
+    server = MCPServer("test")
+
+    @server.tool()
+    async def search(query: str, ctx: Context) -> str:
+        await ctx.report_progress(1)
+        return query
+
+    app = server.streamable_http_app(json_response=True, json_cancel_on_disconnect=True)
+    query = "Dune"
+    body = _tool_call_body({"query": query})
+    body["params"]["_meta"]["progressToken"] = "tok"
+    headers = _TOOL_CALL_HEADERS | {MCP_PROTOCOL_VERSION_HEADER: LATEST_MODERN_VERSION}
+
+    with anyio.fail_after(5):
+        async with server.session_manager.run(), httpx2.AsyncClient(transport=StreamingASGITransport(app)) as http:
+            response = await http.post(f"{BASE_URL}/mcp", json=body, headers=headers)
+
+    assert response.headers["content-type"] == "application/json"
+    assert response.json()["result"]["structuredContent"] == {"result": query}
+
+
+async def test_handle_modern_request_does_not_look_up_arbitrary_peer_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: serving a modern POST looks up only the HTTP and MCP routing headers it reads, never
+    arbitrary peer-chosen header names."""
+    looked_up: list[str] = []
+    original_getitem = Headers.__getitem__
+
+    def recording_getitem(self: Headers, key: str) -> str:
+        looked_up.append(key.lower())
+        return original_getitem(self, key)
+
+    monkeypatch.setattr(Headers, "__getitem__", recording_getitem)
+
+    server = MCPServer("test")
+
+    @server.tool()
+    def ping() -> str:
+        return "pong"
+
+    app = server.streamable_http_app(json_response=True)
+    headers = (
+        _TOOL_CALL_HEADERS
+        | {MCP_PROTOCOL_VERSION_HEADER: LATEST_MODERN_VERSION, "mcp-name": "ping"}
+        | {f"x-peer-{i}": "v" for i in range(10)}
+    )
+    body = _tool_call_body({})
+    body["params"]["name"] = "ping"
+
+    with anyio.fail_after(5):
+        async with server.session_manager.run(), httpx2.AsyncClient(transport=StreamingASGITransport(app)) as http:
+            response = await http.post(f"{BASE_URL}/mcp", json=body, headers=headers)
+
+    assert response.status_code == 200
+    assert {MCP_PROTOCOL_VERSION_HEADER.lower(), "mcp-method", "mcp-name"} <= set(looked_up)
+    assert not any(name.startswith("x-peer-") for name in looked_up)

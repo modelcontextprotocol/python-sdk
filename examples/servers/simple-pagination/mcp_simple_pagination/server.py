@@ -9,6 +9,7 @@ from typing import TypeVar
 import anyio
 import click
 import mcp.types as types
+from mcp import MCPError
 from mcp.server import Server, ServerRequestContext
 
 T = TypeVar("T")
@@ -91,7 +92,7 @@ async def handle_call_tool(ctx: ServerRequestContext, params: types.CallToolRequ
     # Find the tool in our sample data
     tool = next((t for t in SAMPLE_TOOLS if t.name == params.name), None)
     if not tool:
-        raise ValueError(f"Unknown tool: {params.name}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown tool: {params.name}")
 
     return types.CallToolResult(
         content=[
@@ -108,7 +109,7 @@ async def handle_read_resource(
 ) -> types.ReadResourceResult:
     resource = next((r for r in SAMPLE_RESOURCES if r.uri == str(params.uri)), None)
     if not resource:
-        raise ValueError(f"Unknown resource: {params.uri}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown resource: {params.uri}")
 
     return types.ReadResourceResult(
         contents=[
@@ -124,7 +125,7 @@ async def handle_read_resource(
 async def handle_get_prompt(ctx: ServerRequestContext, params: types.GetPromptRequestParams) -> types.GetPromptResult:
     prompt = next((p for p in SAMPLE_PROMPTS if p.name == params.name), None)
     if not prompt:
-        raise ValueError(f"Unknown prompt: {params.name}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown prompt: {params.name}")
 
     message_text = f"This is the prompt '{params.name}'"
     if params.arguments:

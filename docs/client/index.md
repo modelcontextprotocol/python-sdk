@@ -35,16 +35,16 @@ That serves it at `http://localhost:8000/mcp`. The client is its own program. Sa
 * A **transport**: anything you can `async with ... as (read, write)`, such as `streamable_http_client(url, http_client=...)` around your own HTTP client.
 * An `MCPServer` (or low-level `Server`) instance: connected **in-process**, with no subprocess and no port. That one is for tests, and **[Testing](../get-started/testing.md)** builds on it.
 
-Everything else on this page is identical across all four. Headers, subprocesses, timeouts, and the `Transport` protocol get their own page: **[Client transports](transports.md)**.
+Everything else on this page is identical across all four. Headers, subprocesses, HTTP timeouts, and the `Transport` protocol get their own page: **[Client transports](transports.md)**.
 
 ### What's on a connected client
 
 Four read-only properties, populated the moment you enter the block:
 
 * `client.server_info`: the server's identity, or `None` for a 2026-era server that does not report one (python-sdk servers do by default). `server_info.name` here is `"Bookshop"`, `server_info.version` is whatever the server reports.
-* `client.server_capabilities`: what the server can do (`tools`, `resources`, `prompts`, `completions`, ...). A capability the server doesn't have is `None`. Capabilities the SDK doesn't model, such as MCP Events' `events`, are in `client.server_capabilities.model_extra`.
+* `client.server_capabilities`: what the server can do (`tools`, `resources`, `prompts`, `completions`, ...). A capability the server doesn't have is `None`. Capabilities that `ServerCapabilities` has no field for, such as `events` from MCP Events, are in `client.server_capabilities.model_extra`.
 * `client.protocol_version`: the protocol version the two sides agreed on. Here it is `"2026-07-28"`.
-* `client.instructions`: the server's `instructions=` string, or `None` if it didn't set one.
+* `client.instructions`: the server's `instructions=` string, or `None` if it didn't set one (see **[Server instructions](../servers/tools.md#server-instructions)**).
 
 You never picked a protocol version. By default the `Client` probes the server and falls back to the classic handshake on older ones, so one client works against any era of server. When you need to control that, **[Protocol versions](../protocol-versions.md)** has the whole story.
 
@@ -99,7 +99,7 @@ The second tool, `lookup_book`, was registered without a `title=`, so its `tool.
 The server's `lookup_book` returns a Pydantic `Book`. Here is what the client sees:
 
 ```python
-result.content             # [TextContent(type='text', text='{\n  "title": "Dune",\n  "author": "Frank Herbert",\n  "year": 1965\n}')]
+result.content             # [TextContent(type='text', text='{"title":"Dune","author":"Frank Herbert","year":1965}')]
 result.structured_content  # {'title': 'Dune', 'author': 'Frank Herbert', 'year': 1965}
 result.is_error            # False
 ```
@@ -117,6 +117,10 @@ That is why `main` narrows with `isinstance(block, TextContent)` before touching
 `structured_content` is the tool's return value as JSON, matching the tool's declared `output_schema`. No string parsing, no guessing.
 
 When both are present they say the same thing twice on purpose: `content` is for a model, `structured_content` is for code. Where the structured half comes from, and how to control it, is the **[Structured Output](../servers/structured-output.md)** page.
+
+`call_tool` checks `structured_content` against the `output_schema` and raises a `RuntimeError` if it doesn't match. If you haven't listed the tool yet, it sends a `tools/list` request to get the schema.
+
+To skip the check and that request, use `Client(url, validate_tool_results=False)`. That's useful when a server's schema is out of date, or when you're only passing results along.
 
 ### `is_error`: whether the tool failed
 
@@ -141,7 +145,7 @@ A tool that raises does **not** raise in your client. It comes back as an ordina
     `is_error=True` covers more than your own `raise`. Ask for a tool the server doesn't even have
     (`call_tool("does_not_exist", {})`) and nothing raises. You get the same shape back,
     `is_error=True` with `Unknown tool: does_not_exist` in `content`. A `Client` method raises
-    `MCPError` only when the server answers with a JSON-RPC **error** instead of a result, and
+    `MCPError` when the server answers with a JSON-RPC **error** instead of a result, and
     **[Handling errors](../servers/handling-errors.md)** covers when a server produces which.
 
 ## Resources
@@ -206,6 +210,61 @@ Every `list_*` method takes a `cursor=` keyword and every result carries a `next
 
 `list_all_tools` is correct against every server. `MCPServer` returns everything in one page, so `next_cursor` is `None` and the loop runs once, which is why most code never writes it. Servers that genuinely page, and the rules cursors obey, are in **[Pagination](../advanced/pagination.md)**.
 
+## Timeouts
+
+By default a call has **no time limit**. If a tool hangs, `call_tool` keeps waiting.
+
+Set one with `read_timeout_seconds`:
+
+```python title="client.py" hl_lines="8 10 15"
+--8<-- "docs_src/client/tutorial008.py"
+```
+
+* On the `Client`, it is how long each request waits for its response. Here, `30` seconds.
+* On `call_tool`, it replaces that limit for one call. The search gets `120`.
+* When time runs out, the call raises `RequestTimeoutError` with a message like `Request 'tools/call' timed out`. The client is still usable.
+
+Progress notifications don't reset the timeout, so set it long enough for the whole call.
+
+On a timeout the client also cancels the request, but the tool may finish anyway, so be careful about retrying one that changes something. **[Cancellation](../handlers/cancellation.md)** explains what happens on the server.
+
+!!! info
+    The HTTP client has a read timeout of its own, 300 seconds when you pass a URL. It resets
+    whenever the server sends data, including keep-alives. If your server can go longer without sending anything,
+    also raise `timeout=` on **[your own `httpx2.AsyncClient`](transports.md#bring-your-own-httpx2asyncclient)**.
+
+## Timeout, connection and session errors
+
+`RequestTimeoutError` is one of three exceptions, all imported from `mcp`, that tell you what happened to the request:
+
+* `RequestTimeoutError`: `read_timeout_seconds` ran out. You can keep using the client.
+* `ConnectionClosedError`: a stdio server exited, or an open SSE stream ended, before the response arrived. You can opt in to getting it for other [network errors](#network-errors) too.
+* `SessionNotFoundError`: the server no longer has your session (only 2025-era HTTP connections have one), usually because it restarted or the session expired. Leave the `async with` block and connect with a new `Client`.
+
+All three are subclasses of `MCPError`, so catch them first.
+
+Check the exception's **class**, not `error.code`. A server can use the same codes for its own errors, and those arrive as a plain `MCPError`.
+
+!!! warning
+    The tool may have run even if you got no response. Only retry a call that is safe to repeat.
+
+### Network errors
+
+Over Streamable HTTP, a dropped or refused connection closes the **whole client**, unless the server had started streaming its response. `httpx2`'s own error comes out of the `async with` block in an `ExceptionGroup`, so catch it around the block with `except* httpx2.TransportError`.
+
+To make a network error fail only the affected call, pass `keep_open_on_network_error=True`:
+
+```python title="client.py" hl_lines="10 15"
+--8<-- "docs_src/client/tutorial009.py"
+```
+
+* The call raises `ConnectionClosedError`, with the `httpx2` error as its `__cause__`.
+* The client stays open. Other calls carry on, and you can make new ones.
+* Nothing is retried. If the client fails to send the result of a [callback](callbacks.md), the server keeps waiting for it, so set a [timeout](#timeouts) too.
+* Failing to connect still raises from `async with`. Catch that with `except* ConnectionClosedError`.
+
+If you [build the transport yourself](transports.md#bring-your-own-httpx2asyncclient), pass the keyword to `streamable_http_client` instead.
+
 ## In tests
 
 Every `client.py` on this page reached `server.py` over HTTP. In a test you skip the network and hand `Client` the server object itself: `from server import mcp`, then `Client(mcp)`. No process, no port, and every method above works the same.
@@ -221,5 +280,8 @@ There is one constructor flag built for that: `Client(mcp, raise_exceptions=True
 * `content` is a union of block types; narrow with `isinstance` before reading.
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt`, and `complete` round out the verbs.
 * Every `list_*` takes `cursor=`; loop until `next_cursor` is `None`.
+* A call has no time limit until you set `read_timeout_seconds`, on the `Client` or on one `call_tool`.
+* `RequestTimeoutError`, `ConnectionClosedError` and `SessionNotFoundError` are subclasses of `MCPError`, so catch them before `MCPError`.
+* `keep_open_on_network_error=True` makes a network error fail one call instead of closing the client.
 
 The things a server can ask the *client* for, and how you answer them, are **[Client callbacks](callbacks.md)**.

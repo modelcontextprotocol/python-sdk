@@ -1,10 +1,15 @@
 """`docs/handlers/logging.md`: every claim the page makes, proved against the real SDK."""
 
 import logging
+from collections.abc import Awaitable, Callable
 
 import pytest
+import uvicorn
 from inline_snapshot import snapshot
 from mcp_types import CallToolResult, TextContent
+from rich.highlighter import NullHighlighter
+from rich.logging import RichHandler
+from uvicorn.config import LOGGING_CONFIG
 
 from docs_src.logging import tutorial001
 from mcp import Client
@@ -51,6 +56,21 @@ def test_log_level_configures_the_root_logger() -> None:
         root.handlers, root.level = handlers, level
 
 
+def test_default_rich_handler_disables_regex_highlighting() -> None:
+    """SDK-defined: the default `RichHandler` uses `NullHighlighter` to avoid regex highlighting overhead."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    root.handlers = []
+    try:
+        MCPServer("Bookshop")
+        assert len(root.handlers) == 1
+        assert isinstance(root.handlers[0], RichHandler)
+        assert isinstance(root.handlers[0].highlighter, NullHighlighter)
+        assert root.handlers[0].rich_tracebacks is False
+    finally:
+        root.handlers, root.level = handlers, level
+
+
 def test_an_existing_logging_configuration_wins() -> None:
     """`logging.basicConfig()` is a no-op once a handler is installed, so your own setup is not overridden."""
     root = logging.getLogger()
@@ -62,3 +82,63 @@ def test_an_existing_logging_configuration_wins() -> None:
         assert len(root.handlers) == 1
     finally:
         root.handlers, root.level = handlers, level
+
+
+def test_log_level_none_lets_you_configure_logging_after_creating_the_server(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """SDK-defined: `log_level=None` installs no root handler, so a later `logging.basicConfig()` takes effect."""
+    root = logging.getLogger()
+    handlers = root.handlers[:]
+    root.handlers = []
+    try:
+        MCPServer("Bookshop", log_level=None)
+        logging.basicConfig(format="%(name)s | %(message)s")
+        logging.getLogger("bookshop").warning("Low on stock")
+    finally:
+        root.handlers = handlers
+    assert capsys.readouterr().err == "bookshop | Low on stock\n"
+
+
+def test_settings_still_hold_a_level_name_with_log_level_none() -> None:
+    """SDK-defined: existing code such as `settings.log_level.lower()` works on a server that opted out."""
+    assert MCPServer("Bookshop", log_level=None).settings.log_level == "INFO"
+
+
+@pytest.mark.parametrize("run", [MCPServer.run_streamable_http_async, MCPServer.run_sse_async])
+async def test_log_level_none_sends_uvicorn_lines_to_your_handlers(
+    run: Callable[[MCPServer], Awaitable[None]], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SDK-defined: with `log_level=None`, uvicorn's loggers follow your handlers and your level."""
+
+    async def serve(self: uvicorn.Server) -> None:
+        logging.getLogger("uvicorn.error").debug("Serving")
+
+    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    caplog.set_level(logging.DEBUG)
+
+    await run(MCPServer("Bookshop", log_level=None))
+
+    assert ("uvicorn.error", logging.DEBUG, "Serving") in caplog.record_tuples
+
+
+@pytest.mark.parametrize("run", [MCPServer.run_streamable_http_async, MCPServer.run_sse_async])
+async def test_a_log_level_applies_uvicorns_own_logging_setup_at_that_level(
+    run: Callable[[MCPServer], Awaitable[None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SDK-defined: unless you opt out, uvicorn gets its default logging configuration and the server's level."""
+    configs: list[uvicorn.Config] = []
+
+    def configure_logging(self: uvicorn.Config) -> None:
+        configs.append(self)
+
+    async def serve(self: uvicorn.Server) -> None:
+        pass
+
+    # Recorded rather than applied: uvicorn's `dictConfig()` would close every handler in the test process.
+    monkeypatch.setattr(uvicorn.Config, "configure_logging", configure_logging)
+    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+
+    await run(MCPServer("Bookshop", log_level="WARNING"))
+
+    assert [(config.log_config, config.log_level) for config in configs] == [(LOGGING_CONFIG, "warning")]

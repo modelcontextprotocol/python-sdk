@@ -1,6 +1,7 @@
 import anyio
 import click
 import mcp.types as types
+from mcp import MCPError
 from mcp.server import Server, ServerRequestContext
 
 
@@ -57,7 +58,7 @@ async def handle_list_prompts(
 
 async def handle_get_prompt(ctx: ServerRequestContext, params: types.GetPromptRequestParams) -> types.GetPromptResult:
     if params.name != "simple":
-        raise ValueError(f"Unknown prompt: {params.name}")
+        raise MCPError(code=types.INVALID_PARAMS, message=f"Unknown prompt: {params.name}")
 
     arguments = params.arguments or {}
 

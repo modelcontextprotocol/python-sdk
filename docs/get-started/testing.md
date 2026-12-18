@@ -97,8 +97,8 @@ Leave it on in tests. It has no meaning in production code.
     `Client(mcp)` connects in-process and is **era-neutral** by default: it probes the server and
     picks the appropriate protocol path. Pin `mode="legacy"` if your test exercises legacy-specific
     semantics (sampling or elicitation push, `message_handler`), and drop `raise_exceptions=True`
-    there: a legacy connection never sanitises in the first place, and the flag re-raises the
-    failure inside the server task instead of in your test.
+    there: on a legacy connection the flag re-raises the failure inside the server task instead of
+    in your test. The real exception is in the server's log, which pytest prints when a test fails.
 
 That one line is also why these docs can promise you that their examples work: every
 example file is exercised by the SDK's own test suite, almost all of them through exactly this

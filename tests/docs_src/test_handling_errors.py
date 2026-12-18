@@ -1,12 +1,15 @@
 """`docs/servers/handling-errors.md`: every claim the page makes, proved against the real SDK."""
 
 import logging
+from typing import Annotated
 
 import pytest
 from mcp_types import INVALID_PARAMS, ErrorData, TextContent, TextResourceContents
+from pydantic import AfterValidator
 
 from docs_src.handling_errors import tutorial001, tutorial002, tutorial003, tutorial004
 from mcp import Client, MCPError
+from mcp.server import MCPServer
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")]
@@ -48,6 +51,27 @@ async def test_a_bad_argument_never_reaches_the_function() -> None:
         assert result.is_error
         assert isinstance(result.content[0], TextContent)
         assert "Input should be a valid string" in result.content[0].text
+
+
+async def test_a_bad_argument_error_still_shows_dictionary_keys_and_validator_messages() -> None:
+    """SDK-defined: the rejected value is left out, but not a key on its path or a value a validator quotes."""
+    mcp = MCPServer("Bookshop")
+
+    def reject(supplier: str) -> str:
+        raise ValueError(f"Unknown supplier {supplier}")
+
+    @mcp.tool()
+    def restock(copies: dict[str, int], supplier: Annotated[str, AfterValidator(reject)]) -> str:
+        raise NotImplementedError
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("restock", {"copies": {"Dune": "plenty"}, "supplier": "Acme"})
+
+    assert result.is_error
+    assert isinstance(result.content[0], TextContent)
+    assert "plenty" not in result.content[0].text
+    assert "copies.Dune" in result.content[0].text
+    assert "Unknown supplier Acme" in result.content[0].text
 
 
 async def test_mcp_error_makes_the_call_itself_fail() -> None:

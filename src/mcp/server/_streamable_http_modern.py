@@ -6,14 +6,14 @@ path for earlier protocol revisions.
 
 A 2026-07-28 request is a self-contained POST: no `initialize` handshake, no
 `Mcp-Session-Id`, one JSON-RPC request in, one JSON-RPC response out. A
-notification POST is acknowledged `202` and dropped: the core protocol defines
-no client-to-server notifications on this wire (cancellation is closing the
-response stream), and a per-request entry has nothing for one to act on. JSON
+notification POST is acknowledged `202`, then dispatched only if it was added with
+`Server.add_method`: the core protocol defines no client-to-server
+notifications on this wire (cancellation is closing the response stream). JSON
 mode handles the request directly in the ASGI task. SSE mode runs the handler
 as a sibling task and defers committing to `text/event-stream` until the
 handler emits a notification or `_SSE_PING_INTERVAL` elapses, whichever
 comes first: a handler that completes (or raises) within that window without
-emitting still gets a JSON response with the table-mapped HTTP status, so
+emitting still gets a JSON response with its own HTTP status, so
 the spec's `404`/`400` MUSTs hold for kernel-dispatch errors; a handler that
 runs silent past the window commits SSE so the keepalive ping can keep the
 connection open behind a proxy idle-read timeout.
@@ -25,14 +25,17 @@ import json
 import logging
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import anyio
+import anyio.lowlevel
 from anyio.streams.memory import MemoryObjectSendStream
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
     CLIENT_INFO_META_KEY,
     HEADER_MISMATCH,
+    INVALID_PARAMS,
     INVALID_REQUEST,
     PARSE_ERROR,
     PROTOCOL_VERSION_META_KEY,
@@ -43,21 +46,26 @@ from mcp_types import (
     JSONRPCResponse,
     ProgressToken,
     RequestId,
+    RequestParams,
 )
 from mcp_types import methods as _methods
 from pydantic import ValidationError
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mcp.server._malformed import recover_request_id
 from mcp.server.connection import Connection
-from mcp.server.runner import modern_error_data, serve_one
+from mcp.server.runner import modern_error_data, modern_on_notify, serve_one
 from mcp.server.streamable_http import check_accept_headers
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
+from mcp.shared._compat import resync_tracer
+from mcp.shared._middleware import progress_params
 from mcp.shared.dispatcher import CallOptions
 from mcp.shared.exceptions import NoBackChannelError
 from mcp.shared.inbound import (
     ERROR_CODE_HTTP_STATUS,
+    MCP_METHOD_HEADER,
     MCP_PARAM_HEADER_PREFIX,
     MCP_PROTOCOL_VERSION_HEADER,
     InboundLadderRejection,
@@ -88,7 +96,7 @@ class _SingleExchangeDispatchContext:
     """
 
     transport: TransportContext
-    request_id: RequestId
+    request_id: RequestId | None
     message_metadata: MessageMetadata
     progress_token: ProgressToken | None = None
     sink: MemoryObjectSendStream[bytes] | None = None
@@ -113,14 +121,8 @@ class _SingleExchangeDispatchContext:
             logger.debug("dropped %s: response stream closed", method)
 
     async def progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
-        if self.progress_token is None:
-            return
-        params: dict[str, Any] = {"progressToken": self.progress_token, "progress": progress}
-        if total is not None:
-            params["total"] = total
-        if message is not None:
-            params["message"] = message
-        await self.notify("notifications/progress", params)
+        if self.progress_token is not None:
+            await self.notify("notifications/progress", progress_params(self.progress_token, progress, total, message))
 
 
 async def _to_jsonrpc_response(
@@ -171,14 +173,36 @@ async def _write_rejection(
     await _write(rej, scope, receive, send)
 
 
+def _is_handler_error(msg: JSONRPCResponse | JSONRPCError, req: JSONRPCRequest, route: InboundModernRoute) -> bool:
+    """Whether a dispatched request failed with a generic JSON-RPC code although its envelope is well formed.
+
+    These codes mean `400` only for a malformed envelope. Handlers use them for
+    ordinary failures too, such as `INVALID_PARAMS` for a missing resource.
+    """
+    if not isinstance(msg, JSONRPCError) or msg.error.code not in (PARSE_ERROR, INVALID_REQUEST, INVALID_PARAMS):
+        return False
+    try:
+        # A mis-shaped `_meta` value passes the classifier, so repeat dispatch's two
+        # validations with models that have no other params.
+        _methods.validate_client_request("server/discover", route.protocol_version, req.params)
+        RequestParams.model_validate(req.params, by_name=False)
+    except ValidationError:
+        return False
+    return True
+
+
 async def _write(
     msg: JSONRPCResponse | JSONRPCError,
     scope: Scope,
     receive: Receive,
     send: Send,
+    *,
+    handler_error: bool = False,
 ) -> None:
-    """Serialise a JSON-RPC reply with the table-mapped HTTP status."""
-    status = ERROR_CODE_HTTP_STATUS.get(msg.error.code, 200) if isinstance(msg, JSONRPCError) else 200
+    """Serialise a JSON-RPC reply: `200` for a result or a handler error, else the table-mapped HTTP status."""
+    status = 200
+    if isinstance(msg, JSONRPCError) and not handler_error:
+        status = ERROR_CODE_HTTP_STATUS.get(msg.error.code, 200)
     body = msg.model_dump(mode="json", by_alias=True, exclude_none=True)
     if isinstance(msg, JSONRPCError) and msg.id is None:
         # JSON-RPC requires `id: null` to appear on the wire when the request
@@ -211,6 +235,8 @@ def _is_notification_shaped(decoded: Any) -> bool:
 
 
 async def _acknowledge_notification(
+    app: Server[Any],
+    lifespan_state: Any,
     decoded: dict[str, Any],
     request: Request,
     scope: Scope,
@@ -220,7 +246,7 @@ async def _acknowledge_notification(
     """Answer an id-less POST body: `202` for a notification at a served version, a rejection otherwise.
 
     Streamable-http §Sending Messages item 5 lets a server accept (202, no
-    body) or refuse (4xx) a notification POST; this entry accepts and drops.
+    body) or refuse (4xx) a notification POST; this entry accepts.
     The 2026-07-28 core protocol defines no client-to-server notifications over
     HTTP (a client cancels by closing the response stream) and a per-request
     entry holds no cross-request state for one to act on — honouring a posted
@@ -230,7 +256,11 @@ async def _acknowledge_notification(
     as the handshake-era transport does rather than answered with an error
     nobody reads. Header requirements for notification POSTs are undefined at
     this revision; only the routing header that brought the POST here is
-    checked, so a version this entry does not serve is told so, as a request is.
+    required, so a version this entry does not serve is told so, as a request is.
+
+    A custom notification added with `Server.add_method` is then dispatched.
+    The handler runs in this ASGI call, as a request handler does, so it
+    has the caller's auth context and the ASGI server waits for it to finish.
     """
     try:
         notification = JSONRPCNotification.model_validate(decoded)
@@ -241,8 +271,19 @@ async def _acknowledge_notification(
     if (unsupported := unsupported_protocol_version_rejection(requested)) is not None:
         await _write_rejection(unsupported, None, scope, receive, send)
         return
-    logger.debug("acknowledged and dropped client notification %s at %s", notification.method, requested)
+    # Respond first: a client may hold back its next message until this POST completes.
     await Response(status_code=202)(scope, receive, send)
+    if any(method != notification.method for method in request.headers.getlist(MCP_METHOD_HEADER)):
+        # A gateway may have allowed this POST because of the method in the header.
+        logger.debug("dropped client notification %r: the Mcp-Method header differs", notification.method)
+        return
+    dctx = _SingleExchangeDispatchContext(
+        transport=TransportContext(kind="streamable-http", can_send_request=False, headers=request.headers),
+        request_id=None,
+        message_metadata=ServerMessageMetadata(request_context=request),
+    )
+    on_notify = modern_on_notify(app, lifespan_state, requested)
+    await on_notify(dctx, notification.method, notification.params)
 
 
 _MCP_PARAM_PREFIX_LOWER: Final = MCP_PARAM_HEADER_PREFIX.lower()
@@ -370,6 +411,8 @@ async def handle_modern_request(
     scope: Scope,
     receive: Receive,
     send: Send,
+    *,
+    json_cancel_on_disconnect: bool = False,
 ) -> None:
     """ASGI handler for a single stateless-era POST.
 
@@ -397,7 +440,13 @@ async def handle_modern_request(
         await Response(status_code=406)(scope, receive, send)
         return
 
-    body = await request.body()
+    try:
+        body = await request.body()
+    except ClientDisconnect:
+        logger.debug("Client disconnected before the request body was read")
+        # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+        await Response(status_code=400)(scope, receive, send)
+        return
     try:
         decoded = json.loads(body)
     except (ValueError, RecursionError):
@@ -406,14 +455,14 @@ async def handle_modern_request(
         await _write(rej, scope, receive, send)
         return
     if _is_notification_shaped(decoded):
-        await _acknowledge_notification(decoded, request, scope, receive, send)
+        await _acknowledge_notification(app, lifespan_state, decoded, request, scope, receive, send)
         return
     try:
         req = JSONRPCRequest.model_validate(decoded)
     except ValidationError:
         # A batch, a posted response (clients MUST NOT send those: streamable-http
         # §Sending Messages item 4), or a request whose envelope is malformed.
-        await _write(_INVALID_BODY, scope, receive, send)
+        await _write(_INVALID_BODY.model_copy(update={"id": recover_request_id(body)}), scope, receive, send)
         return
 
     if req.method == "subscriptions/listen" and not has_sse:
@@ -430,15 +479,68 @@ async def handle_modern_request(
         await _write_rejection(rejection, req.id, scope, receive, send)
         return
 
-    verdict = classify_inbound_request(decoded, headers=dict(request.headers))
+    name_param = declared.name_param if (declared := app.get_method(req.method)) else None
+    verdict = classify_inbound_request(decoded, headers=request.headers, name_param=name_param)
     if isinstance(verdict, InboundLadderRejection):
         await _write_rejection(verdict, req.id, scope, receive, send)
         return
 
+    # A listen response IS a notification stream, so it always takes the
+    # SSE path regardless of the JSON-response preference (the TypeScript
+    # and Go SDKs route it the same way).
+    json_only = json_response and req.method != "subscriptions/listen"
+    serve = partial(_serve_request, app, request, req, verdict, lifespan_state, json_only=json_only)
+    if json_only and not json_cancel_on_disconnect:
+        await serve(scope, receive, send)
+    else:
+        await _run_until_disconnect(serve, scope, receive, send)
+
+
+async def _run_until_disconnect(serve: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Run `serve`, cancelling it if the client disconnects. The request body must already have been read."""
+    response_started = False
+
+    async def send_unless_cancelled(message: Message) -> None:
+        nonlocal response_started
+        await anyio.lowlevel.checkpoint_if_cancelled()
+        response_started = True
+        await send(message)
+
+    async def watch_disconnect(cancel_scope: anyio.CancelScope) -> None:
+        while (await receive()).get("type") != "http.disconnect":
+            pass  # pragma: no cover
+        cancel_scope.cancel()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(watch_disconnect, tg.cancel_scope)
+        await serve(scope, receive, send_unless_cancelled)
+        tg.cancel_scope.cancel()
+    await resync_tracer()
+
+    if not response_started:
+        # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+        await Response(status_code=400)(scope, receive, send)
+
+
+async def _serve_request(
+    app: Server[Any],
+    request: Request,
+    req: JSONRPCRequest,
+    verdict: InboundModernRoute,
+    lifespan_state: Any,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    *,
+    json_only: bool,
+) -> None:
+    """Check `req`'s `Mcp-Param-*` headers, dispatch it and write the reply: every step that runs a handler."""
     mcp_param_rejection = await _mcp_param_rejection(app, request, req, verdict, lifespan_state)
     if mcp_param_rejection is not None:
         await _write_rejection(mcp_param_rejection, req.id, scope, receive, send)
         return
+    # A `tools/list` handler that was shielded or waiting on a thread returns normally even when cancelled.
+    await anyio.lowlevel.checkpoint_if_cancelled()
 
     connection = Connection.from_envelope(
         verdict.protocol_version,
@@ -452,14 +554,11 @@ async def handle_modern_request(
         progress_token=progress_token_from_params(req.params),
     )
 
-    if json_response and req.method != "subscriptions/listen":
-        # A listen response IS a notification stream, so it always takes the
-        # SSE path below regardless of the JSON-response preference (the
-        # TypeScript and Go SDKs route it the same way).
+    if json_only:
         msg = await _to_jsonrpc_response(
             req.id, serve_one(app, dctx, req.method, req.params, connection=connection, lifespan_state=lifespan_state)
         )
-        await _write(msg, scope, receive, send)
+        await _write(msg, scope, receive, send, handler_error=_is_handler_error(msg, req, verdict))
         return
 
     send_ch, recv_ch = anyio.create_memory_object_stream[bytes](0)
@@ -475,14 +574,9 @@ async def handle_modern_request(
                 )
             )
 
-    async def watch_disconnect(cancel_scope: anyio.CancelScope) -> None:
-        while (await receive()).get("type") != "http.disconnect":
-            pass  # pragma: no cover
-        cancel_scope.cancel()
-
-    async with recv_ch, anyio.create_task_group() as tg:
+    # `recv_ch` closes before the handler is joined, so a notification sent after a disconnect cannot block it.
+    async with anyio.create_task_group() as tg, recv_ch:
         tg.start_soon(run_handler)
-        tg.start_soon(watch_disconnect, tg.cancel_scope)
 
         event: bytes | None = None
         done = False
@@ -494,10 +588,10 @@ async def handle_modern_request(
 
         if done:
             # Handler completed within the deferral window without emitting:
-            # `application/json` with the table-mapped status. Kernel-dispatch
+            # `application/json` with its own HTTP status. Kernel-dispatch
             # errors (METHOD_NOT_FOUND, missing-capability, INVALID_PARAMS)
             # resolve here in practice.
-            await _write(result[0], scope, receive, send)
+            await _write(result[0], scope, receive, send, handler_error=_is_handler_error(result[0], req, verdict))
         else:
             # First notification arrived, or the deferral window elapsed: commit
             # `text/event-stream` and start pinging so a proxy idle-read timeout
@@ -523,5 +617,3 @@ async def handle_modern_request(
                     except anyio.EndOfStream:
                         done = True
             await send({"type": "http.response.body", "body": _sse_event(result[0]), "more_body": False})
-
-        tg.cancel_scope.cancel()

@@ -4,7 +4,7 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import TextContent, ToolAnnotations
 
-from docs_src.tools import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005
+from docs_src.tools import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005, tutorial006, tutorial007
 from mcp import Client
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -86,6 +86,15 @@ async def test_constraint_violation_is_an_error_the_model_can_read() -> None:
         assert "less than or equal to 50" in result.content[0].text
 
 
+async def test_an_alias_is_the_name_the_client_sees_and_sends() -> None:
+    """tutorial007: the schema and the call say `from`, and the function receives it as `from_`."""
+    async with Client(tutorial007.mcp) as client:
+        (tool,) = (await client.list_tools()).tools
+        assert tool.input_schema["properties"] == snapshot({"from": {"type": "integer"}, "to": {"type": "integer"}})
+        result = await client.call_tool("books_published", {"from": 1960, "to": 1969})
+        assert result.content == [TextContent(type="text", text="Found 3 books published from 1960 to 1969.")]
+
+
 async def test_pydantic_model_parameter() -> None:
     """tutorial004: a `BaseModel` parameter nests its own schema and arrives as a real instance."""
     async with Client(tutorial004.mcp) as client:
@@ -102,3 +111,18 @@ async def test_title_and_annotations() -> None:
         (tool,) = (await client.list_tools()).tools
         assert tool.title == "Search the catalog"
         assert tool.annotations == ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_the_client_receives_the_instructions_when_it_connects(mode: str) -> None:
+    """tutorial006: `instructions=` arrives as `client.instructions`, from discovery or the legacy handshake."""
+    async with Client(tutorial006.mcp, mode=mode) as client:
+        assert client.instructions is not None
+        assert client.instructions == tutorial006.mcp.instructions
+
+
+async def test_a_call_that_ignores_the_instructions_still_runs() -> None:
+    """tutorial006: instructions are advice, so `reserve_book` runs without a `check_stock` before it."""
+    async with Client(tutorial006.mcp) as client:
+        result = await client.call_tool("reserve_book", {"title": "Emma"})
+        assert result.structured_content == snapshot({"result": "Reserved 'Emma'."})

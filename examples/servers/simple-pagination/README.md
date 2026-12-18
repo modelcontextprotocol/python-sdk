@@ -28,34 +28,25 @@ Using the MCP client, you can retrieve paginated items like this using the STDIO
 
 ```python
 import asyncio
-from mcp.client.session import ClientSession
-from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from mcp import Client, StdioServerParameters
 
 
 async def main():
-    async with stdio_client(
-        StdioServerParameters(command="uv", args=["run", "mcp-simple-pagination"])
-    ) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
+    async with Client(StdioServerParameters(command="uv", args=["run", "mcp-simple-pagination"])) as client:
+        tools_page1 = await client.list_tools()
+        print(f"First page: {len(tools_page1.tools)} tools")
+        print(f"Next cursor: {tools_page1.next_cursor}")
 
-            # Get first page of tools
-            tools_page1 = await session.list_tools()
-            print(f"First page: {len(tools_page1.tools)} tools")
-            print(f"Next cursor: {tools_page1.nextCursor}")
+        if tools_page1.next_cursor is not None:
+            tools_page2 = await client.list_tools(cursor=tools_page1.next_cursor)
+            print(f"Second page: {len(tools_page2.tools)} tools")
 
-            # Get second page using cursor
-            if tools_page1.nextCursor:
-                tools_page2 = await session.list_tools(cursor=tools_page1.nextCursor)
-                print(f"Second page: {len(tools_page2.tools)} tools")
+        resources_page1 = await client.list_resources()
+        print(f"First page: {len(resources_page1.resources)} resources")
 
-            # Similarly for resources
-            resources_page1 = await session.list_resources()
-            print(f"First page: {len(resources_page1.resources)} resources")
-
-            # And for prompts
-            prompts_page1 = await session.list_prompts()
-            print(f"First page: {len(prompts_page1.prompts)} prompts")
+        prompts_page1 = await client.list_prompts()
+        print(f"First page: {len(prompts_page1.prompts)} prompts")
 
 
 asyncio.run(main())

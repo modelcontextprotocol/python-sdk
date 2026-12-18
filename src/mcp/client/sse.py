@@ -10,6 +10,7 @@ import mcp_types as types
 from anyio.abc import TaskStatus
 from httpx2 import SSEError
 
+from mcp.client.streamable_http import DEFAULT_MAX_SSE_EVENT_SIZE
 from mcp.shared._compat import resync_tracer
 from mcp.shared._context_streams import create_context_streams
 from mcp.shared._httpx_utils import (
@@ -41,6 +42,8 @@ async def sse_client(
     httpx_client_factory: McpHttpClientFactory = create_mcp_http_client,
     auth: httpx2.Auth | None = None,
     on_session_created: Callable[[str], None] | None = None,
+    *,
+    max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
 ):
     """Client transport for SSE.
 
@@ -62,12 +65,20 @@ async def sse_client(
             they make.
         auth: Optional httpx2 authentication handler.
         on_session_created: Optional callback invoked with the session ID when received.
+        max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
+
+    Raises:
+        httpx2.SSEError: If an event exceeds `max_sse_event_size`. This ends the session, and the
+            error leaves the `async with` block inside an `ExceptionGroup`.
     """
+    if max_sse_event_size is not None and max_sse_event_size <= 0:
+        raise ValueError("max_sse_event_size must be positive or None")
+
     logger.debug(f"Connecting to SSE endpoint: {remove_request_params(url)}")
     async with httpx_client_factory(
         headers=headers, auth=auth, timeout=httpx2.Timeout(timeout, read=sse_read_timeout)
     ) as client:
-        async with sse_within_origin(client, url) as event_source:
+        async with sse_within_origin(client, url, max_event_size=max_sse_event_size) as event_source:
             event_source.response.raise_for_status()
             logger.debug("SSE connection established")
 
@@ -108,7 +119,7 @@ async def sse_client(
                                     continue
                                 try:
                                     message = types.jsonrpc_message_adapter.validate_json(sse.data, by_name=False)
-                                    logger.debug(f"Received server message: {message}")
+                                    logger.debug("Received server message: %s", message)
                                 except Exception as exc:  # pragma: no cover
                                     logger.exception("Error parsing server message")  # pragma: no cover
                                     await read_stream_writer.send(exc)  # pragma: no cover
@@ -132,7 +143,7 @@ async def sse_client(
                     async with write_stream_reader, write_stream:
 
                         async def _send_message(session_message: SessionMessage) -> None:
-                            logger.debug(f"Sending client message: {session_message}")
+                            logger.debug("Sending client message: %s", session_message.message)
                             response = await request_within_origin(
                                 client,
                                 "POST",

@@ -65,8 +65,8 @@ same option on `StreamableHttpParameters`.
 
 !!! warning
     `streamable_http_client` used to take `headers=` and `timeout=` directly. It does not any more:
-    its parameters are `url`, `http_client`, `terminate_on_close`, and `max_sse_event_size`. Reach for `headers=` out
-    of habit and you get:
+    its parameters are `url`, `http_client`, `terminate_on_close`, `max_sse_event_size`, and
+    [`keep_open_on_network_error`](index.md#network-errors). Reach for `headers=` out of habit and you get:
 
     ```text
     TypeError: streamable_http_client() got an unexpected keyword argument 'headers'
@@ -80,6 +80,39 @@ same option on `StreamableHttpParameters`.
     proxies, event hooks, retries and connection limits here. The SDK adds nothing on top and takes
     nothing away, except [redirect handling](#redirects). It is also where OAuth plugs in:
     `httpx2.AsyncClient(auth=OAuthClientProvider(...))`. That whole flow is **[OAuth clients](oauth-clients.md)**.
+
+### A different token for each user
+
+When your application calls a server on behalf of many users, give each user their own `Client`. They can still share one **connection pool**, an `httpx2.AsyncHTTPTransport`:
+
+```python title="client.py" hl_lines="9-10 17"
+--8<-- "docs_src/client_transports/tutorial006.py"
+```
+
+Alice's requests carry her token and Bob's carry his. Each new `Client` costs a few extra requests, so keep it open while that user has calls to make.
+
+* Here `async with` goes on the **pool**, not on each `httpx2.AsyncClient`. Closing any `httpx2.AsyncClient` closes the shared pool, which interrupts every user's calls.
+* `verify=`, `proxy=` and `limits=` go on the pool. With `transport=`, `httpx2` ignores `HTTP_PROXY` and `HTTPS_PROXY`, so pass `proxy=` yourself if you need one.
+* A pre-2026 server can hold a connection open for every connected `Client`, so the example removes the pool's default limit of 100 connections.
+
+!!! warning
+    Don't swap tokens on one shared `Client`. It has one **[cache](caching.md)**, and the cache
+    doesn't look at headers: a resource read for Alice can be served to Bob.
+
+### Per-request headers
+
+For a header whose value changes between calls, like a correlation ID, keep the value in a `ContextVar` and add it from a **request hook**:
+
+```python title="client.py" hl_lines="9 12-14 18 24"
+--8<-- "docs_src/client_transports/tutorial007.py"
+```
+
+The hook sees the context variables of **the task that made the call**. Both orders share one `Client`, and each sends its own `X-Correlation-ID`. If your web framework already keeps a request ID in a `ContextVar`, read that one.
+
+!!! tip
+    If only the MCP server needs the value, you don't need a header. Pass
+    `meta={"com.example/order": "order-1"}` to the call, and the handler finds it in
+    `ctx.request_context.meta`. That works on every transport.
 
 ### Redirects
 
@@ -102,6 +135,14 @@ This holds for any `httpx2.AsyncClient` you pass in: its `follow_redirects` sett
     That is fixed on the server (**[Deploy & scale](../run/deploy.md#behind-a-tls-terminating-proxy)**),
     or by using the exact `https://…/` URL the message suggests.
 
+### Ending the session
+
+On protocol versions before `2026-07-28`, a server can keep a session for your client. Leaving the `async with` block ends it with a `DELETE` request.
+
+That happens even when a cancel scope such as `anyio.fail_after()` interrupts the block. In that case, the client waits at most 5 seconds for the server to answer.
+
+To skip the request and leave the session open, pass `terminate_on_close=False` to `streamable_http_client`.
+
 ## stdio
 
 A **stdio** server is a subprocess. The client launches it, writes JSON-RPC to its stdin and reads JSON-RPC from its stdout. It is how a desktop host runs a server on your machine: a host *is* this code plus a UI, and **[Connect to a real host](../get-started/real-host.md)** is the same relationship seen from the host's side, as a config file.
@@ -116,6 +157,8 @@ Entering the block spawns the process. Leaving it shuts the subprocess down: clo
 
 The child's stderr goes to yours. To send it somewhere else, build the transport yourself with `stdio_client` (from `mcp`) and pass that instead: `Client(stdio_client(server, errlog=log_file))`.
 
+If a result contains bytes that aren't valid UTF-8, you get the replacement character (`U+FFFD`) in their place. To have that call raise an `MCPError` instead, set `encoding_error_handler="strict"` on the `StdioServerParameters`. If the server uses another encoding, set `encoding` to match.
+
 !!! warning
     The child does **not** inherit your environment. It gets a minimal allow-list (`HOME`, `LOGNAME`,
     `PATH`, `SHELL`, `TERM` and `USER` on POSIX) so nothing sensitive leaks into a process you may
@@ -123,6 +166,8 @@ The child's stderr goes to yours. To send it somewhere else, build the transport
 
     A server that needs an API key won't find it there. Pass it explicitly with `env=`; those
     variables are merged on top of the allow-list. That is what `BOOKSHOP_API_KEY` is doing above.
+
+On Windows, the allow-list holds system variables such as `PATH`, `SYSTEMROOT` and `PROGRAMDATA`. Windows variable names are case-insensitive, so a `Path` in `env=` replaces the whole inherited `PATH`.
 
 ## In memory
 
@@ -140,6 +185,12 @@ The same form doubles as an embedding API: an application that constructs the se
 
 `sse_client(url)`, from `mcp.client.sse`, is the HTTP transport that Streamable HTTP superseded. Wrap it the same way, `Client(sse_client("http://localhost:8000/sse"))`, to talk to a server that still speaks it, and don't build anything new on it.
 
+Each message from the server arrives as one event, limited to 1 MiB by default. A larger one ends the session: the `async with` block exits with an `ExceptionGroup` holding an `httpx2.SSEError` that names the limit.
+
+If you expect bigger results, pass `max_sse_event_size` (in bytes) to `sse_client`. For a server you trust, `None` removes the limit.
+
+To change the limit in a `ClientSessionGroup`, open that connection yourself and add it with [`connect_with_session`](session-groups.md#adding-and-removing-servers).
+
 ## The `Transport` protocol
 
 To `Client`, all of the above are the same thing.
@@ -151,6 +202,7 @@ A **transport** is any async context manager that yields a `(read, write)` pair 
 * `Client("http://.../mcp")` (a URL) connects over Streamable HTTP, the production transport.
 * Headers, auth, proxies and timeouts belong on an `httpx2.AsyncClient` you pass to `streamable_http_client(url, http_client=...)`. There is no `headers=` keyword.
 * Use `streamable_http_client(url, max_sse_event_size=...)` to change the byte limit for each SSE event.
+* Each user gets their own `Client`, and they can share a connection pool. Use an `httpx2` request hook to set per-request headers.
 * Redirects are followed only within the URL's own origin (a trailing-slash `307`/`308`), plus `http`→`https` on the same host. Anything else fails with `Redirect to … not followed`; configure the final URL.
 * stdio is `Client(StdioServerParameters(...))`. Wrap it in `stdio_client(...)` yourself only to redirect the child's stderr.
 * The subprocess gets an allow-listed environment, not yours; `env=` adds to it.

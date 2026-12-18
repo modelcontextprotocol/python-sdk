@@ -10,7 +10,7 @@ from inline_snapshot import snapshot
 from mcp_types import MISSING_REQUIRED_CLIENT_CAPABILITY, CallToolResult, Result, TextContent
 from pydantic import ValidationError
 
-from mcp import MCPError
+from mcp import Client, MCPError
 from mcp.client import ClaimContext, ClientExtension, ResultClaim, advertise
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.extension import Extension
@@ -175,3 +175,20 @@ async def test_legacy_ad_omits_claim_bearing_identifiers_but_keeps_claim_less_on
         result = await client.call_tool("declared", {})
 
     assert result.structured_content == {"result": [_FLAGS]}
+
+
+@requirement("extensions:server:advertised")
+async def test_server_advertises_each_extension_with_its_settings() -> None:
+    """Spec-mandated: extensions are advertised by identifier, with an empty object when there are no settings."""
+
+    class Flags(Extension):
+        identifier = _FLAGS
+
+        def settings(self) -> dict[str, Any]:
+            return {"beta": True}
+
+    async with Client(MCPServer("shop", extensions=[Flags(), _ReceiptIssuer()])) as client:
+        assert client.protocol_version == "2026-07-28"
+        assert client.server_capabilities.extensions == snapshot(
+            {"com.example/flags": {"beta": True}, "com.example/receipts": {}}
+        )

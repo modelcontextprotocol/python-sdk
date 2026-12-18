@@ -88,7 +88,7 @@ class ContextReceiveStream(Generic[T]):
         try:
             return await self.receive()
         except anyio.EndOfStream:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
     async def __aenter__(self) -> ContextReceiveStream[T]:
         return self

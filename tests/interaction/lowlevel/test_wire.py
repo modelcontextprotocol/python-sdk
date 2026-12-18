@@ -30,7 +30,7 @@ from mcp_types import (
     TextContent,
 )
 
-from mcp import MCPError
+from mcp import ConnectionClosedError
 from mcp.client import ClientRequestContext, ClientSession
 from mcp.client._memory import InMemoryTransport
 from mcp.client.client import Client
@@ -179,7 +179,7 @@ async def test_closing_the_transport_fails_in_flight_requests_with_connection_cl
                     await session.initialize()
 
                     async def call_and_capture_error() -> None:
-                        with pytest.raises(MCPError) as exc_info:
+                        with pytest.raises(ConnectionClosedError) as exc_info:
                             await session.send_request(
                                 CallToolRequest(params=CallToolRequestParams(name="block")), CallToolResult
                             )

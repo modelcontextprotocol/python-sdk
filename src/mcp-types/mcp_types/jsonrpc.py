@@ -85,7 +85,7 @@ URL_ELICITATION_REQUIRED = -32042
 # SDK error codes: SDK-internal allocations in the implementation-defined band
 # -32000..-32019; not defined by the MCP schema.
 CONNECTION_CLOSED = -32000
-"""SDK-only: the connection closed before a response arrived; never emitted on the wire."""
+"""SDK-only: the connection closed before a response arrived; also sent for requests cut short by shutdown."""
 
 REQUEST_TIMEOUT = -32001
 """SDK-only: a request timed out waiting for its response."""

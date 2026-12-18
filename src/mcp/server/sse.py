@@ -46,10 +46,11 @@ import anyio
 import mcp_types as types
 from pydantic import ValidationError
 from sse_starlette import EventSourceResponse
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from mcp.server._malformed import check_request_id
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, AuthorizationContext, authorization_context
 from mcp.server.transport_security import (
     DEFAULT_MAX_REQUEST_BODY_SIZE,
@@ -183,7 +184,7 @@ class SseServerTransport:
                 logger.debug(f"Sent endpoint event: {client_post_uri_data}")
 
                 async for session_message in write_stream_reader:
-                    logger.debug(f"Sending message via SSE: {session_message}")
+                    logger.debug("Sending message via SSE: %s", session_message.message)
                     await sse_stream_writer.send(
                         {
                             "event": "message",
@@ -205,7 +206,7 @@ class SseServerTransport:
                     await read_stream_writer.aclose()
                     await write_stream_reader.aclose()
                     await sse_stream_reader.aclose()
-                    logging.debug(f"Client session disconnected {session_id}")
+                    logger.debug(f"Client session disconnected {session_id}")
 
                 logger.debug("Starting SSE response task")
                 tg.start_soon(response_wrapper, scope, receive, send)
@@ -246,7 +247,7 @@ class SseServerTransport:
             session_id = UUID(hex=session_id_param)
             logger.debug(f"Parsed session ID: {session_id}")
         except ValueError:
-            logger.warning(f"Received invalid session ID: {session_id_param}")
+            logger.warning("Received invalid session ID: %r", session_id_param[:64])
             response = Response("Invalid session ID", status_code=400)
             return await response(scope, receive, send)
 
@@ -265,12 +266,18 @@ class SseServerTransport:
             response = Response("Could not find session", status_code=404)
             return await response(scope, receive, send)
 
-        body = await request.body()
-        logger.debug(f"Received JSON: {body}")
+        try:
+            body = await request.body()
+        except ClientDisconnect:
+            logger.debug("Client disconnected before the request body was read")
+            # Nobody receives this, but wrapping middleware may treat a missing response as an error.
+            return await Response(status_code=400)(scope, receive, send)
+        logger.debug("Received JSON: %s", body)
 
         try:
             message = types.jsonrpc_message_adapter.validate_json(body, by_name=False)
-            logger.debug(f"Validated client message: {message}")
+            check_request_id(message, body)
+            logger.debug("Validated client message: %s", message)
         except ValidationError as err:
             logger.exception("Failed to parse message")
             response = Response("Could not parse message", status_code=400)
@@ -281,7 +288,6 @@ class SseServerTransport:
         # Pass the ASGI scope for framework-agnostic access to request data
         metadata = ServerMessageMetadata(request_context=request)
         session_message = SessionMessage(message, metadata=metadata)
-        logger.debug(f"Sending session message to writer: {session_message}")
         response = Response("Accepted", status_code=202)
         await response(scope, receive, send)
         await writer.send(session_message)

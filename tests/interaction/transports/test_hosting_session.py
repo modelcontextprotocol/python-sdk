@@ -6,6 +6,7 @@ Everything else is `Client`-driven against the same mounted session manager. Tra
 behaviour is covered by the `connect`-fixture matrix.
 """
 
+import logging
 import re
 
 import anyio
@@ -13,9 +14,11 @@ import httpx2
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import JSONRPCResponse, ListToolsResult, PaginatedRequestParams, Tool
+from starlette.types import Message, Receive, Scope, Send
 
 from mcp.server import Server, ServerRequestContext
 from tests.interaction._connect import (
+    BASE_URL,
     base_headers,
     client_via_http,
     initialize_body,
@@ -119,6 +122,43 @@ async def test_delete_terminates_the_session_and_subsequent_requests_return_404(
         )
 
 
+@requirement("hosting:session:ended-after-202")
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"}, id="notification"),
+        pytest.param({"jsonrpc": "2.0", "id": 1, "result": {}}, id="response"),
+    ],
+)
+async def test_post_overtaken_by_a_delete_is_answered_once_and_logs_no_error(
+    body: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A DELETE landing between a message's 202 and its delivery is not a server error (SDK-defined)."""
+    statuses: list[tuple[str, int]] = []
+
+    async with mounted_app(_server()) as (http, manager):
+        headers = base_headers(session_id=await initialize_via_http(http))
+
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            async def send_then_delete(message: Message) -> None:
+                await send(message)
+                if message["type"] == "http.response.start":
+                    statuses.append(("POST", message["status"]))
+                else:
+                    delete = await http.delete("/mcp", headers=headers)
+                    statuses.append(("DELETE", delete.status_code))
+
+            await manager.handle_request(scope, receive, send_then_delete)
+
+        # Unlike the suite's bridge, `ASGITransport` surfaces what the app raises after it has responded.
+        transport = httpx2.ASGITransport(app)
+        with anyio.fail_after(5):
+            await transport.handle_async_request(httpx2.Request("POST", f"{BASE_URL}/mcp", json=body, headers=headers))
+
+    assert statuses == [("POST", 202), ("DELETE", 200)]
+    assert [r.getMessage() for r in caplog.records if r.name.startswith("mcp") and r.levelno >= logging.WARNING] == []
+
+
 @requirement("hosting:session:isolation")
 async def test_terminating_one_session_leaves_others_working() -> None:
     """Terminating one session on a manager does not disturb a concurrent session on the same manager."""
@@ -172,6 +212,51 @@ async def test_stateless_mode_never_issues_a_session_id() -> None:
     assert result.tools[0].name == "noop"
     assert all("mcp-session-id" not in request.headers for request in requests)
     assert "DELETE" not in {request.method for request in requests}
+
+
+@requirement("hosting:stateless:get-405")
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param(base_headers(), id="listening"),
+        pytest.param(base_headers() | {"last-event-id": "1"}, id="resuming"),
+        pytest.param({"accept": "text/event-stream"}, id="no-protocol-version"),
+        pytest.param({"accept": "application/json"}, id="not-accepting-sse"),
+    ],
+)
+async def test_stateless_mode_answers_get_with_405(headers: dict[str, str]) -> None:
+    """Spec-mandated: a server that offers no standalone stream answers GET with 405."""
+    async with mounted_app(_server(), stateless_http=True) as (http, _):
+        with anyio.fail_after(5):
+            response = await http.get("/mcp", headers=headers)
+
+    assert (response.status_code, response.headers.get("allow")) == snapshot((405, "POST"))
+    assert response.json() == snapshot(
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Method Not Allowed"}}
+    )
+
+
+@requirement("hosting:http:method-405")
+@pytest.mark.parametrize("method", ["DELETE", "HEAD", "PUT"])
+async def test_stateless_mode_names_post_as_the_only_allowed_method(method: str) -> None:
+    """A 405 lists the methods the endpoint does support (RFC 9110 section 15.5.6)."""
+    async with mounted_app(_server(), stateless_http=True) as (http, _):
+        response = await http.request(method, "/mcp", headers=base_headers())
+
+    assert (response.status_code, response.headers.get("allow")) == snapshot((405, "POST"))
+
+
+@requirement("hosting:http:dns-rebinding")
+async def test_stateless_mode_checks_host_and_origin_before_the_method() -> None:
+    """A GET with a disallowed Origin gets 403 (spec-mandated) and one with a disallowed Host 421 (SDK-defined)."""
+    # transport_security=None selects the default localhost allowlists.
+    async with mounted_app(_server(), stateless_http=True, transport_security=None) as (http, _):
+        with anyio.fail_after(5):
+            bad_origin = await http.get("/mcp", headers=base_headers() | {"origin": "http://evil.example"})
+            bad_host = await http.get("/mcp", headers=base_headers() | {"host": "evil.example"})
+
+    assert (bad_origin.status_code, bad_origin.text) == snapshot((403, "Invalid Origin header"))
+    assert (bad_host.status_code, bad_host.text) == snapshot((421, "Invalid Host header"))
 
 
 @requirement("hosting:stateless:concurrent-clients")

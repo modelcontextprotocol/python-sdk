@@ -3,12 +3,14 @@
 `ServerSession` is a thin per-request proxy over two `Outbound` channels and a
 `Connection`. Tested with stub outbounds so we can assert what reaches the wire
 (method, params, `CallOptions`) and which channel it routed to, without standing
-up a transport.
+up a transport. What a handler learns from a client's declared capabilities is
+tested over a real connection.
 """
 
 from collections.abc import Mapping
 from typing import Any
 
+import anyio
 import mcp_types as types
 import pytest
 from mcp_types import (
@@ -21,7 +23,10 @@ from mcp_types import (
 from mcp_types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
 from pydantic import ValidationError
 
+from mcp import ClientSession
+from mcp.client._memory import InMemoryTransport
 from mcp.server.connection import Connection
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.session import ServerSession
 from mcp.shared.dispatcher import CallOptions
 from mcp.shared.message import ServerMessageMetadata
@@ -294,6 +299,94 @@ def test_check_client_capability_delegates_to_connection():
     session = _make_session(outbound, capabilities=ClientCapabilities(sampling=SamplingCapability()))
     assert session.check_client_capability(ClientCapabilities(sampling=SamplingCapability())) is True
     assert session.check_client_capability(ClientCapabilities(experimental={"x": {}})) is False
+
+
+async def _checks_passed_by(declared: dict[str, Any], checks: dict[str, dict[str, Any]]) -> list[str]:
+    """Connect a client declaring `declared` and return the names of the `checks` a tool sees it pass.
+
+    Sends its own `initialize` because `Client` cannot declare arbitrary capabilities.
+    """
+    server = MCPServer("checker")
+
+    @server.tool()
+    async def run_checks(ctx: Context) -> list[str]:
+        return [
+            name
+            for name, capability in checks.items()
+            if ctx.session.check_client_capability(ClientCapabilities.model_validate(capability))
+        ]
+
+    initialize = types.InitializeRequest(
+        params=types.InitializeRequestParams(
+            protocol_version=LATEST_HANDSHAKE_VERSION,
+            capabilities=ClientCapabilities.model_validate(declared),
+            client_info=Implementation(name="client", version="0"),
+        )
+    )
+    with anyio.fail_after(5):
+        async with InMemoryTransport(server) as (read, write), ClientSession(read, write) as session:
+            session.adopt(await session.send_request(initialize, types.InitializeResult))
+            await session.send_notification(types.InitializedNotification())
+            result = await session.call_tool("run_checks")
+    return result.structured_content["result"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("declared", "passed"),
+    [
+        pytest.param({}, [], id="undeclared"),
+        pytest.param({"elicitation": {}}, ["any", "form"], id="empty"),
+        pytest.param({"elicitation": {"form": {}}}, ["any", "form"], id="form"),
+        pytest.param({"elicitation": {"url": {}}}, ["any", "url"], id="url"),
+        pytest.param({"elicitation": {"form": {}, "url": {}}}, ["any", "form", "url", "both"], id="both"),
+    ],
+)
+async def test_check_client_capability_passes_only_for_declared_elicitation_modes(
+    declared: dict[str, Any], passed: list[str]
+):
+    """Spec-mandated: a client supports the modes it declares, and an empty declaration means form only.
+    SDK-defined: a check that names no mode passes for either."""
+    checks: dict[str, dict[str, Any]] = {
+        "any": {"elicitation": {}},
+        "form": {"elicitation": {"form": {}}},
+        "url": {"elicitation": {"url": {}}},
+        "both": {"elicitation": {"form": {}, "url": {}}},
+    }
+    assert await _checks_passed_by(declared, checks) == passed
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("declared", "passed"),
+    [
+        pytest.param({}, [], id="undeclared"),
+        pytest.param({"tasks": {}}, ["any"], id="empty"),
+        pytest.param({"tasks": {"requests": {"sampling": {}, "elicitation": {}}}}, ["any"], id="no-request-named"),
+        pytest.param(
+            {"tasks": {"list": {}, "requests": {"sampling": {"createMessage": {}}}}},
+            ["any", "list", "sampling"],
+            id="list-and-sampling",
+        ),
+        pytest.param(
+            {"tasks": {"cancel": {}, "requests": {"elicitation": {"create": {}}}}},
+            ["any", "cancel", "elicitation"],
+            id="cancel-and-elicitation",
+        ),
+    ],
+)
+async def test_check_client_capability_passes_only_for_declared_task_operations(
+    declared: dict[str, Any], passed: list[str]
+):
+    """Spec-mandated (2025-11-25): a client supports only the task operations and request types it declares."""
+    checks: dict[str, dict[str, Any]] = {
+        "any": {"tasks": {}},
+        "list": {"tasks": {"list": {}}},
+        "cancel": {"tasks": {"cancel": {}}},
+        "sampling": {"tasks": {"requests": {"sampling": {"createMessage": {}}}}},
+        "elicitation": {"tasks": {"requests": {"elicitation": {"create": {}}}}},
+    }
+    assert await _checks_passed_by(declared, checks) == passed
 
 
 def test_protocol_version_proxies_connection():

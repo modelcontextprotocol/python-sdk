@@ -8,7 +8,7 @@ from mcp_types import RequestId
 
 # Internal surface package; imported as the gate's source of truth for spec-valid property schemas.
 from mcp_types._v2025_11_25 import PrimitiveSchemaDefinition
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 from typing_extensions import TypeAliasType
@@ -71,6 +71,47 @@ class _ElicitationJsonSchema(GenerateJsonSchema):
             result.pop("default", None)
         return result
 
+    def handle_ref_overrides(self, json_schema: JsonSchemaValue) -> JsonSchemaValue:
+        # By default pydantic drops a field's title or description when it matches its enum's name or docstring.
+        labels = {key: json_schema[key] for key in ("title", "description") if key in json_schema}
+        return super().handle_ref_overrides(json_schema) | labels
+
+
+def _string_choices(schema: JsonSchemaValue) -> list[str]:
+    if schema.get("type") != "string":
+        return []
+    return [schema["const"]] if "const" in schema else schema.get("enum", [])
+
+
+def _references(node: JsonValue, ref: str) -> bool:
+    if isinstance(node, dict):
+        return node.get("$ref") == ref or any(_references(child, ref) for child in node.values())
+    return isinstance(node, list) and any(_references(child, ref) for child in node)
+
+
+def _inline_string_choices(json_schema: JsonSchemaValue) -> None:
+    """Give the spec's inline `enum` to a string `Enum` (a `$ref`) and a one-value `Literal` (a `const`).
+
+    Runs on the finished schema so that a model's own schema hooks still see what pydantic generates.
+    """
+    definitions = {f"#/$defs/{name}": definition for name, definition in json_schema.get("$defs", {}).items()}
+    for field_name, prop in json_schema.get("properties", {}).items():
+        target = prop["items"] if isinstance(prop.get("items"), dict) else prop
+        choices = _string_choices(definitions.get(target.get("$ref"), target))
+        # Titled options (`anyOf` in a list, `oneOf` otherwise) take the place of `enum`.
+        if not choices or "anyOf" in target:
+            continue
+        if "enum" not in target and "oneOf" not in target:
+            target["enum"] = list(dict.fromkeys(choices))  # `Enum` aliases repeat a value
+        if target.get("$ref") in definitions:
+            ref = target.pop("$ref")
+            target["type"] = "string"
+            prop.setdefault("title", GenerateJsonSchema().get_title_from_name(field_name))
+            if not _references(json_schema, ref):
+                del json_schema["$defs"][ref.removeprefix("#/$defs/")]
+    if json_schema.get("$defs") == {}:
+        del json_schema["$defs"]
+
 
 def _validate_rendered_properties(json_schema: dict[str, Any]) -> None:
     """Reject any `properties` entry the spec's `PrimitiveSchemaDefinition` won't accept.
@@ -96,6 +137,7 @@ def render_elicitation_schema(schema: type[BaseModel]) -> dict[str, Any]:
             `PrimitiveSchemaDefinition` does not accept.
     """
     json_schema = schema.model_json_schema(schema_generator=_ElicitationJsonSchema)
+    _inline_string_choices(json_schema)
     _validate_rendered_properties(json_schema)
     return json_schema
 

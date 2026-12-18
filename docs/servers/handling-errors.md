@@ -135,6 +135,8 @@ Send `get_author` a `title` that isn't a string and the SDK rejects it against t
 
 It means a whole class of `raise` statements you don't write: don't re-validate your own type hints.
 
+The error names the argument and the rule it broke, and leaves out the value that was sent. This isn't full redaction: dictionary keys can still appear, and so can a value that a validator (yours or Pydantic's) quotes in its own message.
+
 !!! info
     Everything a **client** sees on this page, the in-memory `Client` you'll write tests with
     sees too. Even `raise_exceptions=True` doesn't hand a failing

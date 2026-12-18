@@ -75,22 +75,24 @@ If the inbound message carries no trace context, for example a request from a cl
 the SDK, the server span simply parents to whatever span is already current on the server, rather
 than starting a brand-new orphan trace.
 
+A failed tool call shows up at both ends. When the result has `is_error=True`, the client span and
+the server span both get an error status, with `error.type` set to `"tool_error"`.
+
 ## Turning it off
 
 Tracing is a middleware, the first one on your server's list. If you really want a server that
 emits no spans, take it off:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    That import has a leading underscore, and that is on purpose. The class is provisional, the
-    same way [`Server.middleware`](../advanced/middleware.md) is provisional, so the import path is something
+    That line removes whichever middleware is first, so run it once, right after you create the
+    server. Running it again silently removes the one that
+    [protects `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    The [middleware list](../advanced/middleware.md) is provisional, so it is something
     you should expect to change. You almost never need this: with no exporter installed the spans
     are free, so the usual answer is to leave them on and not install an exporter.
 

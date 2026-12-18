@@ -3,6 +3,7 @@
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     ErrorData,
     GetPromptResult,
@@ -123,8 +124,7 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
 
     The decorated function is wrapped in pydantic's validate_call, so a value that cannot be
     coerced to the parameter's annotation fails before the body executes; `ran` stays empty to
-    prove it. The client sees only the SDK's rendering-error message naming the prompt, with the
-    pydantic detail withheld.
+    prove it. Known gap: the caller's mistake is reported as an internal error, not `INVALID_PARAMS`.
     """
     mcp = MCPServer("prompter")
     ran: list[str] = []
@@ -140,7 +140,7 @@ async def test_get_prompt_with_a_wrong_type_argument_is_rejected_before_the_func
             await client.get_prompt("repeat", {"phrase": "hi", "count": "many"})
 
     assert ran == []
-    assert exc_info.value.error == snapshot(ErrorData(code=0, message="Error rendering prompt repeat"))
+    assert exc_info.value.error == snapshot(ErrorData(code=INTERNAL_ERROR, message="Internal server error"))
 
 
 @requirement("mcpserver:prompt:optional-args")
@@ -198,5 +198,30 @@ async def test_registering_a_duplicate_prompt_name_warns_and_keeps_the_first(
         GetPromptResult(
             description="The first registration; this is the one that wins.",
             messages=[PromptMessage(role="user", content=TextContent(text="first"))],
+        )
+    )
+
+
+@requirement("mcpserver:prompt:meta")
+async def test_prompt_meta_is_listed_but_not_copied_onto_the_rendered_result(
+    connect: Connect, unstamped: Unstamp
+) -> None:
+    """SDK-defined: `meta=` describes the prompt itself, so it arrives unchanged in prompts/list only."""
+    meta = {"com.example/menu": {"group": "greetings", "position": 1}}
+    mcp = MCPServer("prompter")
+
+    @mcp.prompt(meta=meta)
+    def greet() -> str:
+        """A greeting."""
+        return "Say hello."
+
+    async with connect(mcp) as client:
+        listed = await client.list_prompts()
+        rendered = await client.get_prompt("greet")
+
+    assert [prompt.meta for prompt in listed.prompts] == [meta]
+    assert unstamped(rendered) == snapshot(
+        GetPromptResult(
+            description="A greeting.", messages=[PromptMessage(role="user", content=TextContent(text="Say hello."))]
         )
     )

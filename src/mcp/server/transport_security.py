@@ -27,16 +27,55 @@ class TransportSecuritySettings(BaseModel):
     """Enable DNS rebinding protection (recommended for production)."""
 
     allowed_hosts: list[str] = Field(default_factory=list)
-    """List of allowed Host header values.
+    """List of allowed Host header values, compared case-insensitively.
 
-    Only applies when `enable_dns_rebinding_protection` is `True`.
+    Only applies when `enable_dns_rebinding_protection` and `validate_host` are `True`.
     """
 
     allowed_origins: list[str] = Field(default_factory=list)
-    """List of allowed Origin header values.
+    """List of allowed Origin header values, compared case-insensitively.
+
+    An entry such as `moz-extension://*` allows every origin with that scheme. `http://*` and `https://*`
+    are not wildcards: list each HTTP or HTTPS origin.
+
+    Only applies when `enable_dns_rebinding_protection` and `validate_origin` are `True`.
+    """
+
+    validate_host: bool = True
+    """Check the Host header against `allowed_hosts`.
+
+    Turn this off only if something else, such as a reverse proxy, validates the Host header.
 
     Only applies when `enable_dns_rebinding_protection` is `True`.
     """
+
+    validate_origin: bool = True
+    """Check the Origin header, when a request has one, against `allowed_origins`.
+
+    The MCP specification requires servers to validate the Origin header, so turning this off leaves that to you.
+
+    Only applies when `enable_dns_rebinding_protection` is `True`.
+    """
+
+
+def _is_allowed(value: str, allowlist: list[str]) -> bool:
+    """Whether a Host or Origin value is in the allowlist, where an entry ending in `:*` matches any port."""
+    # Scheme and host are case-insensitive (RFC 9110 section 4.2.3), and neither header carries a path.
+    value = value.lower()
+    entries = {entry.lower() for entry in allowlist}
+    if value in entries:
+        return True
+    base, colon, port = value.rpartition(":")
+    return bool(colon and port.isascii() and port.isdigit() and f"{base}:*" in entries)
+
+
+def _is_scheme_allowed(origin: str, allowlist: list[str]) -> bool:
+    """Whether the allowlist has a `<scheme>://*` entry for this origin's scheme, ignoring case."""
+    scheme, separator, _ = origin.lower().partition("://")
+    # A wildcard for http or https would let in every website.
+    if not separator or scheme in ("http", "https"):
+        return False
+    return any(entry.lower() == f"{scheme}://*" for entry in allowlist)
 
 
 # TODO(Marcelo): This should be a proper ASGI middleware. I'm sad to see this.
@@ -53,15 +92,10 @@ class TransportSecurityMiddleware:
             logger.warning("Missing Host header in request")
             return False
 
-        # Check exact match first
-        if host in self.settings.allowed_hosts:
+        if _is_allowed(host, self.settings.allowed_hosts):
             return True
 
-        base_host, colon, port = host.rpartition(":")
-        if colon and port.isascii() and port.isdigit() and f"{base_host}:*" in self.settings.allowed_hosts:
-            return True
-
-        logger.warning(f"Invalid Host header: {host}")
+        logger.warning("Invalid Host header: %r", host[:256])
         return False
 
     def _validate_origin(self, origin: str | None) -> bool:
@@ -70,15 +104,11 @@ class TransportSecurityMiddleware:
         if not origin:
             return True
 
-        # Check exact match first
-        if origin in self.settings.allowed_origins:
+        allowlist = self.settings.allowed_origins
+        if _is_allowed(origin, allowlist) or _is_scheme_allowed(origin, allowlist):
             return True
 
-        base_origin, colon, port = origin.rpartition(":")
-        if colon and port.isascii() and port.isdigit() and f"{base_origin}:*" in self.settings.allowed_origins:
-            return True
-
-        logger.warning(f"Invalid Origin header: {origin}")
+        logger.warning("Invalid Origin header: %r", origin[:256])
         return False
 
     def _validate_content_type(self, content_type: str | None) -> bool:
@@ -102,12 +132,12 @@ class TransportSecurityMiddleware:
 
         # Validate Host header
         host = request.headers.get("host")
-        if not self._validate_host(host):
+        if self.settings.validate_host and not self._validate_host(host):
             return Response("Invalid Host header", status_code=421)
 
         # Validate Origin header
         origin = request.headers.get("origin")
-        if not self._validate_origin(origin):
+        if self.settings.validate_origin and not self._validate_origin(origin):
             return Response("Invalid Origin header", status_code=403)
 
         return None

@@ -231,8 +231,7 @@ async def test_request_before_initialization_is_rejected() -> None:
     """A feature request sent before the handshake completes is rejected; ping is exempt.
 
     Client always initializes on entry, so this drives a bare ClientSession that never sends
-    initialize. The server's stated reason for the rejection never reaches the client: the error
-    is reported as a generic invalid-params failure.
+    initialize. The handshake-era spec names no error for this case, so the error is SDK-defined.
     """
 
     async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
@@ -253,7 +252,7 @@ async def test_request_before_initialization_is_rejected() -> None:
             pong = await session.send_ping()
 
     assert exc_info.value.error == snapshot(
-        ErrorData(code=INVALID_PARAMS, message="Invalid request parameters", data="")
+        ErrorData(code=INVALID_PARAMS, message="Received request before initialization was complete", data="")
     )
     assert pong == snapshot(EmptyResult())
 

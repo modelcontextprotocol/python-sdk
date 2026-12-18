@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from mcp_types import INVALID_PARAMS, CallToolResult
+from mcp_types import INVALID_PARAMS
 from opentelemetry.trace import SpanKind, StatusCode
 from pydantic import ValidationError
 
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
-from mcp.shared._otel import extract_trace_context, otel_span
+from mcp.shared._otel import extract_trace_context, otel_span, record_result
 from mcp.shared.exceptions import MCPError
 
 
@@ -58,15 +58,5 @@ class OpenTelemetryMiddleware(ServerMiddleware[Any]):
                 span.record_exception(e)
                 span.set_status(StatusCode.ERROR, str(e))
                 raise
-            if ctx.method == "tools/call":
-                # Tool errors are detected pre-serialization, so only shapes that reach the wire as an error
-                # count: the model, or the camelCase alias (`is_error` is dropped by the alias-only wire
-                # validation). A raw-dict `isError` is matched as a literal bool only - non-bool coercible
-                # values (1, "true") would serialize to an error but are rare enough to leave undetected.
-                match result:
-                    case CallToolResult(is_error=True) | {"isError": True}:
-                        span.set_attribute("error.type", "tool_error")
-                        span.set_status(StatusCode.ERROR)
-                    case _:
-                        pass
+            record_result(span, ctx.method, result)
             return result

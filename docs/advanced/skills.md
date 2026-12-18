@@ -13,6 +13,11 @@ The SDK ships this as the built-in `Skills` extension (`io.modelcontextprotocol/
 one on the server side and one on the client side. If [Extensions](extensions.md) are new to you,
 skim that page first.
 
+!!! warning
+    The Skills API is **provisional** and may change in a 2.x minor release. The extension is in
+    [Beta](https://modelcontextprotocol.io/extensions/overview#extension-lifecycle), so its
+    specification can still make breaking changes.
+
 !!! info
     `Skills` gives you the **protocol** primitives: request/response handling, capability
     advertisement, and SEP-2640 conformance validation.
@@ -115,6 +120,10 @@ capabilities. Omitting it advertises neither the setting nor the method — a cl
 `resources/directory/read` against such a server gets `METHOD_NOT_FOUND`. On the client side,
 `read_directory` raises before it sends anything if the connected server hasn't advertised the
 setting.
+
+A request whose path has a `.` or `..` segment or a doubled slash gets `INVALID_PARAMS` before your
+handler runs. That check only sees the string, so a handler that reads from disk should still build
+its path with `mcp.shared.path_security.safe_join`.
 
 ## Protocol version and caching
 
