@@ -76,7 +76,7 @@ class TestFunctionResource:
         )
         content = await resource.read()
         assert isinstance(content, str)
-        assert '"key": "value"' in content
+        assert content == '{"key":"value"}'
 
     @pytest.mark.anyio
     async def test_error_handling(self):
@@ -107,7 +107,7 @@ class TestFunctionResource:
             fn=lambda: MyModel(name="test"),
         )
         content = await resource.read()
-        assert content == '{\n  "name": "test"\n}'
+        assert content == '{"name":"test"}'
 
     @pytest.mark.anyio
     async def test_custom_type_conversion(self):

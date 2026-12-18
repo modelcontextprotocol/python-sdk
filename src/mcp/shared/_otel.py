@@ -6,12 +6,14 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
-from mcp_types import CallToolResult
+from mcp_types import CallToolResult, ErrorData, RequestId
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract, inject
-from opentelemetry.trace import SpanKind, StatusCode, get_current_span, get_tracer
+from opentelemetry.trace import SpanKind, StatusCode, get_current_span, get_tracer, set_span_in_context
 from opentelemetry.trace.span import Span
 from pydantic import BaseModel
+
+from mcp.shared._per_request_error import PerRequestError
 
 _tracer = get_tracer("mcp-python-sdk")
 
@@ -36,6 +38,47 @@ def otel_span(
         set_status_on_exception=set_status_on_exception,
     ) as span:
         yield span
+
+
+class SendSpan:
+    """The span of an outgoing request. If middleware retries the request, the span describes the last attempt."""
+
+    def __init__(self, span: Span) -> None:
+        self._span = span
+        self.response: dict[str, Any] | ErrorData | None = None
+
+    def trace_context(self) -> dict[str, Any]:
+        """Return the `_meta` entries that identify this span and carry the current baggage."""
+        entries: dict[str, Any] = {}
+        inject(entries, set_span_in_context(self._span))
+        return entries
+
+    def start_attempt(self, request_id: RequestId) -> None:
+        self._span.set_attribute("jsonrpc.request.id", str(request_id))
+        self.response = None
+
+
+@contextmanager
+def send_span(method: str, params: Mapping[str, Any]) -> Generator[SendSpan]:
+    """Create the span of an outgoing request, and record the response when the span ends."""
+    target = params.get("name")
+    name = f"MCP send {method}{f' {target}' if isinstance(target, str) else ''}"
+    error: PerRequestError | None = None
+    with otel_span(name, kind=SpanKind.CLIENT, attributes={"mcp.method.name": method}) as span:
+        sent = SendSpan(span)
+        try:
+            yield sent
+        except PerRequestError as exc:  # The span would record its cause, which may contain a secret.
+            error = exc
+        finally:
+            if isinstance(sent.response, ErrorData):
+                code = str(sent.response.code)
+                span.set_attributes({"error.type": code, "rpc.response.status_code": code})
+                span.set_status(StatusCode.ERROR, sent.response.message)
+            else:
+                record_result(span, method, sent.response)
+    if error is not None:
+        raise error
 
 
 def record_result(span: Span, method: str, result: BaseModel | dict[str, Any] | None) -> None:

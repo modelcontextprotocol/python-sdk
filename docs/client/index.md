@@ -30,7 +30,7 @@ That serves it at `http://localhost:8000/mcp`. The client is its own program. Sa
 
 `Client` takes one positional argument and resolves the transport from its type:
 
-* A URL string (`Client("http://localhost:8000/mcp")`): Streamable HTTP, the transport you deploy behind.
+* A URL string (`Client("http://localhost:8000/mcp")`): Streamable HTTP, the transport you deploy behind. If the server needs a token, add `auth=` (see **[OAuth](oauth.md)**).
 * A `StdioServerParameters`: the command to launch as a local **subprocess**, spoken to over its stdin and stdout.
 * A **transport**: anything you can `async with ... as (read, write)`, such as `streamable_http_client(url, http_client=...)` around your own HTTP client.
 * An `MCPServer` (or low-level `Server`) instance: connected **in-process**, with no subprocess and no port. That one is for tests, and **[Testing](../get-started/testing.md)** builds on it.
@@ -99,7 +99,7 @@ The second tool, `lookup_book`, was registered without a `title=`, so its `tool.
 The server's `lookup_book` returns a Pydantic `Book`. Here is what the client sees:
 
 ```python
-result.content             # [TextContent(type='text', text='{\n  "title": "Dune",\n  "author": "Frank Herbert",\n  "year": 1965\n}')]
+result.content             # [TextContent(type='text', text='{"title":"Dune","author":"Frank Herbert","year":1965}')]
 result.structured_content  # {'title': 'Dune', 'author': 'Frank Herbert', 'year': 1965}
 result.is_error            # False
 ```

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from mcp_types import Resource
 
+from mcp.client.client import Client
 from mcp.client.extension import ClientExtension
 from mcp.client.session import ClientSession
 from mcp.shared.skills import (
@@ -53,9 +54,9 @@ class Skills(ClientExtension):
 
     identifier = EXTENSION_ID
 
-    def bind(self, session: ClientSession) -> SkillsClient:
-        """Return the SEP-2640 verbs bound to `session`."""
-        return SkillsClient(session)
+    def bind(self, client: Client) -> SkillsClient:
+        """Return the Skills API for `client`."""
+        return SkillsClient(client.session)
 
 
 class SkillsClient:

@@ -813,7 +813,7 @@ async def test_runner_handler_returning_unsupported_type_surfaces_as_error(
         with pytest.raises(MCPError) as exc:
             await client.send_raw_request("tools/list", None)
     assert exc.value.error == ErrorData(code=INTERNAL_ERROR, message="Internal server error")
-    assert "handler returned int" in caplog.text
+    assert "handler or middleware returned int" in caplog.text
 
 
 @pytest.mark.anyio

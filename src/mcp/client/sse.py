@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -10,15 +10,20 @@ import mcp_types as types
 from anyio.abc import TaskStatus
 from httpx2 import SSEError
 
+from mcp.client._message_kind import MESSAGE_KIND_EXTENSION, SSE_TRANSPORT_EXTENSION, message_kind
 from mcp.client.streamable_http import DEFAULT_MAX_SSE_EVENT_SIZE
 from mcp.shared._compat import resync_tracer
-from mcp.shared._context_streams import create_context_streams
+from mcp.shared._context_streams import ContextSendStream, create_context_streams
+from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._httpx_utils import (
+    SERVER_URL_EXTENSION,
     McpHttpClientFactory,
     create_mcp_http_client,
     request_within_origin,
     sse_within_origin,
 )
+from mcp.shared._per_request_error import PerRequestError
+from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
 
 logger = logging.getLogger(__name__)
@@ -31,6 +36,19 @@ def remove_request_params(url: str) -> str:
 def _extract_session_id_from_endpoint(endpoint_url: str) -> str | None:
     query_params = parse_qs(urlparse(endpoint_url).query)
     return query_params.get("sessionId", [None])[0] or query_params.get("session_id", [None])[0]
+
+
+async def _report_send_error(
+    writer: ContextSendStream[SessionMessage | Exception], message: types.JSONRPCMessage, exc: PerRequestError
+) -> None:
+    """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
+    if not isinstance(message, types.JSONRPCRequest):
+        logger.error("Failed to send a notification or response: %s", exc)  # A traceback could contain tokens.
+        return
+    error = types.ErrorData(code=types.CONNECTION_CLOSED, message=f"HTTP request failed: {type(exc).__name__}")
+    reply = types.JSONRPCError(jsonrpc="2.0", id=message.id, error=error)
+    with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):  # The session is closing.
+        await writer.send(SessionMessage(reply, ErrorMetadata(error_type=MCPError, cause=exc)))
 
 
 @asynccontextmanager
@@ -138,18 +156,34 @@ async def sse_client(
                 finally:
                     await read_stream_writer.aclose()
 
+            reader_scope = anyio.CancelScope()  # Cancelling this ends the session.
+
+            async def run_reader(task_status: TaskStatus[str]) -> None:
+                with reader_scope:
+                    await sse_reader(task_status)
+
             async def post_writer(endpoint_url: str):
                 try:
                     async with write_stream_reader, write_stream:
 
                         async def _send_message(session_message: SessionMessage) -> None:
                             logger.debug("Sending client message: %s", session_message.message)
-                            response = await request_within_origin(
-                                client,
-                                "POST",
-                                endpoint_url,
-                                json=session_message.message.model_dump(by_alias=True, mode="json", exclude_unset=True),
-                            )
+                            message = session_message.message
+                            body = message.model_dump(by_alias=True, mode="json", exclude_unset=True)
+                            extensions = {
+                                SERVER_URL_EXTENSION: str(url),
+                                MESSAGE_KIND_EXTENSION: message_kind(message),
+                                SSE_TRANSPORT_EXTENSION: True,
+                            }
+                            try:
+                                response = await request_within_origin(
+                                    client, "POST", endpoint_url, json=body, extensions=extensions
+                                )
+                            except PerRequestError as exc:
+                                await _report_send_error(read_stream_writer, message, exc)
+                                if message_kind(message) == "response":  # The server would wait for it forever.
+                                    reader_scope.cancel()
+                                return
                             response.raise_for_status()
                             logger.debug(f"Client message sent successfully: {response.status_code}")
 
@@ -173,7 +207,7 @@ async def sse_client(
                 write_stream_reader,
                 anyio.create_task_group() as tg,
             ):
-                endpoint_url = await tg.start(sse_reader)
+                endpoint_url = await tg.start(run_reader)
                 logger.debug(f"Starting post writer with endpoint URL: {endpoint_url}")
                 tg.start_soon(post_writer, endpoint_url)
 

@@ -7,7 +7,10 @@ Handlers reach it as `ctx.session` and use the typed helpers (`elicit_form`,
 """
 
 import logging
-from typing import Any, TypeVar, overload
+from collections.abc import Mapping
+from copy import copy
+from functools import partial
+from typing import TYPE_CHECKING, Any, Self, TypeVar, overload
 
 import mcp_types as types
 from mcp_types import methods as _methods
@@ -17,9 +20,13 @@ from typing_extensions import deprecated
 
 from mcp.server.connection import Connection, allowed_log_levels
 from mcp.server.validation import validate_sampling_tools, validate_tool_use_result_messages, wants_sampling_tools
-from mcp.shared.dispatcher import CallOptions, DispatchContext, ProgressFnT
+from mcp.shared._middleware import Layer, dump_payload, progress_params, progress_token_of, send_through
+from mcp.shared.dispatcher import CallOptions, DispatchContext, Outbound, ProgressFnT
 from mcp.shared.exceptions import MCPDeprecationWarning
 from mcp.shared.message import ServerMessageMetadata
+
+if TYPE_CHECKING:
+    from mcp._method import Method
 
 __all__ = ["ServerSession"]
 
@@ -30,6 +37,7 @@ logger = logging.getLogger(__name__)
 _logger = logger
 
 ResultT = TypeVar("ResultT", bound=BaseModel)
+_ParamsT = TypeVar("_ParamsT", bound=BaseModel)
 
 
 class ServerSession:
@@ -60,6 +68,13 @@ class ServerSession:
         # every level may be sent (`logging/setLevel`-era semantics).
         self._log_is_request_scoped = connection.protocol_version in MODERN_PROTOCOL_VERSIONS
         self._allowed_log_levels = allowed_log_levels(connection.protocol_version, request_meta)
+        self._layers: tuple[Layer, ...] = ()
+
+    def _with_layer(self, layer: Layer) -> Self:
+        """Return a copy of this session that passes its messages through `layer` first."""
+        session = copy(self)
+        session._layers = (layer, *self._layers)
+        return session
 
     @property
     def client_params(self) -> types.InitializeRequestParams | None:
@@ -116,7 +131,11 @@ class ServerSession:
             opts["timeout"] = request_read_timeout_seconds
         if progress_callback is not None:
             opts["on_progress"] = progress_callback
-        result = await channel.send_raw_request(data["method"], data.get("params"), opts or None)
+
+        async def write(params: Mapping[str, Any] | None) -> dict[str, Any]:
+            return await channel.send_raw_request(data["method"], params, opts or None)
+
+        result = await send_through(self._layers, data["method"], data.get("params"), write)
         try:
             _methods.validate_client_result(request.method, self.protocol_version, result)
         except KeyError:
@@ -131,10 +150,19 @@ class ServerSession:
         """Send a typed server-to-client notification."""
         await self._notify(notification, request_scoped=related_request_id is not None)
 
+    async def notify(self, method: "Method[_ParamsT, None]", params: _ParamsT) -> None:
+        """Send a custom notification to the client, on the response stream of the current request."""
+        if method.result_type is not None:
+            raise TypeError(f"{method.name!r} is a request, not a notification")
+        await self._notify_raw(self._request_outbound, method.name, dump_payload(params))
+
     async def _notify(self, notification: types.ServerNotification, *, request_scoped: bool) -> None:
         channel = self._request_outbound if request_scoped else self._connection.outbound
         data = notification.model_dump(by_alias=True, mode="json", exclude_none=True)
-        await channel.notify(data["method"], data.get("params"))
+        await self._notify_raw(channel, data["method"], data.get("params"))
+
+    async def _notify_raw(self, channel: Outbound, method: str, params: dict[str, Any] | None) -> None:
+        await send_through(self._layers, method, params, partial(channel.notify, method), is_notification=True)
 
     def check_client_capability(self, capability: types.ClientCapabilities) -> bool:
         """Check if the client declared a capability, including sub-capabilities such as `elicitation.url`.
@@ -437,7 +465,12 @@ class ServerSession:
         against the caller's token; on the in-process direct dispatcher it
         invokes the caller's callback directly.
         """
-        await self._request_outbound.progress(progress, total, message)
+        channel = self._request_outbound
+        if self._layers and (token := progress_token_of(channel)) is not None:
+            # `channel.progress` would send the notification without passing it through middleware.
+            await self._notify_raw(channel, "notifications/progress", progress_params(token, progress, total, message))
+        else:
+            await channel.progress(progress, total, message)
 
     async def send_progress_notification(
         self,

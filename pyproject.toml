@@ -262,7 +262,8 @@ strict-no-cover = { git = "https://github.com/pydantic/strict-no-cover" }
 log_cli = true
 xfail_strict = true
 # tests/docs/ imports the docs tooling, top-level modules under scripts/docs/.
-pythonpath = ["scripts/docs"]
+# The examples in docs_src/extensions/ import `mcp_editing` as an installed package.
+pythonpath = ["scripts/docs", "docs_src/extensions"]
 markers = [
     "requirement(id): links a test to the entry in tests/interaction/_requirements.py it exercises",
 ]

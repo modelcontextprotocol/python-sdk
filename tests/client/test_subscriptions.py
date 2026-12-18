@@ -503,7 +503,7 @@ def test_a_peer_flooding_distinct_uris_costs_the_subscription_not_client_memory(
     assert route.end is None
     route.deliver(ResourceUpdated(uri="note://todo/one-too-many"))
     assert route.end == "lost"
-    assert route.error is not None
+    assert isinstance(route.error, MCPError)
     assert "backlog" in route.error.error.message
     # The overflowing event was not queued.
     assert len(route._pending) == subscriptions_module._MAX_PENDING_EVENTS  # pyright: ignore[reportPrivateUsage]

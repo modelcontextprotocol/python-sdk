@@ -159,7 +159,11 @@ class PKCEParameters(BaseModel):
 
 
 class TokenStorage(Protocol):
-    """Protocol for token storage implementations."""
+    """Protocol for token storage implementations.
+
+    Deprecated: use `OAuthStore` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+    """
 
     async def get_tokens(self) -> OAuthToken | None:
         """Get stored tokens."""
@@ -323,6 +327,9 @@ def _origin_issuer(server_url: str) -> str:
 class OAuthClientProvider(RedirectAwareAuth):
     """OAuth2 authentication for httpx2.
 
+    Deprecated: use `BrowserAuth` or `OAuthApp` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+
     Handles OAuth flow with automatic client registration and token storage.
     """
 
@@ -345,8 +352,9 @@ class OAuthClientProvider(RedirectAwareAuth):
 
         Args:
             server_url: The MCP server URL.
-            client_metadata: OAuth client metadata for registration. Its `scope` is overwritten
-                when the server answers 401; use `select_scopes` to choose what is requested.
+            client_metadata: OAuth client metadata for registration. The provider works on its own
+                copy and updates that copy's `scope` when the server answers 401 or 403
+                `insufficient_scope`; use `select_scopes` to choose what is requested.
             storage: Token storage implementation.
             redirect_handler: Handler for authorization redirects.
             callback_handler: Handler for authorization callbacks.
@@ -376,13 +384,9 @@ class OAuthClientProvider(RedirectAwareAuth):
                 f"client_metadata_url must be a valid HTTPS URL with a non-root pathname, got: {client_metadata_url}"
             )
 
-        if select_scopes is not None:
-            # The selection is kept on the metadata, where another provider sharing it could overwrite it.
-            client_metadata = client_metadata.model_copy()
-
         self.context = OAuthContext(
             server_url=server_url,
-            client_metadata=client_metadata,
+            client_metadata=client_metadata.model_copy(),
             storage=storage,
             redirect_handler=redirect_handler,
             callback_handler=callback_handler,

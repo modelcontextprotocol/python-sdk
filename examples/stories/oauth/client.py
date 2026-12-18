@@ -17,8 +17,8 @@ from stories._shared.auth import MCP_URL, REDIRECT_URI, HeadlessOAuth, InMemoryT
 def build_auth(http_client: httpx2.AsyncClient) -> httpx2.Auth:
     """An `OAuthClientProvider` over fresh storage, completing the authorize redirect headlessly.
 
-    `Client(url, auth=...)` doesn't exist yet, so the harness threads this onto the underlying
-    `httpx2.AsyncClient` and every target `main` receives is already routed through it.
+    The harness threads this onto the underlying `httpx2.AsyncClient` and
+    every target `main` receives is already routed through it.
     """
     headless = HeadlessOAuth()
     headless.bind(http_client)

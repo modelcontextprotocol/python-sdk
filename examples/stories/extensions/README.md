@@ -27,8 +27,8 @@ uv run python -m stories.extensions.client --http
 - `client.py` `Client(target, extensions=[advertise(EXTENSION_ID)])` — the client-side
   half of the negotiation; on 2026-07-28 it travels in the per-request `_meta`
   envelope.
-- `client.py` `client.session.send_request(...)` — vendor methods have no
-  `Client`-level helper; the session escape hatch sends them.
+- `client.py` `client.request(SEARCH, ...)` — sends the vendor method and returns
+  its validated result.
 
 ## Spec
 

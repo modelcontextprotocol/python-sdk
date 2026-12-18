@@ -7,6 +7,8 @@ import pytest
 import uvicorn
 from inline_snapshot import snapshot
 from mcp_types import CallToolResult, TextContent
+from rich.highlighter import NullHighlighter
+from rich.logging import RichHandler
 from uvicorn.config import LOGGING_CONFIG
 
 from docs_src.logging import tutorial001
@@ -50,6 +52,21 @@ def test_log_level_configures_the_root_logger() -> None:
         MCPServer("Bookshop", log_level="DEBUG")
         assert root.level == logging.DEBUG
         assert len(root.handlers) == 1
+    finally:
+        root.handlers, root.level = handlers, level
+
+
+def test_default_rich_handler_disables_regex_highlighting() -> None:
+    """SDK-defined: the default `RichHandler` uses `NullHighlighter` to avoid regex highlighting overhead."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    root.handlers = []
+    try:
+        MCPServer("Bookshop")
+        assert len(root.handlers) == 1
+        assert isinstance(root.handlers[0], RichHandler)
+        assert isinstance(root.handlers[0].highlighter, NullHighlighter)
+        assert root.handlers[0].rich_tracebacks is False
     finally:
         root.handlers, root.level = handlers, level
 

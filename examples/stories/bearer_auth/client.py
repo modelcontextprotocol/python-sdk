@@ -24,8 +24,8 @@ class StaticBearerAuth(httpx2.Auth):
 def build_auth(_http: httpx2.AsyncClient) -> httpx2.Auth:
     """The demo bearer token as an ``httpx2.Auth``.
 
-    ``Client(url, auth=...)`` doesn't exist yet, so the harness threads this onto the underlying
-    ``httpx2.AsyncClient`` and the target ``main`` receives is already routed through it.
+    The harness threads this onto the underlying ``httpx2.AsyncClient`` and the target
+    ``main`` receives is already routed through it.
     """
     return StaticBearerAuth(DEMO_TOKEN)
 

@@ -11,11 +11,13 @@ import anyio
 import anyio.to_thread
 import pydantic_core
 from mcp_types import CallToolResult, ContentBlock, InputRequiredResult, TextContent
+from mcp_types._wire_base import enable_collection_fail_fast
 from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
     PrivateAttr,
     PydanticUserError,
     TypeAdapter,
@@ -146,6 +148,12 @@ class ArgModelBase(BaseModel):
 
     # Validation error text is sent to the client, and arguments may be sensitive.
     model_config = ConfigDict(arbitrary_types_allowed=True, hide_input_in_errors=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: type[BaseModel], handler: GetCoreSchemaHandler
+    ) -> pydantic_core.CoreSchema:
+        return enable_collection_fail_fast(handler(source))
 
 
 class FuncMetadata(BaseModel):
@@ -701,6 +709,6 @@ def _convert_to_content(result: Any) -> list[ContentBlock]:
         )
 
     if not isinstance(result, str):
-        result = pydantic_core.to_json(result, fallback=str, indent=2).decode()
+        result = pydantic_core.to_json(result, fallback=str).decode()
 
     return [TextContent(type="text", text=result)]

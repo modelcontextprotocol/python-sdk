@@ -28,7 +28,9 @@ That is the whole production client. `Client` wraps the URL in `streamable_http_
 
 ### Bring your own `httpx2.AsyncClient`
 
-The moment you need an `Authorization` header, a cookie, a proxy, mTLS, or a different timeout, build the `httpx2.AsyncClient` yourself and hand it to `streamable_http_client`:
+For a token or OAuth, `Client(url, auth=...)` is enough: see **[OAuth](oauth.md)**.
+
+The moment you need your own headers, a cookie, a proxy, mTLS, or a different timeout, build the `httpx2.AsyncClient` yourself and hand it to `streamable_http_client`:
 
 ```python title="client.py" hl_lines="8-13"
 --8<-- "docs_src/client_transports/tutorial003.py"
@@ -79,7 +81,7 @@ same option on `StreamableHttpParameters`.
     `httpx2` keeps the familiar `httpx` API, so if you know `httpx` you already know how to do auth,
     proxies, event hooks, retries and connection limits here. The SDK adds nothing on top and takes
     nothing away, except [redirect handling](#redirects). It is also where OAuth plugs in:
-    `httpx2.AsyncClient(auth=OAuthClientProvider(...))`. That whole flow is **[OAuth clients](oauth-clients.md)**.
+    `httpx2.AsyncClient(auth=BrowserAuth(...))`. That whole flow is **[OAuth](oauth.md)**.
 
 ### A different token for each user
 
@@ -89,7 +91,7 @@ When your application calls a server on behalf of many users, give each user the
 --8<-- "docs_src/client_transports/tutorial006.py"
 ```
 
-Alice's requests carry her token and Bob's carry his. Each new `Client` costs a few extra requests, so keep it open while that user has calls to make.
+Alice's requests carry her token and Bob's carry his. Each new `Client` costs a few extra requests, so keep it open while that user has calls to make. To get and refresh those tokens, see **[OAuth for many users](oauth-many-users.md)**.
 
 * Here `async with` goes on the **pool**, not on each `httpx2.AsyncClient`. Closing any `httpx2.AsyncClient` closes the shared pool, which interrupts every user's calls.
 * `verify=`, `proxy=` and `limits=` go on the pool. With `transport=`, `httpx2` ignores `HTTP_PROXY` and `HTTPS_PROXY`, so pass `proxy=` yourself if you need one.
@@ -200,7 +202,7 @@ A **transport** is any async context manager that yields a `(read, write)` pair 
 ## Recap
 
 * `Client("http://.../mcp")` (a URL) connects over Streamable HTTP, the production transport.
-* Headers, auth, proxies and timeouts belong on an `httpx2.AsyncClient` you pass to `streamable_http_client(url, http_client=...)`. There is no `headers=` keyword.
+* `Client(url, auth=...)` adds authentication. Headers, proxies and timeouts belong on an `httpx2.AsyncClient` you pass to `streamable_http_client(url, http_client=...)`. There is no `headers=` keyword.
 * Use `streamable_http_client(url, max_sse_event_size=...)` to change the byte limit for each SSE event.
 * Each user gets their own `Client`, and they can share a connection pool. Use an `httpx2` request hook to set per-request headers.
 * Redirects are followed only within the URL's own origin (a trailing-slash `307`/`308`), plus `http`→`https` on the same host. Anything else fails with `Redirect to … not followed`; configure the final URL.

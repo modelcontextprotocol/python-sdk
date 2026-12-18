@@ -614,3 +614,35 @@ async def test_registration_without_an_auth_method_gets_client_secret_post_and_a
     assert response.status_code == 201
     assert response.json()["token_endpoint_auth_method"] == "client_secret_post"
     assert response.json()["client_secret"]
+
+
+@requirement("hosting:auth:as:register-scope-normalization")
+async def test_registration_normalizes_padded_and_repeated_scopes() -> None:
+    """SDK-defined: `/register` deduplicates and single-spaces `scope` while preserving token order."""
+    provider = InMemoryAuthorizationServerProvider()
+    settings = auth_settings(valid_scopes=["mcp", "read", "write"])
+
+    async with mounted_app(Server("guarded"), auth=settings, auth_server_provider=provider) as (http, _):
+        response = await http.post(
+            "/register", json={"redirect_uris": [REDIRECT_URI], "scope": "  write   read  write  "}
+        )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["scope"] == "write read"
+    stored = await provider.get_client(body["client_id"])
+    assert stored is not None
+    assert stored.scope == "write read"
+
+
+@requirement("hosting:auth:as:register-scope-normalization")
+async def test_registration_treats_whitespace_only_scope_as_omitted(
+    as_app: tuple[httpx2.AsyncClient, InMemoryAuthorizationServerProvider],
+) -> None:
+    """SDK-defined: a whitespace-only `scope` at `/register` falls back to `default_scopes`."""
+    http, _ = as_app
+
+    response = await http.post("/register", json={"redirect_uris": [REDIRECT_URI], "scope": "   "})
+
+    assert response.status_code == 201
+    assert response.json()["scope"] == "mcp"

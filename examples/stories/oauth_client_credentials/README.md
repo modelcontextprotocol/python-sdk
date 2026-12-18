@@ -48,10 +48,9 @@ the client and server side.
 
 ## Caveats
 
-- `Client(url, auth=build_auth(http))` is the ergonomic the SDK is missing —
-  `Client(url)` has no `auth=` passthrough. Until it lands, the authed
-  `httpx2.AsyncClient` → `streamable_http_client(url, http_client=hc)` chain has
-  to be built *outside* `main` and handed in as `target`; both `run_client`
+- In your own code, pass the auth to `Client(url, auth=...)`. Here, the authed
+  `httpx2.AsyncClient` → `streamable_http_client(url, http_client=hc)` chain is
+  built *outside* `main` and handed in as `target`; both `run_client`
   (the standalone `--http` run) and the test harness do that from the
   `build_auth` export.
 - `transport_security=NO_DNS_REBIND` — DNS-rebinding protection is on by

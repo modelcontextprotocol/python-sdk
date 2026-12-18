@@ -7,6 +7,7 @@ from pydantic import AnyUrl, ValidationError
 
 from mcp.shared.auth import (
     InvalidRedirectUriError,
+    InvalidScopeError,
     OAuthClientInformationFull,
     OAuthClientMetadata,
     OAuthMetadata,
@@ -257,3 +258,23 @@ def test_a_pickled_token_keeps_its_binding_and_one_from_an_earlier_version_loads
 
     assert pickle.loads(pickle.dumps(token)) == token
     assert pickle.loads(pickle.dumps(earlier)) == OAuthToken(access_token="a", refresh_token="r")
+
+
+def test_oauth_client_metadata_fails_fast_on_invalid_collection_elements() -> None:
+    """SDK-defined: invalid list elements in OAuth registration metadata stop at the first error."""
+    with pytest.raises(ValidationError) as exc_info:
+        OAuthClientMetadata.model_validate({"redirect_uris": ["not-a-url"] * 100})
+
+    assert len(exc_info.value.errors()) == 1
+
+
+def test_validate_scope_accepts_registered_scopes_and_rejects_unregistered_ones() -> None:
+    """SDK-defined: `validate_scope` checks membership against the client's registered scopes."""
+    client = OAuthClientInformationFull(client_id="c1", scope="read write")
+
+    assert client.validate_scope("read  write\tread") == ["read", "write", "read"]
+    assert client.validate_scope(None) is None
+    assert client.validate_scope("   ") is None
+    with pytest.raises(InvalidScopeError) as exc_info:
+        client.validate_scope("read admin")
+    assert exc_info.value.message == "Client was not registered with scope admin"

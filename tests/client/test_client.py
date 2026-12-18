@@ -6,9 +6,11 @@ import contextvars
 import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
+from typing import Any
 from unittest.mock import patch
 
 import anyio
+import httpx2
 import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
@@ -421,6 +423,23 @@ def test_client_with_url_initializes_streamable_http_transport():
     with patch("mcp.client.client.streamable_http_client") as mock:
         _ = Client("http://localhost:8000/mcp")
     mock.assert_called_once_with("http://localhost:8000/mcp", keep_open_on_network_error=False)
+
+
+def test_client_rejects_auth_unless_the_server_is_a_url(app: MCPServer) -> None:
+    """SDK-defined: `Client` can only set `auth` on an HTTP client that it creates, so it raises for anything else."""
+    with pytest.raises(ValueError) as exc_info:
+        Client(InMemoryTransport(app), auth=httpx2.BasicAuth("user", "password"))
+    assert str(exc_info.value) == snapshot(
+        "auth= requires server to be a URL. With a transport, set auth on its HTTP client"
+    )
+
+
+@pytest.mark.parametrize("token", ["my-token", {"Authorization": "Bearer my-token"}])
+def test_client_rejects_auth_of_the_wrong_type_without_including_it_in_the_error(token: Any) -> None:
+    """SDK-defined: the value probably contains a token."""
+    with pytest.raises(TypeError) as exc_info:
+        Client("http://localhost:8000/mcp", auth=token)
+    assert str(exc_info.value) == snapshot("auth= must be an httpx2.Auth. To send a token, pass BearerAuth(token)")
 
 
 async def test_client_uses_transport_directly(app: MCPServer):

@@ -170,7 +170,11 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     target = base_resolved.joinpath(*parts).resolve()
 
-    if not target.is_relative_to(base_resolved):
+    # Index the single ancestor at base_resolved's depth instead of calling
+    # is_relative_to(), which builds every ancestor Path in O(depth^2) on 3.12+.
+    depth = len(target.parents) - len(base_resolved.parents)
+    ancestor = target.parents[depth - 1] if depth > 0 else target
+    if ancestor != base_resolved:
         raise PathEscapeError(f"Path {target} escapes base {base_resolved}")
 
     return target

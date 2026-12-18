@@ -100,7 +100,7 @@ class FunctionResource(Resource):
         elif isinstance(result, str):
             return result
         else:
-            return pydantic_core.to_json(result, fallback=str, indent=2).decode()
+            return pydantic_core.to_json(result, fallback=str).decode()
 
     @classmethod
     def from_function(
@@ -238,4 +238,4 @@ class DirectoryResource(Resource):
         """Read the directory listing."""
         files = await anyio.to_thread.run_sync(self.list_files)
         file_list = [str(f.relative_to(self.path)) for f in files if f.is_file()]
-        return json.dumps({"files": file_list}, indent=2)
+        return json.dumps({"files": file_list}, separators=(",", ":"))

@@ -87,7 +87,7 @@ async def test_basemodel_is_the_schema() -> None:
         )
         result = await client.call_tool("get_weather", {"city": "London"})
         assert result.structured_content == {"temperature": 16.2, "humidity": 0.83, "conditions": "Overcast"}
-        serialized = '{\n  "temperature": 16.2,\n  "humidity": 0.83,\n  "conditions": "Overcast"\n}'
+        serialized = '{"temperature":16.2,"humidity":0.83,"conditions":"Overcast"}'
         assert result.content == [TextContent(type="text", text=serialized)]
 
 

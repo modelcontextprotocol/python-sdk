@@ -68,6 +68,9 @@ class RegistrationHandler:
             # cryptographically secure random 32-byte hex string
             client_secret = secrets.token_hex(32)
 
+        if client_metadata.scope is not None:
+            client_metadata.scope = " ".join(dict.fromkeys(client_metadata.scope.split())) or None
+
         if client_metadata.scope is None and self.options.default_scopes is not None:
             client_metadata.scope = " ".join(self.options.default_scopes)
         elif client_metadata.scope is not None and self.options.valid_scopes is not None:

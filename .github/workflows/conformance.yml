@@ -16,7 +16,7 @@ permissions:
 
 env:
   # Pinned conformance harness package spec (passed verbatim to `npx --yes`).
-  # Bump deliberately and reconcile the three
+  # Bump deliberately and reconcile the four
   # .github/actions/conformance/expected-failures*.yml files in the same change.
   CONFORMANCE_PKG: "@modelcontextprotocol/conformance@0.2.0-alpha.11"
 
@@ -33,6 +33,9 @@ env:
 # ...), which never match a --spec-version filter. For everything else it
 # overlaps one of the pinned legs, so a failure it also sees needs its own
 # expected-failures.yml entry besides the pinned file's.
+#
+# Those legs run the auth scenarios with mcp.client.auth. The client job repeats
+# the bare leg with mcp.client.oauth, against expected-failures.oauth.yml.
 
 jobs:
   server-conformance:
@@ -131,6 +134,14 @@ jobs:
           --timeout 60000
           --expected-failures ./.github/actions/conformance/expected-failures.yml
           --output-dir conformance-results/client-all
+      - name: Run client conformance (all suite, default wire, mcp.client.oauth)
+        run: >-
+          ./.github/actions/conformance/run-client.sh
+          --command '.venv/bin/python .github/actions/conformance/oauth_client.py'
+          --suite all
+          --timeout 60000
+          --expected-failures ./.github/actions/conformance/expected-failures.oauth.yml
+          --output-dir conformance-results/client-oauth
       - name: Upload conformance results
         # The log has only summary counts; per-check data is in checks.json.
         # always(), not !cancelled(): a timeout-minutes kill is a cancellation,

@@ -68,6 +68,9 @@ def _require_metadata_for_configured_issuer(context: OAuthContext, issuer: str |
 class ClientCredentialsOAuthProvider(OAuthClientProvider):
     """OAuth provider for client_credentials grant with client_id + client_secret.
 
+    Deprecated: use `ClientCredentialsAuth` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+
     This provider sets client_info directly, bypassing dynamic client registration.
     Use this when you already have client credentials (client_id and client_secret).
     Pass `issuer` to name the authorization server those credentials belong to: token
@@ -184,12 +187,12 @@ def static_assertion_provider(token: str) -> Callable[[str], Awaitable[str]]:
 
     Example:
         ```python
-        provider = PrivateKeyJWTOAuthProvider(
+        auth = ClientCredentialsAuth(
             server_url="https://api.example.com/mcp",
-            storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=static_assertion_provider(my_prebuilt_jwt),
             issuer="https://auth.example.com",
+            scopes=["read"],
         )
         ```
 
@@ -210,7 +213,7 @@ class SignedJWTParameters(BaseModel):
     """Parameters for creating SDK-signed JWT assertions.
 
     Use `create_assertion_provider()` to create an assertion provider callback
-    for use with `PrivateKeyJWTOAuthProvider`.
+    for use with `mcp.client.oauth.ClientCredentialsAuth`.
 
     Example:
         ```python
@@ -219,12 +222,12 @@ class SignedJWTParameters(BaseModel):
             subject="my-client-id",
             signing_key=private_key_pem,
         )
-        provider = PrivateKeyJWTOAuthProvider(
+        auth = ClientCredentialsAuth(
             server_url="https://api.example.com/mcp",
-            storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=jwt_params.create_assertion_provider(),
             issuer="https://auth.example.com",
+            scopes=["read"],
         )
         ```
     """
@@ -243,7 +246,7 @@ class SignedJWTParameters(BaseModel):
     """Additional claims."""
 
     def create_assertion_provider(self) -> Callable[[str], Awaitable[str]]:
-        """Create an assertion provider callback for use with PrivateKeyJWTOAuthProvider.
+        """Create an assertion provider callback for use with `ClientCredentialsAuth`.
 
         Returns:
             An async callback that takes the audience (authorization server issuer URL)
@@ -270,6 +273,9 @@ class SignedJWTParameters(BaseModel):
 
 class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
     """OAuth provider for client_credentials grant with private_key_jwt authentication.
+
+    Deprecated: use `ClientCredentialsAuth(assertion_provider=...)` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
 
     Uses RFC 7523 Section 2.2 for client authentication via JWT assertion.
 
