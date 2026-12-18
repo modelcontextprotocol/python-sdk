@@ -709,6 +709,6 @@ def _convert_to_content(result: Any) -> list[ContentBlock]:
         )
 
     if not isinstance(result, str):
-        result = pydantic_core.to_json(result, fallback=str, indent=2).decode()
+        result = pydantic_core.to_json(result, fallback=str).decode()
 
     return [TextContent(type="text", text=result)]

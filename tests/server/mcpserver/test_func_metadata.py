@@ -1175,15 +1175,7 @@ async def test_a_bare_dict_tool_returns_int_keys_and_arbitrary_values_as_text() 
 
     assert unstamped(result) == snapshot(
         CallToolResult(
-            content=[
-                TextContent(
-                    text="""\
-{
-  "404": "no such page"
-}\
-"""
-                )
-            ],
+            content=[TextContent(text='{"404":"no such page"}')],
         )
     )
     assert tool.output_schema is None
@@ -1200,15 +1192,7 @@ def test_structured_output_true_treats_a_bare_dict_like_dict_str_any():
     assert meta.output_schema == snapshot({"additionalProperties": True, "type": "object"})
     assert meta.convert_result(_returns_bare_dict()) == snapshot(
         CallToolResult(
-            content=[
-                TextContent(
-                    text="""\
-{
-  "id": 1
-}\
-"""
-                )
-            ],
+            content=[TextContent(text='{"id":1}')],
             structured_content={"id": 1},
         )
     )
@@ -1242,15 +1226,7 @@ def test_structured_output_true_wraps_a_bare_set(tool: Callable[..., Any]):
     )
     assert meta.convert_result(tool()) == snapshot(
         CallToolResult(
-            content=[
-                TextContent(
-                    text="""\
-[
-  1
-]\
-"""
-                )
-            ],
+            content=[TextContent(text="[1]")],
             structured_content={"result": [1]},
         )
     )
