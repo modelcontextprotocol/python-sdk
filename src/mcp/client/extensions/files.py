@@ -117,7 +117,8 @@ class AttachedFile(dict[str, Any]):
 _OpenCall = tuple[str | None, frozenset[str]]
 """What a retry has in common with the round before it: the `requestState`, and the IDs of the files to upload.
 
-The server chooses the state, so it can give the same one to several calls. It does not choose the IDs.
+The server chooses the state, so it can give the same one to several calls. It does not choose the IDs, which differ
+unless the calls share an attached file.
 """
 
 

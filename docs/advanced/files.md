@@ -118,7 +118,7 @@ Put `"x-mcp-file": {}` on the argument's object in the input schema yourself, an
 * `call_tool` sends the file inside the call, or uploads it and calls the tool again. You get the tool's result
   either way.
 * If an upload fails, the result has `is_error=True` and says that the tool did not run. If the server answers the
-  second call with an error, or not in time, the result says that the tool may have run.
+  second call with a protocol error, or not in time, the result says that the tool may have run.
 * `call_tool` can also raise after an upload, for example after a [network error](../client/index.md#network-errors).
   The tool may have run then too.
 * The client never repeats an upload, or a call that may have run.
@@ -127,8 +127,8 @@ Put `"x-mcp-file": {}` on the argument's object in the input schema yourself, an
 !!! warning "Ask the user first"
     Before you call the tool, get the user's approval to send this file to this server. The server decides where the
     file goes, and it can name any public address. To send files only to servers that you know, pass
-    `Files(allowed_origins=["https://files.example.com"], only_allowed_origins=True)`. Addresses below the URL of the
-    MCP server are always allowed.
+    `Files(allowed_origins=["https://files.example.com"], only_allowed_origins=True)`. This still allows targets
+    that the server gives as a path below its own URL.
 
 The extension adds [middleware](../client/middleware.md#caching), so the client's cache is off by default. You can turn
 it on with `cache=CacheConfig()`.

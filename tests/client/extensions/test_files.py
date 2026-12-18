@@ -961,7 +961,7 @@ async def test_a_server_cannot_get_a_file_twice_with_the_state_of_another_call()
 
 
 async def test_a_file_can_be_sent_in_several_calls() -> None:
-    """SDK-defined: the client forgets the upload of a call that has ended, also if the next one gets its state."""
+    """SDK-defined: the client forgets an upload once the call has its result, also if the next call gets its state."""
     storage = Storage()
 
     def save(params: CallToolRequestParams) -> Answer:
