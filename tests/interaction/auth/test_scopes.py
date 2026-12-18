@@ -11,6 +11,8 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import INTERNAL_ERROR, ListToolsResult, PaginatedRequestParams
 from pydantic import AnyHttpUrl, AnyUrl
+from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mcp import MCPDeprecationWarning, MCPError
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError
@@ -271,7 +273,7 @@ async def test_another_provider_sharing_the_client_metadata_cannot_widen_the_sel
     assert shared_metadata.scope is None
 
 
-@requirement("client-auth:scope-selection:callback")
+@requirement("client-auth:403-scope-union")
 async def test_sharing_client_metadata_without_select_scopes_isolates_provider_scopes() -> None:
     """SDK-defined: two providers sharing one `OAuthClientMetadata` without `select_scopes` do not share scopes."""
     shared_metadata = oauth_client_metadata()
@@ -287,9 +289,26 @@ async def test_sharing_client_metadata_without_select_scopes_isolates_provider_s
     second_settings = auth_settings(
         required_scopes=["notes:read"],
         scopes_supported=["notes:read"],
-        valid_scopes=["notes:read"],
+        valid_scopes=["notes:read", "payroll:read"],
     )
     recorded_second, on_second_request = record_requests()
+
+    def first_post_403_shim(app: ASGIApp) -> ASGIApp:
+        fired = False
+
+        async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+            nonlocal fired
+            if not fired and scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == "/mcp":
+                fired = True
+                response = Response(
+                    status_code=403,
+                    headers={"WWW-Authenticate": 'Bearer error="insufficient_scope", scope="notes:read"'},
+                )
+                await response(scope, receive, send)
+                return
+            await app(scope, receive, send)
+
+        return wrapped
 
     with anyio.fail_after(5):
         async with connect_with_oauth(
@@ -302,15 +321,15 @@ async def test_sharing_client_metadata_without_select_scopes_isolates_provider_s
             provider=second_provider,
             settings=second_settings,
             client_metadata=shared_metadata,
-            app_shim=step_up_shim('Bearer error="insufficient_scope", scope="notes:read"'),
+            app_shim=first_post_403_shim,
             on_request=on_second_request,
         ) as (second_client, _):
             await second_client.list_tools()
 
     assert shared_metadata.scope is None
     registrations = [json.loads(r.content) for r in recorded_second if r.path == "/register"]
-    assert registrations and "payroll:read" not in (registrations[0].get("scope") or "")
-    assert [token.scopes for token in second_provider.access_tokens.values()] == [["notes:read"], ["notes:read"]]
+    assert [reg.get("scope") for reg in registrations] == ["notes:read"]
+    assert [token.scopes for token in second_provider.access_tokens.values()] == [["notes:read"]]
 
 
 @requirement("client-auth:scope-selection:callback")

@@ -345,8 +345,9 @@ class OAuthClientProvider(RedirectAwareAuth):
 
         Args:
             server_url: The MCP server URL.
-            client_metadata: OAuth client metadata for registration. Its `scope` is overwritten
-                when the server answers 401; use `select_scopes` to choose what is requested.
+            client_metadata: OAuth client metadata for registration. The provider works on its own
+                copy and overwrites that copy's `scope` when the server answers 401; use
+                `select_scopes` to choose what is requested.
             storage: Token storage implementation.
             redirect_handler: Handler for authorization redirects.
             callback_handler: Handler for authorization callbacks.
