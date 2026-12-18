@@ -9,7 +9,7 @@ from mcp_types import INVALID_PARAMS, TextResourceContents
 from docs_src.skills import tutorial001, tutorial001_client, tutorial002, tutorial002_client, tutorial003, tutorial004
 from mcp import Client
 from mcp.extensions.skills.catalog import SkillCatalog
-from mcp.extensions.skills.client import ClientSkills, SkillVerificationError
+from mcp.extensions.skills.client import SkillsClientExtension, SkillVerificationError
 from mcp.extensions.skills.server import Skills
 from mcp.server import MCPServer, Server, ServerRequestContext
 from mcp.server.auth.middleware.auth_context import auth_context_var
@@ -23,8 +23,8 @@ pytestmark = pytest.mark.anyio
 @pytest.mark.parametrize("server", [tutorial001.mcp, tutorial003.server], ids=["mcpserver", "lowlevel"])
 async def test_the_folder_is_listed_as_a_skill_and_its_files_are_resources(server: MCPServer | Server) -> None:
     """tutorial001 and tutorial003: both servers publish the `skills` folder."""
-    async with Client(server, extensions=[ClientSkills()]) as client:
-        [skill] = (await client.extension(ClientSkills).list_skills()).skills
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
+        [skill] = (await client.extension(SkillsClientExtension).list_skills()).skills
         [policy] = (await client.read_resource("skill://refunds/references/policy.md")).contents
     assert tutorial001_client.system_prompt([skill]) == snapshot("""\
 The Bookshop MCP server has these skills. To use one, call read_skill with its URI.
@@ -36,8 +36,8 @@ The Bookshop MCP server has these skills. To use one, call read_skill with its U
 
 async def test_the_refunds_skill_mentions_the_servers_tools() -> None:
     """tutorial001 and tutorial002_client: `read_skill` returns instructions for the tools that the server has."""
-    async with Client(tutorial001.mcp, extensions=[ClientSkills()]) as client:
-        [skill] = (await client.extension(ClientSkills).list_skills()).skills
+    async with Client(tutorial001.mcp, extensions=[SkillsClientExtension()]) as client:
+        [skill] = (await client.extension(SkillsClientExtension).list_skills()).skills
         instructions = await tutorial002_client.SkillReader(client).read_skill(skill.uri)
         tools = (await client.list_tools()).tools
     assert [tool.name for tool in tools if tool.name in instructions] == ["get_order", "request_refund"]
@@ -45,7 +45,7 @@ async def test_the_refunds_skill_mentions_the_servers_tools() -> None:
 
 async def test_read_skill_fetches_an_entry_that_it_does_not_have() -> None:
     """tutorial002_client: the model can read a supporting file without reading `SKILL.md` first."""
-    async with Client(tutorial001.mcp, extensions=[ClientSkills()]) as client:
+    async with Client(tutorial001.mcp, extensions=[SkillsClientExtension()]) as client:
         reader = tutorial002_client.SkillReader(client)
         policy = await reader.read_skill("skill://refunds/SKILL.md", "references/policy.md")
     assert policy.splitlines() == snapshot(
@@ -62,7 +62,7 @@ async def test_read_skill_picks_up_a_changed_skill_when_skill_md_is_read_again()
         return SkillCatalog(files)
 
     server = MCPServer("Bookshop", extensions=[Skills(get_catalog=get_catalog)])
-    async with Client(server, extensions=[ClientSkills()]) as client:
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
         reader = tutorial002_client.SkillReader(client)
         await reader.read_skill(uri)
         files["refunds/policy.md"] = "60 days"
@@ -83,10 +83,10 @@ async def test_a_generated_skill_serves_the_current_schema() -> None:
 
 async def test_a_caller_without_the_scope_cannot_list_get_or_read_a_staff_skill() -> None:
     """tutorial004: the files have the same check as the listing."""
-    async with Client(tutorial004.mcp, extensions=[ClientSkills()]) as client:
-        listing = await client.extension(ClientSkills).list_skills()
+    async with Client(tutorial004.mcp, extensions=[SkillsClientExtension()]) as client:
+        listing = await client.extension(SkillsClientExtension).list_skills()
         with pytest.raises(MCPError) as get:
-            await client.extension(ClientSkills).get_skill("skill://discounts/SKILL.md")
+            await client.extension(SkillsClientExtension).get_skill("skill://discounts/SKILL.md")
         with pytest.raises(MCPError) as read:
             await client.read_resource("skill://discounts/SKILL.md")
     assert [skill.name for skill in listing.skills] == ["refunds"]
@@ -97,9 +97,9 @@ async def test_a_caller_with_the_scope_also_gets_the_staff_skill() -> None:
     """tutorial004: the catalog is chosen from the request's access token."""
     previous = auth_context_var.set(AuthenticatedUser(AccessToken(token="t", client_id="till", scopes=["staff"])))
     try:
-        async with Client(tutorial004.mcp, extensions=[ClientSkills()]) as client:
-            listing = await client.extension(ClientSkills).list_skills()
-            result = await client.extension(ClientSkills).get_skill("skill://discounts/SKILL.md")
+        async with Client(tutorial004.mcp, extensions=[SkillsClientExtension()]) as client:
+            listing = await client.extension(SkillsClientExtension).list_skills()
+            result = await client.extension(SkillsClientExtension).get_skill("skill://discounts/SKILL.md")
             [file] = (await client.read_resource(result.skill.uri)).contents
     finally:
         auth_context_var.reset(previous)
@@ -111,8 +111,8 @@ async def test_a_caller_with_the_scope_also_gets_the_staff_skill() -> None:
 @pytest.mark.parametrize("server", [tutorial001.mcp, tutorial002.mcp, tutorial003.server, tutorial004.mcp])
 async def test_every_server_on_the_page_passes_verification(server: MCPServer | Server) -> None:
     """tutorial001 to tutorial004: without a path, `read_file` returns the verified `SKILL.md`."""
-    async with Client(server, extensions=[ClientSkills()]) as client:
-        skills = client.extension(ClientSkills)
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
+        skills = client.extension(SkillsClientExtension)
         [skill] = (await skills.list_skills()).skills
         instructions = await skills.read_file(skill)
     assert instructions.uri == skill.uri

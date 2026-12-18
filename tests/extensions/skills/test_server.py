@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mcp import Method
 from mcp.client.client import Client
-from mcp.extensions.skills.client import ClientSkills
+from mcp.extensions.skills.client import SkillsClientExtension
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import (
     GET_SKILL,
@@ -387,9 +387,9 @@ async def test_directory_read_reports_a_handler_that_fails_to_build_its_result_a
     server = MCPServer(
         "catalog", extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=bad_directory)]
     )
-    async with Client(server, extensions=[ClientSkills()]) as client:
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.extension(ClientSkills).read_directory("skill://git-workflow")
+            await client.extension(SkillsClientExtension).read_directory("skill://git-workflow")
     assert exc_info.value.code == INTERNAL_ERROR
     assert exc_info.value.message == snapshot("Handler returned an invalid result")
 
@@ -410,9 +410,9 @@ async def test_directory_read_rejects_a_result_mutated_after_it_is_built() -> No
         "catalog",
         extensions=[Skills(list_skills=_list_skills, get_skill=_get_skill, read_directory=mutating_directory)],
     )
-    async with Client(server, extensions=[ClientSkills()]) as client:
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.extension(ClientSkills).read_directory("skill://git-workflow")
+            await client.extension(SkillsClientExtension).read_directory("skill://git-workflow")
     assert exc_info.value.code == INTERNAL_ERROR
     assert exc_info.value.message == snapshot("Handler returned an invalid result")
 
@@ -443,8 +443,8 @@ def _uri_of_length(length: int, suffix: str) -> str:
 
 async def test_get_skill_rejects_a_uri_over_the_length_limit_without_repeating_it() -> None:
     """SDK-defined: a URI at the limit reaches the handler, and one character more does not."""
-    async with Client(_server(), extensions=[ClientSkills()]) as client:
-        skills = client.extension(ClientSkills)
+    async with Client(_server(), extensions=[SkillsClientExtension()]) as client:
+        skills = client.extension(SkillsClientExtension)
         with pytest.raises(MCPError) as at_limit:
             await skills.get_skill(_uri_of_length(DEFAULT_MAX_URI_LENGTH, "/pdf/SKILL.md"))
         with pytest.raises(MCPError) as over_limit:
@@ -457,9 +457,11 @@ async def test_get_skill_rejects_a_uri_over_the_length_limit_without_repeating_i
 @pytest.mark.parametrize("suffix", ["/templates", "/templates/"])
 async def test_read_directory_rejects_a_uri_over_the_length_limit_without_repeating_it(suffix: str) -> None:
     """SDK-defined: the length is checked first, even when the URI is also malformed."""
-    async with Client(_server(with_directory_read=True), extensions=[ClientSkills()]) as client:
+    async with Client(_server(with_directory_read=True), extensions=[SkillsClientExtension()]) as client:
         with pytest.raises(MCPError) as exc_info:
-            await client.extension(ClientSkills).read_directory(_uri_of_length(DEFAULT_MAX_URI_LENGTH + 1, suffix))
+            await client.extension(SkillsClientExtension).read_directory(
+                _uri_of_length(DEFAULT_MAX_URI_LENGTH + 1, suffix)
+            )
     assert exc_info.value.code == INVALID_PARAMS
     assert exc_info.value.message == snapshot("directory URI is longer than 65536 characters")
 

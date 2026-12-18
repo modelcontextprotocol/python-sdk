@@ -1,7 +1,7 @@
 import anyio
 
 from mcp import Client
-from mcp.extensions.skills.client import ClientSkills
+from mcp.extensions.skills.client import SkillsClientExtension
 from mcp.extensions.skills.types import Skill
 
 
@@ -12,8 +12,8 @@ def system_prompt(skills: list[Skill]) -> str:
 
 
 async def main() -> None:
-    async with Client("http://localhost:8000/mcp", extensions=[ClientSkills()]) as client:
-        result = await client.extension(ClientSkills).list_skills()
+    async with Client("http://localhost:8000/mcp", extensions=[SkillsClientExtension()]) as client:
+        result = await client.extension(SkillsClientExtension).list_skills()
         print(system_prompt(result.skills))
 
 

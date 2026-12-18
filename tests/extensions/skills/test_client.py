@@ -12,7 +12,7 @@ from mcp_types import INVALID_PARAMS, ErrorData, RequestParamsMeta, Resource
 from pydantic import ValidationError
 
 from mcp.client.client import Client
-from mcp.extensions.skills.client import ClientSkills, SkillsClient
+from mcp.extensions.skills.client import SkillsClient, SkillsClientExtension
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
@@ -146,10 +146,10 @@ def _server(*, with_directory_read: bool = False) -> MCPServer:
 
 @asynccontextmanager
 async def _skills(server: MCPServer) -> AsyncIterator[SkillsClient]:
-    """Register the `ClientSkills` extension, connect, and yield the bound verbs."""
-    extension = ClientSkills()
+    """Register the `SkillsClientExtension` extension, connect, and yield the bound verbs."""
+    extension = SkillsClientExtension()
     async with Client(server, extensions=[extension]) as client:
-        yield client.extension(ClientSkills)
+        yield client.extension(SkillsClientExtension)
 
 
 async def test_list_skills_follows_next_cursor_to_completion() -> None:
@@ -578,8 +578,8 @@ async def test_read_directory_combines_the_pages_after_a_cursor_and_sends_meta_w
 
 async def test_combined_listings_leave_the_cache_hints_unset_when_the_server_sent_none() -> None:
     """SDK-defined: `model_fields_set` tells "the server said 0" from "the server said nothing", as on core results."""
-    async with Client(_server(with_directory_read=True), mode="legacy", extensions=[ClientSkills()]) as client:
-        skills = client.extension(ClientSkills)
+    async with Client(_server(with_directory_read=True), mode="legacy", extensions=[SkillsClientExtension()]) as client:
+        skills = client.extension(SkillsClientExtension)
         listing = await skills.list_skills()
         directory = await skills.read_directory("skill://git-workflow/references")
 
@@ -599,8 +599,8 @@ async def test_listing_raises_when_the_server_keeps_returning_new_cursors() -> N
         return ReadResourceDirectoryResult(resources=[], next_cursor=str(int(params.cursor or 0) + 1))
 
     extension = Skills(list_skills=list_skills, get_skill=_get_skill, read_directory=read_directory)
-    async with Client(MCPServer("catalog", extensions=[extension]), extensions=[ClientSkills()]) as client:
-        skills = client.extension(ClientSkills)
+    async with Client(MCPServer("catalog", extensions=[extension]), extensions=[SkillsClientExtension()]) as client:
+        skills = client.extension(SkillsClientExtension)
         with anyio.fail_after(5), pytest.raises(ValueError) as listing:
             await skills.list_skills()
         with anyio.fail_after(5), pytest.raises(ValueError) as directory:

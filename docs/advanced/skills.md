@@ -58,7 +58,7 @@ If you're building the agent, you need to tell the model which skills exist, and
 
 ### Listing skills in the system prompt
 
-Register the `ClientSkills` extension, and put each skill's description in your system prompt:
+Register the `SkillsClientExtension` extension, and put each skill's description in your system prompt:
 
 ```python title="client.py" hl_lines="10 15-16"
 --8<-- "docs_src/skills/tutorial001_client.py"
@@ -71,13 +71,13 @@ The Bookshop MCP server has these skills. To use one, call read_skill with its U
 - refunds (skill://refunds/SKILL.md): Handle a refund. Use when a customer wants to return a book.
 ```
 
-`client.extension(ClientSkills)` has three methods for finding skills and their files:
+`client.extension(SkillsClientExtension)` has three methods for finding skills and their files:
 
 * `list_skills()` fetches every page, leaving out invalid skills. Each `Skill` is an **entry**: the skill's frontmatter, plus the size and SHA-256 digest of each file. No file is downloaded.
 * `get_skill(uri)` fetches one entry by the URI of its `SKILL.md`, even if the server doesn't list it.
 * `read_directory(uri)` lists a directory, such as `skill://refunds/references`, on servers that support it.
 
-All three raise `ValueError` if the response is malformed or the server doesn't support Skills. To check for Skills support, use `ClientSkills.identifier in (client.server_capabilities.extensions or {})`.
+All three raise `ValueError` if the response is malformed or the server doesn't support Skills. To check for Skills support, use `SkillsClientExtension.identifier in (client.server_capabilities.extensions or {})`.
 
 ### Letting the model read a skill
 
@@ -154,4 +154,4 @@ If your skills don't fit in memory, or their content is generated on each read, 
 * `Skills(directory)` serves a directory of skills, on `MCPServer` or a low-level `Server`.
 * `Skills(get_catalog=...)` chooses the skills for each request.
 * `Skills(list_skills=..., get_skill=...)` lets you answer each request yourself.
-* `client.extension(ClientSkills)` lists a server's skills, and its `read_file` downloads and verifies a file.
+* `client.extension(SkillsClientExtension)` lists a server's skills, and its `read_file` downloads and verifies a file.

@@ -16,7 +16,7 @@ from mcp_types import INVALID_PARAMS, BlobResourceContents, Resource, TextResour
 from mcp import Client, MCPError
 from mcp.client.session_group import ClientSessionGroup
 from mcp.extensions.skills.catalog import SkillCatalog
-from mcp.extensions.skills.client import ClientSkills
+from mcp.extensions.skills.client import SkillsClientExtension
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import MAX_RESOURCES_PER_SKILL, MAX_TOTAL_SIZE, Skill, SkillResource
 from mcp.server import MCPServer, Server, ServerRequestContext, apply_extensions
@@ -87,7 +87,7 @@ def server(request: pytest.FixtureRequest, extension: Skills) -> MCPServer | Ser
 
 @pytest.fixture(params=["auto", "legacy"])
 async def client(request: pytest.FixtureRequest, server: MCPServer | Server) -> AsyncIterator[Client]:
-    async with Client(server, extensions=[ClientSkills()], mode=request.param) as client:
+    async with Client(server, extensions=[SkillsClientExtension()], mode=request.param) as client:
         yield client
 
 
@@ -101,7 +101,7 @@ async def test_an_entry_has_the_frontmatter_and_the_digest_of_every_file(client:
             for path, data in FILES.items()
         ],
     )
-    skills = client.extension(ClientSkills)
+    skills = client.extension(SkillsClientExtension)
     assert (await skills.list_skills()).skills == [expected]
     assert (await skills.get_skill(expected.uri)).skill == expected
 
@@ -143,7 +143,9 @@ async def test_files_are_listed_as_resources_with_skill_md_named_after_its_skill
 async def test_every_folder_lists_its_direct_children(client: Client) -> None:
     """Spec-mandated: every level is a directory, including one that only groups skills."""
     listings = {
-        uri: [(r.uri, r.mime_type) for r in (await client.extension(ClientSkills).read_directory(uri)).resources]
+        uri: [
+            (r.uri, r.mime_type) for r in (await client.extension(SkillsClientExtension).read_directory(uri)).resources
+        ]
         for uri in ("skill://shop", "skill://shop/refunds", "skill://shop/refunds/assets")
     }
     assert listings == snapshot(
@@ -165,9 +167,9 @@ async def test_every_folder_lists_its_direct_children(client: Client) -> None:
 async def test_an_unknown_skill_directory_or_file_is_invalid_params(client: Client) -> None:
     """Spec-mandated, including when a file is read as a directory."""
     with pytest.raises(MCPError) as skill:
-        await client.extension(ClientSkills).get_skill("skill://shop/SKILL.md")
+        await client.extension(SkillsClientExtension).get_skill("skill://shop/SKILL.md")
     with pytest.raises(MCPError) as directory:
-        await client.extension(ClientSkills).read_directory("skill://shop/refunds/notes")
+        await client.extension(SkillsClientExtension).read_directory("skill://shop/refunds/notes")
     with pytest.raises(MCPError) as file:
         await client.read_resource("skill://shop/refunds/../secret")
     errors = [skill.value, directory.value, file.value]
@@ -246,8 +248,8 @@ async def test_several_sources_are_served_together(tmp_path: Path) -> None:
     write(tmp_path, {"refunds/SKILL.md": skill_md()})
     catalog = SkillCatalog({"orders/SKILL.md": skill_md("orders")})
     skills = await anyio.to_thread.run_sync(Skills, catalog, tmp_path, {"gifts/SKILL.md": skill_md("gifts")})
-    async with Client(MCPServer("shop", extensions=[skills]), extensions=[ClientSkills()]) as client:
-        result = await client.extension(ClientSkills).list_skills()
+    async with Client(MCPServer("shop", extensions=[skills]), extensions=[SkillsClientExtension()]) as client:
+        result = await client.extension(SkillsClientExtension).list_skills()
     assert [skill.name for skill in result.skills] == ["orders", "refunds", "gifts"]
 
 
@@ -487,8 +489,8 @@ async def test_every_request_uses_the_catalog_that_get_catalog_returns_for_it() 
         return catalog
 
     server = MCPServer("shop", extensions=[Skills(get_catalog=get_catalog)])
-    async with Client(server, extensions=[ClientSkills()]) as client:
-        skills = client.extension(ClientSkills)
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
+        skills = client.extension(SkillsClientExtension)
         assert (await skills.read_file((await skills.get_skill(uri)).skill)).content == skill_md()
 
         catalog = SkillCatalog({"gifts/SKILL.md": skill_md("gifts")})
