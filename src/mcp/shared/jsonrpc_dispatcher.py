@@ -666,7 +666,9 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                     message = msg.params.get("message")
                     try:
                         progress_val = float(progress)
-                        total_val = float(total) if isinstance(total, int | float) else None
+                        total_val = (
+                            float(total) if isinstance(total, int | float) and not isinstance(total, bool) else None
+                        )
                     except OverflowError:
                         pass
                     else:
