@@ -500,7 +500,7 @@ class TestServerTools:
             # Check dict conversion
             content4 = result.content[3]
             assert isinstance(content4, TextContent)
-            assert '"key": "value"' in content4.text
+            assert content4.text == '{"key":"value"}'
             # Check direct TextContent
             content5 = result.content[4]
             assert isinstance(content5, TextContent)
@@ -540,7 +540,7 @@ class TestServerTools:
             # Content should be JSON serialized version
             assert len(result.content) == 1
             assert isinstance(result.content[0], TextContent)
-            assert '"name": "John Doe"' in result.content[0].text
+            assert '"name":"John Doe"' in result.content[0].text
 
     async def test_tool_structured_output_primitive(self):
         """Test tool with structured output returning primitive type"""
@@ -2543,16 +2543,7 @@ async def test_non_object_root_model_is_wrapped_in_result_for_legacy_clients_onl
         )
         assert await legacy.call_tool("tags") == snapshot(
             CallToolResult(
-                content=[
-                    TextContent(
-                        text="""\
-[
-  "rain",
-  "wind"
-]\
-"""
-                    )
-                ],
+                content=[TextContent(text='["rain","wind"]')],
                 structured_content={"result": ["rain", "wind"]},
             )
         )
