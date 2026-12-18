@@ -181,9 +181,11 @@ A client can have the extension and still not accept downloads. `add_download` t
 
 ## Where the client connects to {#addresses}
 
-The client connects only to public addresses over `https`, and it doesn't follow redirects.
+Except for paths below the MCP server's own URL, the client connects only to public addresses over `https`. It doesn't
+follow redirects.
 
-* `allowed_origins` also permits servers with a private address, and `http` on the machine that the client runs on.
+* `allowed_origins` also permits servers with a private address, and `http` on the machine that the client runs on. An
+  MCP server that uses `http` on another machine needs it too.
 * The client ignores the proxy environment variables. To use a proxy, pass
   `Files(transport=httpx2.AsyncHTTPTransport(proxy="http://proxy.internal:3128"))`. The proxy then has to refuse
   private addresses, because the client can't check them.
