@@ -1261,3 +1261,108 @@ Redirect to http://backend.lan:8000/mcp/ not followed: it would downgrade this H
 The server is likely behind a TLS-terminating proxy whose forwarded headers it does not trust,
 often combined with a trailing-slash difference. Try https://backend.lan:8000/mcp/ instead, or fix the proxy settings.\
 """)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("retry_value", "expected_delay"),
+    [
+        pytest.param("9" * 400, 60.0, id="overflow-clamped-to-max"),
+        pytest.param("-500", 0.0, id="negative-clamped-to-zero"),
+    ],
+)
+async def test_post_reconnection_clamps_out_of_range_sse_retry_values(
+    monkeypatch: pytest.MonkeyPatch, retry_value: str, expected_delay: float
+) -> None:
+    """SDK-defined: out-of-range SSE `retry:` values on POST reconnection are clamped to `[0, 60s]`."""
+    recorded_delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        recorded_delays.append(delay)
+
+    monkeypatch.setattr(anyio, "sleep", fake_sleep)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return httpx2.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=f"id: evt-1\nretry: {retry_value}\ndata: \n\n".encode(),
+            )
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"ok": True}})
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=f"id: evt-2\ndata: {body}\n\n".encode(),
+        )
+
+    with anyio.fail_after(5):
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
+            streamable_http_client("http://test/mcp", http_client=http) as (read, write),
+        ):
+            await write.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")))
+            msg = await read.receive()
+            assert isinstance(msg, SessionMessage)
+            assert isinstance(msg.message, JSONRPCResponse)
+            assert msg.message.result == {"ok": True}
+
+    assert recorded_delays == [expected_delay]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("retry_value", "expected_delay"),
+    [
+        pytest.param("9" * 400, 60.0, id="overflow-clamped-to-max"),
+        pytest.param("-500", 0.0, id="negative-clamped-to-zero"),
+    ],
+)
+async def test_get_stream_reconnection_clamps_out_of_range_sse_retry_values(
+    monkeypatch: pytest.MonkeyPatch, retry_value: str, expected_delay: float
+) -> None:
+    """SDK-defined: out-of-range SSE `retry:` values on standalone GET stream reconnection are clamped to `[0, 60s]`."""
+    recorded_delays: list[float] = []
+    reconnected = anyio.Event()
+
+    async def fake_sleep(delay: float) -> None:
+        recorded_delays.append(delay)
+
+    monkeypatch.setattr(anyio, "sleep", fake_sleep)
+
+    get_calls = 0
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal get_calls
+        if request.method == "POST":
+            body = json.loads(request.content)
+            if body.get("method") == "initialize":
+                return httpx2.Response(
+                    200,
+                    headers={"content-type": "application/json", "mcp-session-id": "sess-1"},
+                    json={"jsonrpc": "2.0", "id": body["id"], "result": {"protocolVersion": "2025-11-25"}},
+                )
+            return httpx2.Response(202)
+        if request.method == "DELETE":
+            return httpx2.Response(200)
+        get_calls += 1
+        if get_calls == 1:
+            return httpx2.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=f"id: get-1\nretry: {retry_value}\ndata: \n\n".encode(),
+            )
+        reconnected.set()
+        return httpx2.Response(405)
+
+    with anyio.fail_after(5):
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
+            streamable_http_client("http://test/mcp", http_client=http) as (read, write),
+        ):
+            await write.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="initialize", params={})))
+            await read.receive()
+            await write.send(SessionMessage(JSONRPCNotification(jsonrpc="2.0", method="notifications/initialized")))
+            await reconnected.wait()
+
+    assert recorded_delays == [expected_delay]

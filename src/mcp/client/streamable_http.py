@@ -62,6 +62,7 @@ LAST_EVENT_ID = "last-event-id"
 
 # Reconnection defaults
 DEFAULT_RECONNECTION_DELAY_MS = 1000  # 1 second fallback when server doesn't provide retry
+MAX_RECONNECTION_DELAY_MS = 60_000  # Cap server-supplied retry delays to avoid OverflowError or indefinite stalls
 MAX_RECONNECTION_ATTEMPTS = 2  # Max retry attempts before giving up
 DEFAULT_MAX_SSE_EVENT_SIZE = 1024 * 1024
 
@@ -285,8 +286,9 @@ class StreamableHTTPTransport:
                 logger.debug(f"GET stream max reconnection attempts ({MAX_RECONNECTION_ATTEMPTS}) exceeded")
                 return
 
-            # Wait before reconnecting
-            delay_ms = retry_interval_ms if retry_interval_ms is not None else DEFAULT_RECONNECTION_DELAY_MS
+            # Wait before reconnecting (clamped to avoid OverflowError or negative sleep)
+            raw_delay_ms = retry_interval_ms if retry_interval_ms is not None else DEFAULT_RECONNECTION_DELAY_MS
+            delay_ms = min(max(raw_delay_ms, 0), MAX_RECONNECTION_DELAY_MS)
             logger.info(f"GET stream disconnected, reconnecting in {delay_ms}ms...")
             await anyio.sleep(delay_ms / 1000.0)
 
@@ -623,8 +625,9 @@ class StreamableHTTPTransport:
             )
             return
 
-        # Always wait - use server value or default
-        delay_ms = retry_interval_ms if retry_interval_ms is not None else DEFAULT_RECONNECTION_DELAY_MS
+        # Always wait - use server value or default (clamped to avoid OverflowError or negative sleep)
+        raw_delay_ms = retry_interval_ms if retry_interval_ms is not None else DEFAULT_RECONNECTION_DELAY_MS
+        delay_ms = min(max(raw_delay_ms, 0), MAX_RECONNECTION_DELAY_MS)
         await anyio.sleep(delay_ms / 1000.0)
 
         headers = self._prepare_headers()
