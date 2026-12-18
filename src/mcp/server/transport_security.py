@@ -94,7 +94,7 @@ class TransportSecurityMiddleware:
         if _is_allowed(host, self.settings.allowed_hosts):
             return True
 
-        logger.warning("Invalid Host header: %s", host[:256])
+        logger.warning("Invalid Host header: %r", host[:256])
         return False
 
     def _validate_origin(self, origin: str | None) -> bool:
@@ -107,7 +107,7 @@ class TransportSecurityMiddleware:
         if _is_allowed(origin, allowlist) or _is_scheme_allowed(origin, allowlist):
             return True
 
-        logger.warning("Invalid Origin header: %s", origin[:256])
+        logger.warning("Invalid Origin header: %r", origin[:256])
         return False
 
     def _validate_content_type(self, content_type: str | None) -> bool:

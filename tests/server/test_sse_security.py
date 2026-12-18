@@ -210,7 +210,22 @@ async def test_invalid_session_id_is_truncated_when_logged(caplog: pytest.LogCap
             )
 
     assert response.status_code == 400
-    assert f"Received invalid session ID: {long_session_id[:64]}" in caplog.messages
+    assert f"Received invalid session ID: {long_session_id[:64]!r}" in caplog.messages
+
+
+@pytest.mark.anyio
+async def test_invalid_session_id_escapes_control_characters_when_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """SDK-defined: percent-decoded control characters in `session_id` are escaped when logged."""
+    async with sse_security_client() as client:
+        with caplog.at_level(logging.WARNING, logger="mcp.server.sse"):
+            response = await client.post(
+                "/messages/?session_id=bad%0d%0aWARNING%20forged",
+                headers={"Content-Type": "application/json"},
+                json={"test": "data"},
+            )
+
+    assert response.status_code == 400
+    assert "Received invalid session ID: 'bad\\r\\nWARNING forged'" in caplog.messages
 
 
 def _authenticated_user(client_id: str, subject: str | None = None, issuer: str | None = None) -> AuthenticatedUser:
