@@ -480,7 +480,7 @@ async def handle_modern_request(
         return
 
     name_param = declared.name_param if (declared := app.get_method(req.method)) else None
-    verdict = classify_inbound_request(decoded, headers=dict(request.headers), name_param=name_param)
+    verdict = classify_inbound_request(decoded, headers=request.headers, name_param=name_param)
     if isinstance(verdict, InboundLadderRejection):
         await _write_rejection(verdict, req.id, scope, receive, send)
         return
