@@ -474,6 +474,28 @@ async def test_a_client_is_reused_only_once_for_a_scope_that_it_has_not_register
     assert [httpx2.URL(request.url).params["client_id"] for request in (first, second)] == ["my-client", client_id]
 
 
+@pytest.mark.parametrize("registered", ["read", None])
+@pytest.mark.parametrize(("additional_scopes", "client_id"), [([], "my-client"), (["write"], "client-1")])
+async def test_a_scope_that_the_server_dropped_prevents_reuse_only_if_it_is_required(
+    network: Network,
+    auth_server: AuthorizationServer,
+    registered: str | None,
+    additional_scopes: list[str],
+    client_id: str,
+) -> None:
+    """SDK-defined: the server would probably drop the scope from a new registration too."""
+    auth_server.pre_register()
+    response = {"client_id": "my-client", "client_secret": "my-secret", "scope": registered}
+    network.respond(REGISTER_URL, 201, json=response, times=1)
+    network.respond(TOKEN_URL, json={"access_token": "access", "token_type": "Bearer", "scope": "read"})
+    auth = user_auth(ServerSettings(scopes=["read", "write"]))
+    await authorize(auth)
+    request = await auth.start_authorization(session_id="session", additional_scopes=additional_scopes)
+    await auth.finish_authorization(await visit(request.url), session_id="session")
+
+    assert await next_client_id(auth) == client_id
+
+
 async def test_a_client_is_still_reused_after_the_token_endpoint_was_unavailable(
     auth: UserAuth, network: Network
 ) -> None:

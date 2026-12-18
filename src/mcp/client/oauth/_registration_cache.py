@@ -9,8 +9,10 @@ import time
 from collections.abc import Sequence
 from dataclasses import replace
 
+from mcp.client.oauth._challenge import step_up_scopes
 from mcp.client.oauth._models import Discovery, RegisteredClient
 from mcp.client.oauth._records import Record, StoredValue
+from mcp.client.oauth._settings import StepContext
 from mcp.client.oauth._step_runner import StepRunner
 from mcp.client.oauth._stores import StoreKey
 from mcp.client.oauth._token_manager import TokenManager
@@ -43,7 +45,8 @@ async def get_client(
     )
     request_digest = digest(inputs.model_dump(), sorted(scopes))
     state = await manager.load()
-    stored = _client_of_stored_tokens(state, inputs, scopes)
+    required = _required_scopes(runner.ctx, state, scopes)
+    stored = _client_of_stored_tokens(state, inputs, required)
     reusable = stored or await _recently_registered_client(manager, request_digest)
 
     client = await replace(runner, ctx=replace(runner.ctx, reusable_client=reusable)).get_client(discovery, scopes)
@@ -55,7 +58,7 @@ async def get_client(
     elif stored:
         await manager.suspend_client_reuse(state)
         # The server may silently drop a scope that this client hasn't had before, so register again next time.
-        if not set(scopes) <= {*_registered_scopes(stored), *state.require_tokens().scopes}:
+        if not required <= {*_registered_scopes(stored), *state.require_tokens().scopes}:
             return client, None
     return client, inputs
 
@@ -75,8 +78,14 @@ async def _recently_registered_client(manager: TokenManager, request_digest: str
     return None
 
 
+def _required_scopes(ctx: StepContext, state: TokenState, scopes: Sequence[str]) -> set[str]:
+    """Omit scopes that only repeat the last request. If the server dropped one, a new client is unlikely to get it."""
+    explicit = {*step_up_scopes(ctx.challenge), *ctx.additional_scopes}
+    return {scope for scope in scopes if scope in explicit or not state.has_requested([scope])}
+
+
 def _client_of_stored_tokens(
-    state: TokenState, inputs: RegistrationInputs, scopes: Sequence[str]
+    state: TokenState, inputs: RegistrationInputs, required_scopes: set[str]
 ) -> RegisteredClient | None:
     """Return the client, unless the authorization server is likely to reject it."""
     tokens, failure = state.tokens, state.failure
@@ -90,7 +99,7 @@ def _client_of_stored_tokens(
     registered = _registered_scopes(tokens.client)
     if tokens.scopes and not registered:  # This server grants scopes without listing them in the registration.
         return tokens.client
-    return tokens.client if set(scopes) <= registered else None
+    return tokens.client if required_scopes <= registered else None
 
 
 def _registered_scopes(client: RegisteredClient) -> set[str]:
