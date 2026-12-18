@@ -27,6 +27,7 @@ classifiers = [
 [project.optional-dependencies]
 rich = ["rich>=13.9.4"]
 cli = ["typer>=0.16.0", "python-dotenv>=1.0.0"]
+skills = ["pyyaml>=6.0.2"]
 
 [project.scripts]
 mcp = "mcp.cli:app [cli]"
@@ -55,8 +56,8 @@ build-constraint-dependencies = [
 
 [dependency-groups]
 dev = [
-    # We add mcp[cli] so `uv sync` considers the extras.
-    "mcp[cli]",
+    # We add mcp[cli,skills] so `uv sync` considers the extras.
+    "mcp[cli,skills]",
     "mcp-example-stories",
     # pydantic-settings is used only by examples (simple-auth, mcpserver/text_me);
     # keep it reachable for pyright, which covers examples/servers.
