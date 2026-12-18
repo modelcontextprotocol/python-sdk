@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from inline_snapshot import snapshot
 
 from mcp.shared.path_security import (
     PathEscapeError,
@@ -168,22 +167,52 @@ def test_path_escape_error_is_value_error():
         safe_join("/tmp", "/etc")
 
 
-def test_safe_join_accepts_joined_parts_at_length_limit(tmp_path: Path):
-    """SDK-defined: joined relative components up to 4096 characters are resolved normally."""
-    at_limit = "aa/" + "/".join(["a"] * 2047)
-    assert len(at_limit) == 4096
-    assert safe_join(tmp_path, at_limit) == tmp_path.resolve().joinpath(at_limit)
+def test_safe_join_deep_nonexistent_path(tmp_path: Path):
+    """Deep non-existent paths resolve accurately without an artificial length cap."""
+    deep = "/".join(["a"] * 5000)
+    expected = tmp_path.resolve().joinpath(*(["a"] * 5000))
+    assert safe_join(tmp_path, deep) == expected
 
 
-def test_safe_join_rejects_oversized_single_part(tmp_path: Path):
-    """SDK-defined: joined relative components longer than 4096 characters fail before path resolution."""
+def test_safe_join_rejects_sibling_prefix_directory(tmp_path: Path):
+    """A sibling directory sharing the base path as a string prefix still escapes."""
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    sibling = tmp_path / "sandbox_other"
+    sibling.mkdir()
     with pytest.raises(PathEscapeError) as exc_info:
-        safe_join(tmp_path, "a" * 4097)
-    assert str(exc_info.value) == snapshot("Joined path components exceed 4096 characters (4097); refusing to resolve")
+        safe_join(sandbox, "..", "sandbox_other", "secret.txt")
+    assert str(exc_info.value) == f"Path {sibling.resolve() / 'secret.txt'} escapes base {sandbox.resolve()}"
 
 
-def test_safe_join_rejects_oversized_multi_part_total(tmp_path: Path):
-    """SDK-defined: the 4096-character cap counts separators between multiple parts."""
+def test_safe_join_repeated_existing_and_missing_segments(tmp_path: Path):
+    """Bouncing via '..' across existing and missing segments stays consistent."""
+    (tmp_path / "sub").mkdir()
+    assert safe_join(tmp_path, "sub", "..", "sub", "file.txt") == tmp_path.resolve() / "sub" / "file.txt"
+    assert safe_join(tmp_path, "missing", "..", "missing", "file.txt") == tmp_path.resolve() / "missing" / "file.txt"
+
+
+def test_safe_join_rechecks_symlinks_after_popping_missing_segments(tmp_path: Path):
+    """Popping all non-existent segments via '..' resumes symlink resolution on existing entries."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    try:
+        (sandbox / "escape").symlink_to(outside)
+    except OSError as exc:  # pragma: lax no cover
+        if sys.platform != "win32" or exc.winerror != 1314:
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(sandbox / "escape"))
+
     with pytest.raises(PathEscapeError) as exc_info:
-        safe_join(tmp_path, "a" * 2048, "b" * 2048)
-    assert str(exc_info.value) == snapshot("Joined path components exceed 4096 characters (4097); refusing to resolve")
+        safe_join(sandbox, "missing", "..", "escape", "secret.txt")
+    assert str(exc_info.value) == f"Path {outside.resolve() / 'secret.txt'} escapes base {sandbox.resolve()}"
+
+
+def test_safe_join_root_base(tmp_path: Path):
+    """Root bases ending with a path separator resolve existing and missing children."""
+    root = Path(tmp_path.anchor)
+    assert safe_join(root, "nonexistent_mcp_test_dir", "file.txt") == root / "nonexistent_mcp_test_dir" / "file.txt"

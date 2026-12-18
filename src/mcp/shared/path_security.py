@@ -15,13 +15,11 @@ The canonical safe pattern::
         return safe_join("/data/docs", path).read_text(encoding="utf-8")
 """
 
+import os
 import string
-from pathlib import Path
+from pathlib import Path, PurePath
 
 __all__ = ["PathEscapeError", "contains_path_traversal", "is_absolute_path", "safe_join"]
-
-# Linux PATH_MAX; longer joined paths cannot be opened on POSIX and make resolve()/is_relative_to() costly.
-_MAX_JOINED_LENGTH = 4096
 
 
 class PathEscapeError(ValueError):
@@ -147,8 +145,7 @@ def safe_join(base: str | Path, *parts: str) -> Path:
     Args:
         base: The sandbox root. May be relative; it will be resolved.
         parts: Path components to join. Each is checked for null bytes
-            and absolute form before joining, and the joined relative
-            path may not exceed 4096 characters.
+            and absolute form before joining.
 
     Returns:
         The resolved path, verified to be within ``base`` at resolution
@@ -156,15 +153,9 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     Raises:
         PathEscapeError: If any part contains a null byte, any part is
-            absolute, the joined parts exceed 4096 characters, or the
-            resolved path is not contained within the resolved base.
+            absolute, or the resolved path is not contained within the
+            resolved base.
     """
-    joined_length = sum(len(part) for part in parts) + max(len(parts) - 1, 0)
-    if joined_length > _MAX_JOINED_LENGTH:
-        raise PathEscapeError(
-            f"Joined path components exceed {_MAX_JOINED_LENGTH} characters ({joined_length}); refusing to resolve"
-        )
-
     base_resolved = Path(base).resolve()
 
     for part in parts:
@@ -178,9 +169,57 @@ def safe_join(base: str | Path, *parts: str) -> Path:
         if is_absolute_path(part):
             raise PathEscapeError(f"Path component {part!r} is absolute; refusing to join onto {base_resolved}")
 
-    target = base_resolved.joinpath(*parts).resolve()
+    # Walk segments linearly: delegate existing entries (including symlinks and
+    # junctions) to Path.resolve(), and stop calling lstat once an entry does not
+    # exist so deep non-existent tails avoid realpath's O(depth^2) prefix loop.
+    current = base_resolved
+    missing: list[str] = []
+    resolved_cache: dict[tuple[Path, str], Path | None] = {}
 
-    if not target.is_relative_to(base_resolved):
+    for segment in PurePath(*parts).parts:
+        if segment == "..":
+            if missing:
+                missing.pop()
+            else:
+                current = current.parent
+            continue
+        if missing:
+            missing.append(segment)
+            continue
+
+        key = (current, segment)
+        if key in resolved_cache:
+            resolved = resolved_cache[key]
+        else:
+            current_str = str(current)
+            sep = "" if current_str.endswith(os.sep) else os.sep
+            candidate = Path(f"{current_str}{sep}{segment}")
+            try:
+                os.lstat(candidate)
+            except OSError:
+                resolved = None
+            else:
+                resolved = candidate.resolve()
+            resolved_cache[key] = resolved
+
+        if resolved is None:
+            missing.append(segment)
+        else:
+            current = resolved
+
+    if missing:
+        current_str = str(current)
+        sep = "" if current_str.endswith(os.sep) else os.sep
+        target = Path(f"{current_str}{sep}{os.sep.join(missing)}")
+    else:
+        target = current
+
+    # Compare normalized string prefixes directly to avoid PurePath.is_relative_to()
+    # building O(depth) ancestor Path objects.
+    base_norm = os.path.normcase(base_resolved)
+    target_norm = os.path.normcase(target)
+    base_prefix = base_norm if base_norm.endswith(os.sep) else f"{base_norm}{os.sep}"
+    if target_norm != base_norm and not target_norm.startswith(base_prefix):
         raise PathEscapeError(f"Path {target} escapes base {base_resolved}")
 
     return target
