@@ -249,3 +249,29 @@ async def test_rejected_host_and_origin_headers_escape_control_characters_in_log
 
     assert "Invalid Host header: 'evil\\r\\nFAKE: entry'" in caplog.messages
     assert "Invalid Origin header: 'http://evil\\x1b[31m'" in caplog.messages
+
+
+@pytest.mark.anyio
+async def test_validate_request_rejects_duplicate_host_and_origin_headers() -> None:
+    """SDK-defined: repeated `Host` or `Origin` headers are rejected even when the first value is allowed."""
+    middleware = TransportSecurityMiddleware(SETTINGS)
+    dup_host = Request(
+        {"type": "http", "method": "GET", "headers": [(b"host", b"good.example"), (b"host", b"evil.example")]}
+    )
+    dup_origin = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "headers": [
+                (b"host", b"good.example"),
+                (b"origin", b"http://good.example"),
+                (b"origin", b"http://evil.example"),
+            ],
+        }
+    )
+
+    host_response = await middleware.validate_request(dup_host)
+    origin_response = await middleware.validate_request(dup_origin)
+
+    assert host_response is not None and host_response.status_code == 421
+    assert origin_response is not None and origin_response.status_code == 403
