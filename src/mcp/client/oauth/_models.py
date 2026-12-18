@@ -5,7 +5,9 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from mcp_types._wire_base import enable_collection_fail_fast
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, ValidationInfo, model_validator
+from pydantic_core import CoreSchema
 
 AssertionProvider = Callable[[str], Awaitable[str]]
 """Takes an audience and returns a signed JWT, for `private_key_jwt` client authentication."""
@@ -20,6 +22,10 @@ class Document(BaseModel):
     """A JSON object that keeps unknown fields. They are left out of `repr`, because they may be secrets."""
 
     model_config = ConfigDict(frozen=True, extra="allow", hide_input_in_errors=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: type[BaseModel], handler: GetCoreSchemaHandler) -> CoreSchema:
+        return enable_collection_fail_fast(handler(source))
 
     def __repr_args__(self) -> Iterator[tuple[str | None, Any]]:
         return ((name, value) for name, value in super().__repr_args__() if name in type(self).model_fields)

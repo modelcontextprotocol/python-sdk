@@ -108,3 +108,11 @@ async def test_stored_tokens_parses_the_value_in_the_store(auth: UserAuth, store
     stored = StoredTokens.model_validate_json(value)
 
     assert (stored.context, stored.tokens, stored.status) == (ALICE, await auth.get_tokens(), await auth.status())
+
+
+def test_validating_a_list_stops_at_its_first_invalid_element() -> None:
+    """SDK-defined: the SDK's other models do the same."""
+    with pytest.raises(ValidationError) as exc_info:
+        AuthorizationServerMetadata.model_validate({**METADATA.model_dump(), "scopes_supported": [1, 2]})
+
+    assert [error["loc"] for error in exc_info.value.errors()] == [("scopes_supported", 0)]
