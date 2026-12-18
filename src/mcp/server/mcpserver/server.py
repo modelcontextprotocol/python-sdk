@@ -2,23 +2,21 @@
 
 from __future__ import annotations
 
-import base64
 import inspect
 import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from functools import partial
-from typing import Any, Generic, Literal, TypeGuard, TypeVar, cast, overload
+from functools import cached_property, partial
+from types import MappingProxyType
+from typing import Any, Generic, Literal, TypeGuard, TypeVar, overload
 
 import anyio
 import pydantic_core
 from mcp_types import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
-    METHOD_NOT_FOUND,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
     Annotations,
-    BlobResourceContents,
     CallToolRequestParams,
     CallToolResult,
     ClientCapabilities,
@@ -38,7 +36,6 @@ from mcp_types import (
     ReadResourceRequestParams,
     ReadResourceResult,
     TextContent,
-    TextResourceContents,
     ToolAnnotations,
 )
 from mcp_types import Prompt as MCPPrompt
@@ -57,30 +54,28 @@ from starlette.responses import Response
 from starlette.routing import Mount, Route
 from starlette.types import Receive, Scope, Send
 
+from mcp.server._extensions import register_extensions
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAuthMiddleware
 from mcp.server.auth.provider import OAuthAuthorizationServerProvider, ProviderTokenVerifier, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.context import HandlerResult, ServerMiddleware, ServerRequestContext
-from mcp.server.extension import (
-    Extension,
-    MethodBinding,
-    RequestHandler,
-    compose_tool_call_handler,
-    validate_extension_identifier,
-)
+from mcp.server.extension import Extension, RequestHandler, ResourceProvider, compose_tool_call_handler
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.lowlevel.server import LifespanResultT, Server
 from mcp.server.lowlevel.server import lifespan as default_lifespan
-from mcp.server.mcpserver.context import Context
-from mcp.server.mcpserver.exceptions import (
-    ResourceError,
-    ResourceNotFoundError,
-    ToolError,
-    UnexpectedResourceError,
-    UnexpectedToolError,
+from mcp.server.mcpserver._resources import (
+    ProvidedResources,
+    contents_to_result,
+    crash_as_resource_error,
+    describe_resource,
+    read_contents,
+    resource_error_as_response,
+    result_to_contents,
 )
+from mcp.server.mcpserver.context import Context
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.prompts import Prompt, PromptManager
 from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
 from mcp.server.mcpserver.resources import (
@@ -310,9 +305,9 @@ class MCPServer(Generic[LifespanResultT]):
         if self._configures_logging:
             configure_logging(self.settings.log_level)
 
-        self._extensions: list[Extension] = []
-        for extension in extensions or ():
-            self._apply_extension(extension)
+        self._extensions = list(extensions or ())
+        self._resource_providers = [e for e in self._extensions if isinstance(e, ResourceProvider)]
+        self._apply_extensions()
         self._install_tool_call_handler()
 
     @property
@@ -329,6 +324,12 @@ class MCPServer(Generic[LifespanResultT]):
         change in a 2.x minor release; see the middleware guide.
         """
         return self._lowlevel_server.middleware
+
+    # Unlike `property`, this lets a subclass assign its own `self.extensions`.
+    @cached_property
+    def extensions(self) -> Mapping[str, Mapping[str, Any]]:
+        """The settings of each registered extension, by identifier."""
+        return MappingProxyType(self._lowlevel_server.extensions)
 
     @property
     def title(self) -> str | None:
@@ -366,34 +367,16 @@ class MCPServer(Generic[LifespanResultT]):
         """
         return self._lowlevel_server.session_manager
 
-    def _apply_extension(self, extension: Extension) -> None:
-        """Apply one opt-in extension's contributions through the public surface.
-
-        Registers its tools/resources/methods and advertises its settings under
-        `ServerCapabilities.extensions[extension.identifier]`. Extensions are fixed
-        at construction, so this is private; the `tools/call` interceptor is
-        composed once afterwards by `_install_tool_call_handler`.
-        """
-        identifier = getattr(extension, "identifier", None)
-        validate_extension_identifier(identifier, owner=type(extension).__name__)
-        if any(e.identifier == identifier for e in self._extensions):
-            raise ValueError(f"Extension {identifier!r} is already registered")
-        self._extensions.append(extension)
-
-        for tool in extension.tools():
-            self.add_tool(tool.fn, meta=tool.meta, **tool.kwargs)
-        for resource in extension.resources():
-            self.add_resource(resource.resource)
-        for method in extension.methods():
-            if self._lowlevel_server.get_request_handler(method.method) is not None:
-                raise ValueError(
-                    f"Extension {identifier!r} binds method {method.method!r}, which is already "
-                    "registered; extension methods are additive and cannot replace another handler"
-                )
-            handler = _version_gated(method) if method.protocol_versions is not None else method.handler
-            self._lowlevel_server.add_request_handler(method.method, method.params_type, handler)
-
-        self._lowlevel_server.extensions[extension.identifier] = extension.settings()
+    def _apply_extensions(self) -> None:
+        for extension in self._extensions:
+            for tool in extension.tools():
+                self.add_tool(tool.fn, meta=tool.meta, **tool.kwargs)
+            for resource in extension.resources():
+                self.add_resource(resource.resource)
+        server = self._lowlevel_server
+        register_extensions(server, self._extensions)
+        wrappers = server._handler_wrappers  # pyright: ignore[reportPrivateUsage]
+        wrappers.extend(ProvidedResources(server, provider) for provider in self._resource_providers)
 
     def _install_tool_call_handler(self) -> None:
         """Register the `tools/call` handler, wrapped in every extension's interceptor.
@@ -529,38 +512,10 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: ReadResourceRequestParams
     ) -> ReadResourceResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
-        try:
-            results = await self.read_resource(params.uri, context)
-        except ResourceError as err:
-            if isinstance(err, UnexpectedResourceError):
-                logger.exception("Resource %r raised an unexpected exception", str(params.uri))
-            else:
-                logger.info("Resource %r failed: %r", str(params.uri), str(err))
-            code = INVALID_PARAMS if isinstance(err, ResourceNotFoundError) else INTERNAL_ERROR
-            raise MCPError(code=code, message=str(err), data={"uri": str(params.uri)}) from err
+        results = await resource_error_as_response(params.uri, self.read_resource(params.uri, context))
         if isinstance(results, InputRequiredResult):
             return results
-        contents: list[TextResourceContents | BlobResourceContents] = []
-        for item in results:
-            if isinstance(item.content, bytes):
-                contents.append(
-                    BlobResourceContents(
-                        uri=params.uri,
-                        blob=base64.b64encode(item.content).decode(),
-                        mime_type=item.mime_type or "application/octet-stream",
-                        _meta=item.meta,
-                    )
-                )
-            else:
-                contents.append(
-                    TextResourceContents(
-                        uri=params.uri,
-                        text=item.content,
-                        mime_type=item.mime_type or "text/plain",
-                        _meta=item.meta,
-                    )
-                )
-        return ReadResourceResult(contents=contents)
+        return contents_to_result(params.uri, results)
 
     async def _handle_list_resource_templates(
         self, ctx: ServerRequestContext[LifespanResultT], params: PaginatedRequestParams | None
@@ -617,21 +572,7 @@ class MCPServer(Generic[LifespanResultT]):
 
     async def list_resources(self) -> list[MCPResource]:
         """List all available resources."""
-
-        resources = self._resource_manager.list_resources()
-        return [
-            MCPResource(
-                uri=resource.uri,
-                name=resource.name or "",
-                title=resource.title,
-                description=resource.description,
-                mime_type=resource.mime_type,
-                icons=resource.icons,
-                annotations=resource.annotations,
-                _meta=resource.meta,
-            )
-            for resource in resources
-        ]
+        return [describe_resource(resource) for resource in self._resource_manager.list_resources()]
 
     async def list_resource_templates(self) -> list[MCPResourceTemplate]:
         templates = self._resource_manager.list_templates()
@@ -654,6 +595,8 @@ class MCPServer(Generic[LifespanResultT]):
     ) -> Iterable[ReadResourceContents] | InputRequiredResult:
         """Read a resource by URI.
 
+        If you pass the `context` of a request, the server tries each `ResourceProvider` before its own resources.
+
         An `InputRequiredResult` returned by a resource template function is
         passed through unchanged (the 2026-07-28 multi-round-trip flow); the
         retry's answers arrive on `ctx.input_responses`, with
@@ -669,19 +612,31 @@ class MCPServer(Generic[LifespanResultT]):
         """
         if context is None:
             context = Context(mcp_server=self, subscriptions=self._subscriptions)
-        try:
+
+        async def read() -> Iterable[ReadResourceContents] | InputRequiredResult:
+            if self._resource_providers and (provided := await self._read_from_providers(str(uri), context)):
+                return provided if isinstance(provided, InputRequiredResult) else result_to_contents(provided)
             resource = await self._resource_manager.get_resource(uri, context)
-            if isinstance(resource, InputRequiredResult):
-                return resource
-            # Checked at runtime because a Resource subclass may not honour the annotation.
-            content = cast(object, await resource.read())
-            if not isinstance(content, str | bytes):
-                raise TypeError(f"Resource.read() must return str or bytes, not {type(content).__name__}")
-            return [ReadResourceContents(content=content, mime_type=resource.mime_type, meta=resource.meta)]
-        except (MCPError, ResourceError):
-            raise
-        except Exception as exc:
-            raise UnexpectedResourceError(f"Error reading resource {uri}") from exc
+            return resource if isinstance(resource, InputRequiredResult) else await read_contents(resource)
+
+        return await crash_as_resource_error(str(uri), read())
+
+    async def _read_from_providers(
+        self, uri: str, context: Context[LifespanResultT, Any]
+    ) -> ReadResourceResult | InputRequiredResult | None:
+        try:
+            ctx = context.request_context
+        except ValueError:
+            return None  # Providers need a request.
+        if ctx.method == "resources/read" and (ctx.params or {}).get("uri") == uri:
+            return None  # The request reached the application, so every provider has already declined its URI.
+        params = ReadResourceRequestParams(
+            uri=uri, input_responses=context.input_responses, request_state=context.request_state
+        )
+        for provider in self._resource_providers:
+            if (result := await provider.read_resource(ctx, params)) is not None:
+                return result
+        return None
 
     def add_tool(
         self,
@@ -1462,23 +1417,6 @@ class MCPServer(Generic[LifespanResultT]):
         except Exception as e:
             # Not logged here: the dispatcher boundary logs it once.
             raise ValueError(str(e)) from e
-
-
-def _version_gated(method: MethodBinding) -> RequestHandler:
-    """Wrap a method handler so a request at a disallowed protocol version is rejected.
-
-    The low-level `_request_handlers` dict is keyed by method only, so per-version
-    scoping is enforced here rather than at the runner's boundary table.
-    """
-    versions = method.protocol_versions
-    assert versions is not None
-
-    async def gated(ctx: ServerRequestContext[Any, Any], params: Any) -> HandlerResult:
-        if ctx.protocol_version not in versions:
-            raise MCPError(code=METHOD_NOT_FOUND, message="Method not found", data=method.method)
-        return await method.handler(ctx, params)
-
-    return gated
 
 
 def require_client_extension(ctx: ServerRequestContext[Any, Any], identifier: str) -> None:

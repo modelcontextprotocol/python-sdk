@@ -3,7 +3,7 @@ construction, and `call_tool` drives claim resolvers transparently against real 
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Literal, assert_type, cast
 
 import anyio
@@ -14,6 +14,7 @@ from mcp_types import CallToolResult, Result, TextContent
 from mcp_types.version import LATEST_MODERN_VERSION
 from pydantic import BaseModel
 
+from mcp import StdioServerParameters
 from mcp.client import ClaimContext, ClientExtension, NotificationBinding, ResultClaim, advertise
 from mcp.client.client import Client
 from mcp.client.oauth import AuthorizationRequiredError
@@ -62,8 +63,8 @@ class _VoucherExtension(ClientExtension):
 class _SessionExtension(ClientExtension):
     identifier = "com.example/session"
 
-    def bind(self, session: ClientSession) -> ClientSession:
-        return session
+    def bind(self, client: Client) -> ClientSession:
+        return client.session
 
 
 class _VoucherIssuer(Extension):
@@ -181,6 +182,22 @@ async def test_extension_returns_a_custom_extensions_typed_binding() -> None:
         assert bound is client.session
 
 
+async def test_extension_api_keeps_its_state_and_is_not_shared_between_clients() -> None:
+    """SDK-defined: `bind` is called once for each client."""
+
+    class Basket(ClientExtension):
+        identifier = "com.example/basket"
+
+        def bind(self, client: Client) -> list[str]:
+            return []
+
+    server, extensions = _add_server(), [Basket()]
+
+    async with Client(server, extensions=extensions) as first, Client(server, extensions=extensions) as second:
+        first.extension(Basket).append("tea")
+        assert (first.extension(Basket), second.extension(Basket)) == (["tea"], [])
+
+
 async def test_extension_rejects_an_unregistered_type() -> None:
     """SDK-defined: a client cannot bind an extension it did not register."""
     async with Client(_add_server()) as client:
@@ -195,6 +212,48 @@ def test_extension_requires_a_connected_client() -> None:
     with pytest.raises(RuntimeError) as exc_info:
         client.extension(_SessionExtension)
     assert str(exc_info.value) == snapshot("Client must be used within an async context manager")
+
+
+class _Uploads(ClientExtension):
+    identifier = "com.example/uploads"
+    requires_extensions = ["com.example/storage"]
+    requires_capabilities = ["elicitation"]
+    registered: Mapping[str, Mapping[str, Any]] | None = None
+
+    def on_extensions_registered(self, extensions: Mapping[str, Mapping[str, Any]]) -> None:
+        self.registered = extensions
+
+
+async def _unused_elicitation(context: ClientRequestContext, params: types.ElicitRequestParams) -> types.ElicitResult:
+    raise NotImplementedError
+
+
+async def test_extension_can_require_and_see_an_extension_listed_after_it() -> None:
+    """SEP-3371: dependencies do not depend on order, and setup code can tell what is registered."""
+    uploads, settings = _Uploads(), {"region": "eu"}
+    extensions = [uploads, advertise("com.example/storage", settings)]
+
+    async with Client(_add_server(), extensions=extensions, elicitation_callback=_unused_elicitation):
+        assert uploads.registered == {"com.example/uploads": {}, "com.example/storage": settings}
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        ("com.example/other", snapshot("Extension 'com.example/uploads' requires the 'com.example/storage' extension")),
+        ("com.example/storage", snapshot("Extension 'com.example/uploads' requires the 'elicitation' capability")),
+    ],
+)
+async def test_unmet_requirement_stops_the_client_before_it_connects(other: str, expected: str) -> None:
+    """SEP-3371: the error names the extension and the requirement, and the extension does not run."""
+    uploads = _Uploads()
+    client = Client(StdioServerParameters(command="never-launched"), extensions=[uploads, advertise(other)])
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await client.__aenter__()
+
+    assert str(exc_info.value) == expected
+    assert uploads.registered is None
 
 
 def test_one_extension_claiming_a_tag_twice_reads_as_one_owner() -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextvars
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Generic, Literal, cast
@@ -32,13 +33,13 @@ from mcp_types import (
     ProgressToken,
     RequestId,
 )
-from opentelemetry.trace import SpanKind, StatusCode
 from pydantic import ValidationError
 from typing_extensions import TypeVar
 
 from mcp.shared._compat import resync_tracer
 from mcp.shared._error_metadata import ErrorMetadata
-from mcp.shared._otel import inject_trace_context, otel_span, record_result
+from mcp.shared._middleware import NotifyFilter, progress_params
+from mcp.shared._otel import inject_trace_context, send_span
 from mcp.shared._per_request_error import PerRequestError
 from mcp.shared._request_clock import request_clock
 from mcp.shared._stream_protocols import ReadStream, WriteStream
@@ -158,7 +159,7 @@ class _JSONRPCDispatchContext(Generic[TransportT]):
     _request_id: RequestId | None
     message_metadata: MessageMetadata = None  # TODO(maxisbey): remove for Context rework
     """Transport-attached `SessionMessage.metadata` that the server lifts onto its request context."""
-    _progress_token: ProgressToken | None = None
+    progress_token: ProgressToken | None = None
     _closed: bool = False
     cancel_requested: anyio.Event = field(default_factory=anyio.Event)
 
@@ -187,14 +188,8 @@ class _JSONRPCDispatchContext(Generic[TransportT]):
         return await self._dispatcher.send_raw_request(method, params, opts, _related_request_id=self._request_id)
 
     async def progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
-        if self._progress_token is None:
-            return
-        params: dict[str, Any] = {"progressToken": self._progress_token, "progress": progress}
-        if total is not None:
-            params["total"] = total
-        if message is not None:
-            params["message"] = message
-        await self.notify("notifications/progress", params)
+        if self.progress_token is not None:
+            await self.notify("notifications/progress", progress_params(self.progress_token, progress, total, message))
 
     def close(self) -> None:
         self._closed = True
@@ -327,6 +322,7 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         self._pending: dict[RequestId, _Pending] = {}
         self._in_flight: dict[RequestId, _InFlight[TransportT]] = {}
         self._on_notify_intercept: OnNotifyIntercept | None = None
+        self.notify_filter: NotifyFilter = lambda notification: notification
         self._tg: anyio.abc.TaskGroup | None = None
         self._running = False
         self._closed = False
@@ -394,18 +390,15 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
         request_write_started = False
         timeout_armed = False
 
-        target = out_params.get("name")
-        span_name = f"MCP send {method}{f' {target}' if isinstance(target, str) else ''}"
+        caller_span = opts.get("_span")
         # TODO(maxisbey): move the otel span + inject into an outbound
-        # middleware once that seam exists; the dispatcher should not own otel.
+        # middleware; the dispatcher should not own otel.
         try:
-            with otel_span(
-                span_name,
-                kind=SpanKind.CLIENT,
-                attributes={"mcp.method.name": method, "jsonrpc.request.id": str(request_id)},
-            ) as span:
-                # SEP-414: inject W3C trace context.
-                inject_trace_context(out_meta)
+            with send_span(method, out_params) if caller_span is None else nullcontext(caller_span) as span:
+                span.start_attempt(request_id)
+                if caller_span is None:
+                    # SEP-414: inject W3C trace context.
+                    inject_trace_context(out_meta)
                 if out_meta:
                     out_params["_meta"] = out_meta
                 else:
@@ -429,12 +422,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                     clock.start()
                     timeout_armed = True
                     outcome = await receive.receive()
-                if not isinstance(outcome, _Failure):
-                    record_result(span, method, outcome)
-                elif outcome is not _CLOSED_OUTCOME:
-                    code = str(outcome.error.code)
-                    span.set_attributes({"error.type": code, "rpc.response.status_code": code})
-                    span.set_status(StatusCode.ERROR, outcome.error.message)
+                if outcome is not _CLOSED_OUTCOME:
+                    span.response = outcome.error if isinstance(outcome, _Failure) else outcome
         except TimeoutError:
             if not timeout_armed:
                 # The clock starts only after the write, so this TimeoutError is the
@@ -588,7 +577,8 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             case JSONRPCRequest():
                 await self._dispatch_request(msg, metadata, on_request, sender_ctx)
             case JSONRPCNotification():
-                self._dispatch_notification(msg, metadata, on_notify, sender_ctx)
+                if (notification := self.notify_filter(msg)) is not None:
+                    self._dispatch_notification(notification, metadata, on_notify, sender_ctx)
             case JSONRPCResponse():
                 self._resolve_pending(msg.id, msg.result)
             case JSONRPCError():  # pragma: no branch
@@ -623,7 +613,7 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
             _dispatcher=self,
             _request_id=req.id,
             message_metadata=metadata,
-            _progress_token=progress_token,
+            progress_token=progress_token,
         )
         scope = anyio.CancelScope()
         # TODO(maxisbey): duplicate ids blind-overwrite (v1/TS parity); revisit

@@ -1048,3 +1048,32 @@ def test_importing_the_module_builds_no_adapters_and_identical_rows_share_one():
     # Identical row values at another version: no new adapters.
     fresh.parse_server_result("ping", "2024-11-05", {})
     assert fresh._adapter.cache_info().currsize == 2
+
+
+def test_client_request_validation_fails_fast_on_invalid_collection_elements():
+    """SDK-defined: invalid collection elements stop at the first failure so error count does not scale with input."""
+    small_list: dict[str, Any] = {
+        "name": "x",
+        "arguments": {},
+        "inputResponses": {"a": {"role": "assistant", "content": [{}] * 2, "model": "m"}},
+    }
+    large_list: dict[str, Any] = {
+        "name": "x",
+        "arguments": {},
+        "inputResponses": {"a": {"role": "assistant", "content": [{}] * 100, "model": "m"}},
+    }
+
+    with pytest.raises(pydantic.ValidationError) as small_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", small_list)
+    with pytest.raises(pydantic.ValidationError) as large_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", large_list)
+    assert len(large_exc.value.errors()) == len(small_exc.value.errors())
+
+    small_dict: dict[str, Any] = {"name": "x", "arguments": {}, "inputResponses": {f"k{i}": {} for i in range(2)}}
+    large_dict: dict[str, Any] = {"name": "x", "arguments": {}, "inputResponses": {f"k{i}": {} for i in range(100)}}
+
+    with pytest.raises(pydantic.ValidationError) as small_dict_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", small_dict)
+    with pytest.raises(pydantic.ValidationError) as large_dict_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", large_dict)
+    assert len(large_dict_exc.value.errors()) == len(small_dict_exc.value.errors())
