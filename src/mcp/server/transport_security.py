@@ -65,7 +65,8 @@ def _is_allowed(value: str, allowlist: list[str]) -> bool:
     entries = {entry.lower() for entry in allowlist}
     if value in entries:
         return True
-    return any(value.startswith(entry.removesuffix("*")) for entry in entries if entry.endswith(":*"))
+    base, colon, port = value.rpartition(":")
+    return bool(colon and port.isascii() and port.isdigit() and f"{base}:*" in entries)
 
 
 def _is_scheme_allowed(origin: str, allowlist: list[str]) -> bool:
