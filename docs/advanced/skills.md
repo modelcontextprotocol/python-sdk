@@ -52,6 +52,21 @@ An invalid skill stops the server from starting, and the error tells you what to
 ValueError: refunds/SKILL.md: name must be 'refunds', to match its directory
 ```
 
+## Writing a skill in Python
+
+To build a skill from your code or data, create a `SkillDefinition` and pass it to `Skills`. The SDK writes the `SKILL.md`, with `instructions` as its body.
+
+This skill tells the agent how to write your stock import file. Generating the file's JSON Schema from your `Book` class keeps the two in sync:
+
+```python title="server.py" hl_lines="17-26 28"
+--8<-- "docs_src/skills/tutorial002.py"
+```
+
+* `files` maps each supporting file's path to its text or bytes.
+* To set other frontmatter fields, pass `frontmatter={"license": "MIT"}` to `SkillDefinition`.
+* To serve a directory and a list of definitions together, write `Skills(directory, *definitions)`.
+* If you already have the text of a `SKILL.md`, pass a dictionary instead: `Skills({"refunds/SKILL.md": text})`.
+
 ## Using skills in your agent
 
 If you're building the agent, you need to tell the model which skills exist, and give it a tool that reads them.
@@ -64,7 +79,7 @@ Register the `SkillsClientExtension` extension, and put each skill's description
 --8<-- "docs_src/skills/tutorial001_client.py"
 ```
 
-Start the server with `uv run mcp run server.py --transport streamable-http`, then run `client.py`:
+Start the server from **[Serving a skill](#serving-a-skill)** with `uv run mcp run server.py --transport streamable-http`, then run `client.py`:
 
 ```text
 The Bookshop MCP server has these skills. To use one, call read_skill with its URI.
@@ -105,14 +120,6 @@ A skill can change on the server, so `read_skill` fetches the current entry each
     [security considerations](https://modelcontextprotocol.io/extensions/skills/overview#security-considerations)
     before you build a host.
 
-## Generating a skill from your code
-
-This skill tells the agent how to write your stock import file. Generating its JSON Schema from your `Book` class keeps the two in sync. To serve generated files, pass a dictionary of paths and their contents, instead of a directory or in addition to one:
-
-```python title="server.py" hl_lines="26-30"
---8<-- "docs_src/skills/tutorial002.py"
-```
-
 ## On the low-level Server
 
 Register the same extension on a **[low-level Server](low-level-server.md)** with `apply_extensions`:
@@ -152,6 +159,7 @@ If your skills don't fit in memory, or their content is generated on each read, 
 ## Recap
 
 * `Skills(directory)` serves a directory of skills, on `MCPServer` or a low-level `Server`.
+* `Skills(SkillDefinition(...))` serves a skill written in Python.
 * `Skills(get_catalog=...)` chooses the skills for each request.
 * `Skills(list_skills=..., get_skill=...)` lets you answer each request yourself.
 * `client.extension(SkillsClientExtension)` lists a server's skills, and its `read_file` downloads and verifies a file.

@@ -31,7 +31,7 @@ from mcp_types import (
 )
 from mcp_types.jsonrpc import INTERNAL_ERROR, INVALID_PARAMS
 
-from mcp.extensions.skills.catalog import SkillCatalog, SkillSource
+from mcp.extensions.skills.catalog import SkillCatalog, SkillDefinition, SkillSource
 from mcp.extensions.skills.types import (
     EXTENSION_ID,
     GET_SKILL,
@@ -52,7 +52,7 @@ from mcp.server.extension import MethodBinding, ResourceBinding, ResourceProvide
 from mcp.server.mcpserver.resources import BinaryResource, TextResource
 from mcp.shared.exceptions import MCPError
 
-__all__ = ["Skills"]
+__all__ = ["SkillDefinition", "Skills"]
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ _INVALID_RESULT = "Handler returned an invalid result"
 class Skills(ResourceProvider):
     """The Skills extension: serve `skills/list`, `skills/get`, and directory reads.
 
-    Pass one or more directories to serve their skills and files. `Skills(*sources)` is short
+    Pass the directories or `SkillDefinition` objects to serve. `Skills(*sources)` is short
     for `Skills(SkillCatalog(*sources))`, so it takes the same sources and raises the same errors.
 
     To choose the skills for each request, pass `get_catalog`, an async function that takes the

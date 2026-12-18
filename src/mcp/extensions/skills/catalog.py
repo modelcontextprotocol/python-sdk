@@ -9,17 +9,18 @@ import hashlib
 import logging
 import mimetypes
 import os
+import textwrap
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import final
+from typing import Any, final
 from urllib.parse import quote
 
 from mcp_types import Resource
 from pydantic import ValidationError
 
-from mcp.extensions.skills.types import MAX_RESOURCES_PER_SKILL, MAX_TOTAL_SIZE, Skill, SkillResource
+from mcp.extensions.skills.types import MAX_RESOURCES_PER_SKILL, MAX_TOTAL_SIZE, Skill, SkillResource, is_skill_name
 
-__all__ = ["SkillCatalog", "SkillSource"]
+__all__ = ["SkillCatalog", "SkillDefinition", "SkillSource"]
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,52 @@ _Files = dict[PurePosixPath, bytes]
 
 # Python's own table, because the system's differs between machines.
 _MIME_TYPES = {**mimetypes.MimeTypes().types_map[True], ".md": "text/markdown"}
+
+
+@final
+class SkillDefinition:
+    """A skill written in Python, to pass to `Skills` or `SkillCatalog`. Needs the `mcp[skills]` extra.
+
+    Args:
+        name: Up to 64 lowercase letters, digits and hyphens.
+        description: What the skill does and when to use it.
+        instructions: The Markdown body of `SKILL.md`. Indentation common to every line is removed.
+        files: The content of each supporting file, by its path within the skill.
+        frontmatter: Other frontmatter fields, such as `license`. The values must be JSON serializable.
+
+    Raises:
+        ValueError: If the skill is invalid.
+    """
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        description: str,
+        instructions: str,
+        files: Mapping[str, str | bytes] | None = None,
+        frontmatter: Mapping[str, Any] | None = None,
+    ) -> None:
+        from mcp.extensions.skills._frontmatter import render_frontmatter  # PyYAML is optional
+
+        files, frontmatter = files or {}, frontmatter or {}
+        if not is_skill_name(name):
+            raise ValueError(f"name {name!r} must be 1-64 lowercase letters, digits, or hyphens, like 'stock-import'")
+        if "SKILL.md" in files:
+            raise ValueError("files cannot include SKILL.md, which is created from instructions")
+        if frontmatter.keys() & {"name", "description"}:
+            raise ValueError("frontmatter cannot include name or description")
+
+        header = render_frontmatter({"name": name, "description": description, **frontmatter})
+        body = textwrap.dedent(instructions).strip("\n")
+        files = {"SKILL.md": f"{header}\n{body}\n", **files}
+        self._name = name
+        self._catalog = SkillCatalog({name + "/" + path: content for path, content in files.items()})
+
+    @property
+    def name(self) -> str:
+        """The skill's name."""
+        return self._name
 
 
 @final
@@ -39,9 +86,9 @@ class SkillCatalog:
     `Skills(catalog)` serves the catalog.
 
     Args:
-        *sources: Each is a directory, a mapping of `/`-separated paths to file contents, or another
-            catalog. A directory can be a single skill or contain several. Its dotfiles and `__pycache__`
-            are left out.
+        *sources: Each is a directory, a `SkillDefinition`, a mapping of `/`-separated paths to file
+            contents, or another catalog. A directory can be a single skill or contain several. Its
+            dotfiles and `__pycache__` are left out.
         follow_symlinks: Follow symlinks, including those that point outside the source directory.
 
     Raises:
@@ -92,8 +139,8 @@ class SkillCatalog:
         return Resource(uri=uri, name=str(path), mime_type=_MIME_TYPES.get(path.suffix.lower(), fallback))
 
 
-SkillSource = str | os.PathLike[str] | Mapping[str, str | bytes] | SkillCatalog
-"""Where skills come from: a directory, a mapping of paths to file contents, or a catalog."""
+SkillSource = str | os.PathLike[str] | SkillDefinition | Mapping[str, str | bytes] | SkillCatalog
+"""Where skills come from: a directory, a `SkillDefinition`, a mapping of paths to file contents, or a catalog."""
 
 
 def _uri(path: PurePosixPath) -> str:
@@ -116,6 +163,8 @@ def _text_or_bytes(content: bytes) -> str | bytes:
 
 
 def _read(source: SkillSource, follow_symlinks: bool) -> Mapping[str, str | bytes]:
+    if isinstance(source, SkillDefinition):
+        return source._catalog.files  # pyright: ignore[reportPrivateUsage]
     if not isinstance(source, str | os.PathLike):
         return source.files if isinstance(source, SkillCatalog) else source
     root = Path(source).resolve()

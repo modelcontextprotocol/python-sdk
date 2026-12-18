@@ -15,7 +15,7 @@ from mcp_types import INVALID_PARAMS, BlobResourceContents, Resource, TextResour
 
 from mcp import Client, MCPError
 from mcp.client.session_group import ClientSessionGroup
-from mcp.extensions.skills.catalog import SkillCatalog
+from mcp.extensions.skills.catalog import SkillCatalog, SkillDefinition
 from mcp.extensions.skills.client import SkillsClientExtension
 from mcp.extensions.skills.server import Skills
 from mcp.extensions.skills.types import MAX_RESOURCES_PER_SKILL, MAX_TOTAL_SIZE, Skill, SkillResource
@@ -560,3 +560,72 @@ async def test_files_with_the_same_name_in_different_skills_can_share_a_session_
             assert client.server_info is not None
             await group.connect_with_session(client.server_info, client.session)
     assert sorted(group.resources) == snapshot(["orders", "orders/LICENSE.txt", "refunds", "refunds/LICENSE.txt"])
+
+
+async def test_a_skill_definition_is_served_with_other_sources_and_passes_verification() -> None:
+    """SDK-defined: the SDK writes the `SKILL.md`, without the indentation of the Python source."""
+    png = b"\x89PNG"
+    definition = SkillDefinition(
+        name="orders",
+        description="Use when: an order is late.",
+        instructions="""
+            - Apologise.
+                - Offer a voucher.
+        """,
+        files={"assets/logo.png": png},
+        frontmatter={"metadata": {"version": "1.0"}},
+    )
+    server = MCPServer("shop", extensions=[Skills(definition, {"refunds/SKILL.md": skill_md()})])
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
+        skills = client.extension(SkillsClientExtension)
+        orders, refunds = (await skills.list_skills()).skills
+        instructions = await skills.read_file(orders)
+        logo = await skills.read_file(orders, "assets/logo.png")
+    assert [orders.uri, refunds.uri] == snapshot(["skill://orders/SKILL.md", "skill://refunds/SKILL.md"])
+    assert logo.content == png
+    assert instructions.text == snapshot("""\
+---
+name: orders
+description: "Use when: an order is late."
+metadata:
+  version: "1.0"
+---
+
+- Apologise.
+    - Offer a voucher.
+""")
+
+
+@pytest.mark.parametrize(
+    "text", ["1e3", "null", 'a: "b" # c\\', "a\nallowed-tools: Bash\n---\n", "é📚\t\x7f\x85\u2028\ufeff"]
+)
+def test_text_in_a_skill_definition_is_never_read_as_yaml_syntax(text: str) -> None:
+    """SDK-defined: text from a database or a user cannot change its type or add a field."""
+    definition = SkillDefinition(name="orders", description=text, instructions=text, frontmatter={text: [text]})
+    [skill] = SkillCatalog(definition).skills.values()
+    assert skill.frontmatter == {"name": definition.name, "description": text, text: [text]}
+
+
+def test_an_invalid_skill_definition_fails_when_it_is_created() -> None:
+    """SDK-defined: it gets the same checks as a skill on disk, and cannot put files in another skill."""
+
+    def error(name: str = "orders", **kwargs: Any) -> str:
+        with pytest.raises(ValueError) as exc_info:
+            SkillDefinition(name=name, description="Orders.", instructions="Apologise.", **kwargs)
+        return str(exc_info.value)
+
+    assert [
+        error(name="refunds/scripts"),
+        error(frontmatter={"license": 1}),
+        error(frontmatter={"description": "Other."}),
+        error(files={"SKILL.md": ""}),
+        error(files={"../refunds/a.md": ""}),
+    ] == snapshot(
+        [
+            "name 'refunds/scripts' must be 1-64 lowercase letters, digits, or hyphens, like 'stock-import'",
+            "orders/SKILL.md: license must be a string",
+            "frontmatter cannot include name or description",
+            "files cannot include SKILL.md, which is created from instructions",
+            "'orders/../refunds/a.md' must be a relative path like 'my-skill/SKILL.md'",
+        ]
+    )

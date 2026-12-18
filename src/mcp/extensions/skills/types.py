@@ -125,11 +125,7 @@ class Skill(_SkillModel):
     def _check_conformance(self) -> Skill:
         name = skill_name_from_uri(self.uri)
         frontmatter_name = self.frontmatter.get("name")
-        if (
-            not isinstance(frontmatter_name, str)
-            or not _NAME_RE.fullmatch(frontmatter_name)
-            or len(frontmatter_name) > 64
-        ):
+        if not is_skill_name(frontmatter_name):
             raise ValueError(f"skill {self.uri!r} frontmatter name must be 1-64 lowercase letters, digits, or hyphens")
         if frontmatter_name != name:
             raise ValueError(
@@ -239,6 +235,11 @@ def _split_resource_uri(role: str, uri: str) -> SplitResult:
     if "" in segments:
         raise ValueError(f"{role} {uri!r} contains an empty segment")
     return parts
+
+
+def is_skill_name(name: object) -> bool:
+    """Whether `name` follows the Agent Skills naming rules."""
+    return isinstance(name, str) and len(name) <= 64 and _NAME_RE.fullmatch(name) is not None
 
 
 def skill_name_from_uri(uri: str) -> str:

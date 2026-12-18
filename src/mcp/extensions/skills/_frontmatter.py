@@ -1,10 +1,11 @@
-"""Reads the YAML frontmatter of a `SKILL.md` as JSON.
+"""Converts between the YAML frontmatter of a `SKILL.md` and JSON.
 
 A skill only loads if server and host read its frontmatter identically. `yaml.safe_load` follows
 YAML 1.1, where `yes` is a boolean and `2026-01-01` a date, so PyYAML only parses the syntax
 here and values are typed by the YAML 1.2 core schema.
 """
 
+import json
 import math
 import re
 from collections.abc import Iterator
@@ -41,6 +42,24 @@ def parse_frontmatter(content: bytes) -> dict[str, JsonValue]:
     if len(documents) != 1 or not isinstance(documents[0], dict):
         raise ValueError("frontmatter must be a YAML mapping")
     return documents[0]
+
+
+class _Dumper(yaml.SafeDumper):
+    def represent_str(self, data: str) -> yaml.ScalarNode:
+        # PyYAML would leave `1e3` unquoted, which is a number in YAML 1.2.
+        style = None if re.fullmatch(r"[a-z][a-z0-9-]+", data) else '"'
+        return yaml.ScalarNode("tag:yaml.org,2002:str", data, style=style)
+
+
+_Dumper.add_representer(str, _Dumper.represent_str)
+
+
+def render_frontmatter(fields: dict[str, JsonValue]) -> str:
+    """Return a frontmatter block that YAML 1.1 and 1.2 both read as `fields`."""
+    # Copying through JSON leaves nothing that PyYAML would write as an alias or a tag.
+    fields = json.loads(json.dumps(fields))
+    text = yaml.dump(fields, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=_MAX_LENGTH)
+    return f"---\n{text}---\n"
 
 
 def _events(text: str) -> Iterator[yaml.Event]:
