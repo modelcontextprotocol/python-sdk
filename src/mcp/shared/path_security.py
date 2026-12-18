@@ -15,13 +15,11 @@ The canonical safe pattern::
         return safe_join("/data/docs", path).read_text(encoding="utf-8")
 """
 
+import os
 import string
-from pathlib import Path, PurePath
+from pathlib import Path
 
 __all__ = ["PathEscapeError", "contains_path_traversal", "is_absolute_path", "safe_join"]
-
-# Cap component depth before Path.resolve()/is_relative_to(), which are O(depth^2).
-_MAX_PATH_SEGMENTS = 512
 
 
 class PathEscapeError(ValueError):
@@ -147,8 +145,7 @@ def safe_join(base: str | Path, *parts: str) -> Path:
     Args:
         base: The sandbox root. May be relative; it will be resolved.
         parts: Path components to join. Each is checked for null bytes
-            and absolute form before joining, and the joined path may
-            contain at most 512 components.
+            and absolute form before joining.
 
     Returns:
         The resolved path, verified to be within ``base`` at resolution
@@ -156,12 +153,11 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     Raises:
         PathEscapeError: If any part contains a null byte, any part is
-            absolute, the joined path exceeds 512 components, or the
-            resolved path is not contained within the resolved base.
+            absolute, or the resolved path is not contained within the
+            resolved base.
     """
     base_resolved = Path(base).resolve()
 
-    segment_count = 0
     for part in parts:
         # Null bytes pass through Path construction but fail at the
         # syscall boundary with a cryptic error. Reject here so callers
@@ -172,15 +168,15 @@ def safe_join(base: str | Path, *parts: str) -> Path:
         # in Path's / operator.
         if is_absolute_path(part):
             raise PathEscapeError(f"Path component {part!r} is absolute; refusing to join onto {base_resolved}")
-        segment_count += len(PurePath(part).parts)
-        if segment_count > _MAX_PATH_SEGMENTS:
-            raise PathEscapeError(
-                f"Path exceeds {_MAX_PATH_SEGMENTS} components ({segment_count}); refusing to resolve"
-            )
 
     target = base_resolved.joinpath(*parts).resolve()
 
-    if not target.is_relative_to(base_resolved):
+    # Check containment via normalized string prefixes to avoid
+    # PurePath.is_relative_to() building O(depth) ancestor Path objects.
+    base_norm = os.path.normcase(base_resolved)
+    target_norm = os.path.normcase(target)
+    base_prefix = base_norm if base_norm.endswith(os.sep) else f"{base_norm}{os.sep}"
+    if target_norm != base_norm and not target_norm.startswith(base_prefix):
         raise PathEscapeError(f"Path {target} escapes base {base_resolved}")
 
     return target
