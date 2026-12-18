@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from inline_snapshot import snapshot
 
 from mcp.shared.path_security import (
     PathEscapeError,
@@ -169,18 +170,20 @@ def test_path_escape_error_is_value_error():
 
 def test_safe_join_accepts_joined_parts_at_length_limit(tmp_path: Path):
     """SDK-defined: joined relative components up to 4096 characters are resolved normally."""
-    at_limit = "/".join(["a"] * 2048)  # 4095 characters
-    assert len(at_limit) == 4095
+    at_limit = "aa/" + "/".join(["a"] * 2047)
+    assert len(at_limit) == 4096
     assert safe_join(tmp_path, at_limit) == tmp_path.resolve().joinpath(at_limit)
 
 
 def test_safe_join_rejects_oversized_single_part(tmp_path: Path):
     """SDK-defined: joined relative components longer than 4096 characters fail before path resolution."""
-    with pytest.raises(PathEscapeError, match="exceed 4096 characters"):
+    with pytest.raises(PathEscapeError) as exc_info:
         safe_join(tmp_path, "a" * 4097)
+    assert str(exc_info.value) == snapshot("Joined path components exceed 4096 characters (4097); refusing to resolve")
 
 
 def test_safe_join_rejects_oversized_multi_part_total(tmp_path: Path):
     """SDK-defined: the 4096-character cap counts separators between multiple parts."""
-    with pytest.raises(PathEscapeError, match="exceed 4096 characters"):
+    with pytest.raises(PathEscapeError) as exc_info:
         safe_join(tmp_path, "a" * 2048, "b" * 2048)
+    assert str(exc_info.value) == snapshot("Joined path components exceed 4096 characters (4097); refusing to resolve")
