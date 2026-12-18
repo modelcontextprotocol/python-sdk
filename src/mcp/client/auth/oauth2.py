@@ -752,10 +752,10 @@ class OAuthClientProvider(RedirectAwareAuth):
         # Remove duplicates: on a step-up the callback receives the scopes it added earlier and may add them again.
         return " ".join(dict.fromkeys(selected)) or None
 
-    def _step_up_declined(self, offered_scope: str | None) -> bool:
+    def _step_up_declined(self, offered_scope: str | None, selected_scope: str | None) -> bool:
         """Whether `select_scopes` left out an offered scope and chose none that the current token lacks."""
         tokens = self.context.current_tokens
-        selected = set((self.context.client_metadata.scope or "").split())
+        selected = set((selected_scope or "").split())
         if tokens is None or selected.issuperset((offered_scope or "").split()):
             return False
         # `offline_access` gives no access to the resource, and a token response may not list it.
@@ -894,9 +894,10 @@ class OAuthClientProvider(RedirectAwareAuth):
                     # scope read above since client_metadata.scope is not reloaded on a restart.
                     prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)
                     scope = union_scopes(prior_scope, challenged_scope) if step_up else challenged_scope
-                    self.context.client_metadata.scope = await self._apply_select_scopes(scope)
-                    if step_up and self._step_up_declined(scope):
+                    selected_scope = await self._apply_select_scopes(scope)
+                    if step_up and self._step_up_declined(scope, selected_scope):
                         return
+                    self.context.client_metadata.scope = selected_scope
 
                     # Step 4: Register client or use URL-based client ID (CIMD)
                     if not self.context.client_info:
