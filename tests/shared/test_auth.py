@@ -7,6 +7,7 @@ from pydantic import AnyUrl, ValidationError
 
 from mcp.shared.auth import (
     InvalidRedirectUriError,
+    InvalidScopeError,
     OAuthClientInformationFull,
     OAuthClientMetadata,
     OAuthMetadata,
@@ -265,3 +266,13 @@ def test_oauth_client_metadata_fails_fast_on_invalid_collection_elements() -> No
         OAuthClientMetadata.model_validate({"redirect_uris": ["not-a-url"] * 100})
 
     assert len(exc_info.value.errors()) == 1
+
+
+def test_validate_scope_accepts_registered_scopes_and_rejects_unregistered_ones() -> None:
+    """SDK-defined: `validate_scope` checks membership against the client's registered scopes."""
+    client = OAuthClientInformationFull(client_id="c1", scope="read write")
+
+    assert client.validate_scope("read write read") == ["read", "write", "read"]
+    assert client.validate_scope(None) is None
+    with pytest.raises(InvalidScopeError):
+        client.validate_scope("read admin")
