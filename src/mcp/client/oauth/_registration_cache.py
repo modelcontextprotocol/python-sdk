@@ -29,7 +29,7 @@ class _Registration(StoredValue):
 
 
 async def get_client(
-    manager: TokenManager, runner: StepRunner, state: TokenState, discovery: Discovery, scopes: Sequence[str]
+    manager: TokenManager, runner: StepRunner, discovery: Discovery, scopes: Sequence[str]
 ) -> tuple[RegisteredClient, RegistrationInputs | None]:
     """Return the client for a new authorization, and the `TokenState.registration_inputs` to store with its tokens."""
     settings = manager.settings
@@ -42,6 +42,7 @@ async def get_client(
         digest=digest(server.issuer, server.token_endpoint, runner.ctx.client_name, dict(settings.registration_params)),
     )
     request_digest = digest(inputs.model_dump(), sorted(scopes))
+    state = await manager.load()
     stored = _client_of_stored_tokens(state, inputs, scopes)
     reusable = stored or await _recently_registered_client(manager, request_digest)
 

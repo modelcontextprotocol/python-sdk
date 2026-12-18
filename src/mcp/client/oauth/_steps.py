@@ -59,8 +59,8 @@ class OAuthSteps:
         """Return the client for an authorization code flow.
 
         This is `ServerSettings.client`, or else your Client ID Metadata Document, or else `ctx.reusable_client`,
-        or else a new dynamic registration. To share a registration between users, override this method and pass
-        `dataclasses.replace(ctx, reusable_client=None)` to `super()`, so that it registers a new client.
+        or else a new dynamic registration. To share a registration between users, override this method to return a
+        client that you store. To register it, pass `dataclasses.replace(ctx, reusable_client=None)` to `super()`.
 
         Raises:
             PreRegistrationRequiredError: The SDK can't get a client ID in any of these ways.

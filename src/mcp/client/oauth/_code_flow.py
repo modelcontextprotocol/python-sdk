@@ -55,11 +55,10 @@ async def start(
     additional_scopes: Sequence[str],
     params: Mapping[str, str | None],
 ) -> AuthorizationRequest:
-    stored = await manager.load()
-    runner = manager.runner_for(stored, challenge, additional_scopes)
+    runner = manager.runner_for(await manager.load(), challenge, additional_scopes)
     discovery = await runner.discover()
     scopes = await runner.select_scopes(discovery)
-    client, registration_inputs = await _registration_cache.get_client(manager, runner, stored, discovery, scopes)
+    client, registration_inputs = await _registration_cache.get_client(manager, runner, discovery, scopes)
     pending = await runner.start_authorization(discovery, client, scopes, params)
     flow = _Flow(
         context=manager.context,

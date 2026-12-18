@@ -3,7 +3,6 @@
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
 
-import anyio
 import httpx2
 import pytest
 from inline_snapshot import snapshot
@@ -31,7 +30,6 @@ from tests.client.oauth._harness import (
     CLIENT,
     CLIENT_METADATA_URL,
     ISSUER,
-    ISSUER_METADATA_URL,
     OTHER_ISSUER,
     REDIRECT_URI,
     REGISTER_URL,
@@ -486,18 +484,28 @@ async def test_a_client_is_still_reused_after_the_token_endpoint_was_unavailable
     assert await next_client_id(auth) == "client-1"
 
 
+async def test_the_client_of_an_authorization_that_finishes_during_discovery_is_reused(store: Store) -> None:
+    """SDK-defined: the user may already have a session with that client ID."""
+
+    class Steps(OAuthSteps):
+        async def discover(self, ctx: StepContext) -> Discovery:
+            await authorize(user_auth(store=store))
+            return await super().discover(ctx)
+
+    assert await next_client_id(user_auth(store=store, steps=Steps())) == "client-1"
+
+
 async def test_a_client_is_still_reused_after_an_authorization_finishes_while_another_is_starting(
-    auth: UserAuth, network: Network
+    auth: UserAuth, store: Store
 ) -> None:
     """SDK-defined: the authorization that finished shows that the client works."""
-    discovery = network.hold(ISSUER_METADATA_URL)
 
-    with anyio.fail_after(5):
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(next_client_id, auth)
-            await discovery.ready.wait()
+    class Steps(OAuthSteps):
+        async def get_client(self, ctx: StepContext, discovery: Discovery, scopes: Sequence[str]) -> RegisteredClient:
             await authorize(auth)
-            discovery.release.set()
+            return await super().get_client(ctx, discovery, scopes)
+
+    await next_client_id(user_auth(store=store, steps=Steps()))
 
     assert await next_client_id(auth) == "client-1"
 
