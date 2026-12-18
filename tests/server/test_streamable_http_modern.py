@@ -1638,8 +1638,8 @@ async def test_json_cancel_on_disconnect_still_answers_with_a_single_json_body()
 
 
 async def test_handle_modern_request_does_not_look_up_arbitrary_peer_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """SDK-defined: handling a modern POST passes `request.headers` without a `dict(...)` copy, so peer-chosen
-    header names are never looked up via Starlette's linear `Headers.__getitem__` scan."""
+    """SDK-defined: serving a modern POST looks up only the HTTP and MCP routing headers it reads, never
+    arbitrary peer-chosen header names."""
     looked_up: list[str] = []
     original_getitem = Headers.__getitem__
 
@@ -1669,4 +1669,5 @@ async def test_handle_modern_request_does_not_look_up_arbitrary_peer_headers(mon
             response = await http.post(f"{BASE_URL}/mcp", json=body, headers=headers)
 
     assert response.status_code == 200
+    assert {MCP_PROTOCOL_VERSION_HEADER.lower(), "mcp-method", "mcp-name"} <= set(looked_up)
     assert not any(name.startswith("x-peer-") for name in looked_up)
