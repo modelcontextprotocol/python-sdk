@@ -241,6 +241,28 @@ async def test_a_resource_template_flow_seals_on_resources_read_and_restores_the
     assert seen == [plaintext]
 
 
+async def test_a_retry_can_spell_the_numbers_in_its_arguments_differently() -> None:
+    """SDK-defined: JSON has one number type, so `1` and `1.0` are the same argument, at any depth."""
+    mcp = MCPServer("numbers", request_state_security=RequestStateSecurity(keys=[_KEY]))
+
+    @mcp.tool()
+    async def scale(size: dict[str, list[float]], ctx: Context) -> str | InputRequiredResult:
+        if ctx.input_responses is None:
+            return InputRequiredResult(input_requests={"confirm": _ask("Scale?")}, request_state="asked")
+        return "scaled"
+
+    with anyio.fail_after(5):
+        async with Client(mcp) as client:
+            token = await _first_round(client, "scale", {"size": {"cm": [1, 2.5]}})
+            second = await _retry(client, "scale", {"size": {"cm": [1.0, 2.5]}}, token)
+            with pytest.raises(MCPError) as exc:
+                await _retry(client, "scale", {"size": {"cm": [1, 2]}}, token)
+
+    assert isinstance(second, CallToolResult)
+    assert second.structured_content == {"result": "scaled"}
+    _assert_frozen_rejection(exc)
+
+
 # -- verification failures: tamper, expiry, future skew -------------------------------
 
 
