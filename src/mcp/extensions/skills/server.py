@@ -17,6 +17,7 @@ To serve a directory of skills:
 from __future__ import annotations
 
 import base64
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, TypeVar, overload
 from urllib.parse import unquote
@@ -52,6 +53,8 @@ from mcp.server.mcpserver.resources import BinaryResource, TextResource
 from mcp.shared.exceptions import MCPError
 
 __all__ = ["Skills"]
+
+logger = logging.getLogger(__name__)
 
 ListSkillsHandler = Callable[[ServerRequestContext[Any, Any], ListSkillsRequestParams], Awaitable[ListSkillsResult]]
 GetSkillHandler = Callable[[ServerRequestContext[Any, Any], GetSkillRequestParams], Awaitable[GetSkillResult]]
@@ -164,6 +167,7 @@ class Skills(ResourceProvider):
         _require_skill_md_uri(params.uri)
         result = await self._get_skill(ctx, params)
         if result.skill.uri != params.uri:
+            logger.error("get_skill returned %r for %r", result.skill.uri, params.uri)
             raise MCPError(code=INTERNAL_ERROR, message=_INVALID_RESULT)
         return result
 
@@ -176,6 +180,7 @@ class Skills(ResourceProvider):
         try:
             validate_directory_result(params.uri, result)
         except ValueError:
+            logger.exception("read_directory returned an invalid result")
             raise MCPError(code=INTERNAL_ERROR, message=_INVALID_RESULT) from None
         return result
 

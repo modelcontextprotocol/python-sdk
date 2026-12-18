@@ -74,6 +74,9 @@ class SkillCatalog:
         directories: dict[str, dict[str, Resource]] = {}
         for path in data:
             child = self.resources[_uri(path)]
+            # `resources/list` names a supporting file by its path, to be unique. A directory uses the filename.
+            if child.uri not in self.skills:
+                child = child.model_copy(update={"name": path.name})
             for folder in path.parents[:-1]:
                 if folder in data:
                     raise ValueError(f"{folder} is both a file and a directory")
@@ -86,7 +89,7 @@ class SkillCatalog:
         if skill := self.skills.get(uri):
             return Resource(uri=uri, name=skill.name, description=skill.description, mime_type="text/markdown")
         fallback = "text/plain" if isinstance(self.files[str(path)], str) else "application/octet-stream"
-        return Resource(uri=uri, name=path.name, mime_type=_MIME_TYPES.get(path.suffix.lower(), fallback))
+        return Resource(uri=uri, name=str(path), mime_type=_MIME_TYPES.get(path.suffix.lower(), fallback))
 
 
 SkillSource = str | os.PathLike[str] | Mapping[str, str | bytes] | SkillCatalog

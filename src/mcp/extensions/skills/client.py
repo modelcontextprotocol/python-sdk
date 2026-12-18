@@ -15,11 +15,21 @@ then call `client.extension(ClientSkills)` to get a `SkillsClient` for that conn
 from __future__ import annotations
 
 import base64
+import logging
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import Any, TypeVar
 
-from mcp_types import ReadResourceResult, RequestParamsMeta, Resource, TextResourceContents
+from mcp_types import (
+    CacheableResult,
+    PaginatedResult,
+    ReadResourceResult,
+    RequestParamsMeta,
+    Resource,
+    TextResourceContents,
+)
+from pydantic import ValidationError
 
+from mcp import Method
 from mcp.client.client import Client
 from mcp.client.extension import ClientExtension
 from mcp.extensions.skills._verification import SkillVerificationError, resolve_file, verify_file
@@ -40,9 +50,31 @@ from mcp.extensions.skills.types import (
 
 __all__ = ["ClientSkills", "SkillFile", "SkillVerificationError", "SkillsClient", "verify_file"]
 
+logger = logging.getLogger(__name__)
+
 _MAX_PAGES = 100
 
 _PageT = TypeVar("_PageT", ListSkillsResult, ReadResourceDirectoryResult)
+
+
+class _UncheckedPage(PaginatedResult, CacheableResult):
+    skills: list[Any]
+
+
+_LIST_UNCHECKED = Method(LIST_SKILLS.name, ListSkillsRequestParams, _UncheckedPage)
+
+
+def _drop_invalid_skills(page: _UncheckedPage) -> ListSkillsResult:
+    skills: list[Skill] = []
+    first_error: ValidationError | None = None
+    for entry in page.skills:
+        try:
+            skills.append(Skill.model_validate(entry, by_name=False))
+        except ValidationError as exc:
+            first_error = first_error or exc
+    if first_error:
+        logger.warning("Ignoring %d invalid skill(s). First error: %s", len(page.skills) - len(skills), first_error)
+    return ListSkillsResult(skills=skills, **page.model_dump(exclude={"skills"}, exclude_unset=True))
 
 
 def _merge_pages(pages: list[_PageT], **entries: list[Skill] | list[Resource]) -> _PageT:
@@ -132,14 +164,14 @@ class SkillsClient:
     async def list_skills(
         self, *, cursor: str | None = None, meta: RequestParamsMeta | None = None
     ) -> ListSkillsResult:
-        """Fetch and validate every page of `skills/list`.
+        """Fetch every page of `skills/list`. Invalid entries are left out, with a logged warning.
 
         If a skill appears on more than one page, only its first entry is kept. The result has the first
         page's `meta` and the shortest `ttl_ms`. Its `cache_scope` is `"private"` if any page's is.
 
         Raises:
-            ValueError: If the server doesn't advertise the Skills extension, its response is not
-                SEP-2640 conformant, it repeats a pagination cursor, or it has over 100 pages.
+            ValueError: If the server doesn't advertise the Skills extension, a page is malformed,
+                it repeats a pagination cursor, or it has over 100 pages.
             MCPError: If the server returns an error response.
         """
         self._require_extension()
@@ -148,7 +180,8 @@ class SkillsClient:
         seen_cursors: set[str] = {cursor} if cursor is not None else set()
         seen_uris: set[str] = set()
         for _ in range(_MAX_PAGES):
-            page = await self._client.request(LIST_SKILLS, ListSkillsRequestParams(cursor=cursor, _meta=meta))
+            params = ListSkillsRequestParams(cursor=cursor, _meta=meta)
+            page = _drop_invalid_skills(await self._client.request(_LIST_UNCHECKED, params))
             # A server stuck repeating its cursor is a loop; catch that before the content checks.
             if page.next_cursor is not None and page.next_cursor in seen_cursors:
                 raise ValueError(f"server repeated skills/list pagination cursor {page.next_cursor!r}")

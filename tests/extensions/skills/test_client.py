@@ -607,3 +607,24 @@ async def test_listing_raises_when_the_server_keeps_returning_new_cursors() -> N
             await skills.read_directory("skill://git-workflow")
     assert str(listing.value) == snapshot("skills/list has more than 100 pages")
     assert str(directory.value) == snapshot("resources/directory/read has more than 100 pages")
+
+
+async def test_list_skills_leaves_out_invalid_entries_and_logs_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Spec-mandated: an invalid entry must not be loaded. Keeping the valid ones is SDK-defined."""
+
+    async def list_skills(ctx: ServerRequestContext, params: ListSkillsRequestParams) -> dict[str, Any]:
+        no_description = {"uri": "skill://bad/SKILL.md", "frontmatter": {"name": "bad"}, "resources": "dynamic"}
+        return {"skills": [no_description, _skill().model_dump(by_alias=True), None]}
+
+    class UncheckedSkills(Extension):
+        identifier = EXTENSION_ID
+
+        def methods(self) -> list[MethodBinding]:
+            return [MethodBinding("skills/list", ListSkillsRequestParams, list_skills)]
+
+    async with _skills(MCPServer("catalog", extensions=[UncheckedSkills()])) as skills:
+        result = await skills.list_skills()
+    assert result.skills == [_skill()]
+    [warning] = [record for record in caplog.records if record.name == "mcp.extensions.skills.client"]
+    assert warning.levelname == "WARNING"
+    assert "skill://bad/SKILL.md" in warning.getMessage()

@@ -73,11 +73,11 @@ The Bookshop MCP server has these skills. To use one, call read_skill with its U
 
 `client.extension(ClientSkills)` has three methods for finding skills and their files:
 
-* `list_skills()` fetches every page. Each `Skill` is an **entry**: the skill's frontmatter, plus the size and SHA-256 digest of each file. No file is downloaded.
+* `list_skills()` fetches every page, leaving out invalid skills. Each `Skill` is an **entry**: the skill's frontmatter, plus the size and SHA-256 digest of each file. No file is downloaded.
 * `get_skill(uri)` fetches one entry by the URI of its `SKILL.md`, even if the server doesn't list it.
 * `read_directory(uri)` lists a directory, such as `skill://refunds/references`, on servers that support it.
 
-All three raise `ValueError` if the server's response doesn't follow the Skills specification.
+All three raise `ValueError` if the response is malformed or the server doesn't support Skills. To check for Skills support, use `ClientSkills.identifier in (client.server_capabilities.extensions or {})`.
 
 ### Letting the model read a skill
 

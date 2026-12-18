@@ -14,6 +14,7 @@ from inline_snapshot import snapshot
 from mcp_types import INVALID_PARAMS, BlobResourceContents, Resource, TextResourceContents
 
 from mcp import Client, MCPError
+from mcp.client.session_group import ClientSessionGroup
 from mcp.extensions.skills.catalog import SkillCatalog
 from mcp.extensions.skills.client import ClientSkills
 from mcp.extensions.skills.server import Skills
@@ -126,9 +127,15 @@ async def test_files_are_listed_as_resources_with_skill_md_named_after_its_skill
                 description="About refunds.",
                 mime_type="text/markdown",
             ),
-            Resource(name="logo.png", uri="skill://shop/refunds/assets/logo.png", mime_type="image/png"),
-            Resource(name="zeros", uri="skill://shop/refunds/assets/zeros", mime_type="application/octet-stream"),
-            Resource(name="notes", uri="skill://shop/refunds/notes", mime_type="text/plain"),
+            Resource(
+                name="shop/refunds/assets/logo.png", uri="skill://shop/refunds/assets/logo.png", mime_type="image/png"
+            ),
+            Resource(
+                name="shop/refunds/assets/zeros",
+                uri="skill://shop/refunds/assets/zeros",
+                mime_type="application/octet-stream",
+            ),
+            Resource(name="shop/refunds/notes", uri="skill://shop/refunds/notes", mime_type="text/plain"),
         ]
     )
 
@@ -536,3 +543,14 @@ def test_loading_a_skill_without_pyyaml_names_the_extra(monkeypatch: pytest.Monk
     assert str(exc_info.value) == snapshot(
         "Reading SKILL.md needs PyYAML. Install 'mcp[skills]', or launch with --with pyyaml"
     )
+
+
+async def test_files_with_the_same_name_in_different_skills_can_share_a_session_group() -> None:
+    """SDK-defined: a supporting file is named by its path, because `ClientSessionGroup` needs unique names."""
+    async with ClientSessionGroup() as group:
+        for name in ("refunds", "orders"):
+            skills = Skills({f"{name}/SKILL.md": skill_md(name), f"{name}/LICENSE.txt": "MIT"})
+            async with Client(MCPServer(name, extensions=[skills])) as client:
+                assert client.server_info is not None
+                await group.connect_with_session(client.server_info, client.session)
+        assert sorted(group.resources) == snapshot(["orders", "orders/LICENSE.txt", "refunds", "refunds/LICENSE.txt"])
