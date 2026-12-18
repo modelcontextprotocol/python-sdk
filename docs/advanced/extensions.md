@@ -1,305 +1,306 @@
 # Extensions
 
-An **extension** is an opt-in bundle of MCP behaviour behind one identifier.
+An **extension** adds a feature that MCP doesn't have, and that both the client and the server need to
+understand. With **[MCP Apps](apps.md)**, for example, the server sends HTML for a tool and the **host** (the
+program the user is talking to) displays it.
 
-On a server it can contribute tools, resources, and new request methods, and it can wrap
-`tools/call`. On a client it can claim extra `tools/call` result shapes and observe vendor
-notifications. Each side advertises under its own `capabilities.extensions`, and nothing
-changes for anyone who didn't ask for it. That is the contract ([SEP-2133](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2133)), and
-it has one golden rule: **extensions are off by default**.
+Extensions are off by default. Each side enables the ones it wants and declares them to the other.
+
+Most features don't need an extension:
+
+| You want to | Use |
+| --- | --- |
+| Let the model do something | A **[tool](../servers/tools.md)** |
+| Give the host something to read | A **[resource](../servers/resources.md)** |
+| Log, limit or refuse requests | **[Server](middleware.md)** or **[client](../client/middleware.md)** middleware |
+| Add a method, a result type or `_meta` data that clients and servers agree on | An extension |
+
+Tools and resources work without changes to the host. An extension works only with hosts that implement it.
+
+**[Extension points](extension-points.md)** lists the APIs on both sides. Some of them are
+[provisional](extension-points.md#provisional-apis) and may change in a 2.x minor release.
 
 ## Using an extension
 
-Pass instances at construction:
+Pass an instance in `extensions=[...]` on each side. These examples use `mcp_editing`, an extension that lets
+users edit a server's resources. It isn't a published package, so to run them, copy its three files from
+[Writing an extension](#writing-your-own).
 
-```python title="server.py"
+### On a server
+
+```python title="server.py" hl_lines="1 12-13"
 --8<-- "docs_src/extensions/tutorial001.py"
 ```
 
-Done. The server now advertises `io.modelcontextprotocol/ui` under
-`capabilities.extensions` and serves everything the extension contributes.
+The server now declares the extension and handles its requests. Clients that don't know the extension can
+still read the resource.
 
-`Apps` is the built-in reference extension, and it gets its own page: **[MCP Apps](apps.md)**.
+Each extension has its own options. Here `required_scope=None` lets anyone save, so that you can try it locally.
 
-!!! note
-    Extensions are fixed at construction. There is no `add_extension` to call later:
-    a server's capability map should not change while clients are connected to it.
+### On a client {#using-a-client-extension}
 
-The server sends `capabilities.extensions` in the `server/discover` result on **2026-07-28**
-connections and in the `initialize` result on legacy ones. A client that doesn't know an extension ignores
-it. Design for that: an extension *augments* a server, it must not be the only way
-the server is usable.
-
-## Writing your own
-
-Subclass `Extension` and override only what you need. Every method has a default.
-
-### The identifier
-
-```python
---8<-- "docs_src/extensions/tutorial002.py"
+```python title="client.py" hl_lines="2 8-9"
+--8<-- "docs_src/extensions/tutorial001_client.py"
 ```
 
-The identifier is a `vendor-prefix/name` string following the spec's `_meta` key
-grammar: dot-separated labels (each starts with a letter, ends with a letter or
-digit), a slash, then the name. It is validated **when the class is defined**, so a
-typo doesn't wait for a server to boot:
+If an extension has an API for you to call, get it from `client.extension()` once the client is connected.
+
+Start the server with `uv run mcp run server.py --transport streamable-http`. Then run `python client.py` in a
+second terminal, and it prints the new hours:
 
 ```text
-TypeError: Stamps.identifier must be a `vendor-prefix/name` string
-(reverse-DNS prefix required), got 'stamps'
+uri='shop://hours' mime_type='text/plain' meta=None text='Open 9 to 8.'
 ```
 
-Use a domain you control as the prefix. `io.modelcontextprotocol/*` is for extensions
-specified by the MCP project itself.
+If your own code implements the client's part, as a host that [displays MCP Apps](apps.md#graceful-degradation)
+does, you only need to declare the extension. Import `advertise` from `mcp.client` and pass
+`advertise(identifier, settings)` in the list.
 
-### Contributing tools
+### On the low-level Server
 
-The smallest useful extension is one tool and a settings map:
-
-```python title="server.py" hl_lines="16 18-19 21-22 25"
---8<-- "docs_src/extensions/tutorial003.py"
-```
-
-* `tools()` returns `ToolBinding`s. The server registers each one exactly as if you
-  had called `mcp.add_tool(...)` yourself: same schema generation, same `Context`
-  injection, same everything.
-* `settings()` is the value advertised at `capabilities.extensions["com.example/stamps"]`.
-  Return `{}` (the default) to advertise the extension with no settings.
-* The extension never receives the server. It declares contributions as data;
-  `MCPServer` consumes them. There is no `self.server` to mutate.
-
-Serve it over HTTP, and a client is the proof:
-
-```console
-uv run mcp run server.py --transport streamable-http
-```
-
-```python title="client.py" hl_lines="7-11"
---8<-- "docs_src/extensions/tutorial003_client.py"
-```
-
-Every `server.py` on this page is served with that command, and every `client.py`
-runs beside it with `python client.py` from a second terminal.
-
-### Serving your own methods
-
-An extension can register **new request methods**: its own verbs, served next to the
-spec's:
-
-```python title="server.py" hl_lines="14-20 24 33-41"
---8<-- "docs_src/extensions/tutorial004.py"
-```
-
-* `SearchParams` subclasses `RequestParams`, so the 2026 `_meta` envelope parses
-  uniformly and your handler gets validated params, never a raw dict. Bound what
-  the client controls: `Field(ge=1, le=100)` rejects an absurd `limit` before
-  your code allocates anything for it.
-* `require_client_extension(ctx, EXTENSION_ID)` is the gate: a client that did not
-  declare the extension gets the `-32021` (missing required client capability) error,
-  with the machine-readable `requiredCapabilities` payload the spec asks for.
-* `protocol_versions=frozenset({"2026-07-28"})` pins the method to one wire version.
-  At any other version the client gets `METHOD_NOT_FOUND`, exactly as if the method
-  didn't exist there. For that client, it doesn't.
-
-Methods are **strictly additive**. The SDK enforces this at construction, not at
-runtime:
-
-* A `MethodBinding` for a spec-defined method (`tools/list`, `completion/complete`, ...)
-  raises `ValueError` when the binding is constructed. Core verbs belong to the server.
-* Two extensions binding the same method raise when the second one registers.
-  Last-write-wins is how plugins corrupt each other; we don't do that.
-* An empty `protocol_versions` set raises too: a method that can never be served
-  is a bug, not a configuration.
-
-### The client side
-
-The client is its own program, and it carries both halves of the client story:
-
-```python title="client.py" hl_lines="21-23 27-30"
---8<-- "docs_src/extensions/tutorial004_client.py"
-```
-
-* `Client(..., extensions=[advertise(EXTENSION_ID)])` declares the extension. The
-  declarations become `ClientCapabilities.extensions`: on a 2026-07-28 connection
-  the map travels in the per-request `_meta` envelope, so the server sees it on
-  **every** request; on a legacy connection it rides the `initialize` handshake.
-  Server code doesn't care which: `require_client_extension(ctx, ...)` and
-  `ctx.session.check_client_capability(...)` read the right source on both paths.
-* Vendor methods drop one layer to `client.session.send_request(...)`; `Client`
-  only grows first-class methods for spec verbs. `send_request` accepts any
-  `Request` subclass, so the vendor request passes as-is.
-* `SearchRequest` and the two models it carries are the extension's wire contract,
-  so the client declares them for itself. A published extension would ship them in
-  a package that both sides import.
-
-### Intercepting `tools/call`
-
-The one interceptive hook. Override `intercept_tool_call` to observe, short-circuit,
-or veto a tool call:
-
-```python title="server.py" hl_lines="17-24"
---8<-- "docs_src/extensions/tutorial005.py"
-```
-
-* `params` is the validated `CallToolRequestParams`: you get `params.name` and
-  `params.arguments` without touching raw JSON. It is also what decides which
-  tool call runs: passing a rewritten context through `call_next` changes what
-  the handler observes on `ctx`, not the tool invocation. Wire-level request
-  rewriting belongs to [Middleware](middleware.md).
-* `call_next(ctx)` runs the rest of the chain and returns the handler's result.
-  Return it unchanged (observe), return something else (replace), or raise an
-  `MCPError` (refuse). Whatever you return is serialized like any handler
-  result, including the 2026-era `serverInfo` identity stamp, so a
-  short-circuiting interceptor never produces an anonymous or off-schema
-  response.
-* With several extensions, interceptors nest in registration order: the first
-  extension in `extensions=[...]` is outermost.
-* The default implementation is a pass-through, and a server whose extensions never
-  override this hook keeps the bare `tools/call` handler untouched. You don't
-  pay for what you don't use.
-
-The hook wraps `tools/call` and nothing else. For every-message concerns, use
-[Middleware](middleware.md). That is what it is for.
-
-## Using a client extension
-
-A **client extension** is the same contract from the consuming side: a bundle of
-client-side behaviour behind one identifier. The server here answers `buy` with a
-receipt to redeem instead of the goods, and only for a client that declared the
-extension:
-
-```python title="server.py" hl_lines="22-25"
---8<-- "docs_src/extensions/tutorial006.py"
-```
-
-On the client, pass instances to `Client(extensions=[...])` and call tools normally:
-
-```python title="client.py" hl_lines="33-35"
---8<-- "docs_src/extensions/tutorial006_client.py"
-```
-
-`call_tool("buy", ...)` returns a plain `CallToolResult`, like every other call. What
-the extension changed: the server may now answer `buy` with a `receipt` **result
-shape** instead of a final result, and `Receipts` finishes it (here by redeeming the
-receipt with a follow-up call) before `call_tool` returns. Nothing about the call
-site moves.
-
-Drop the extension and none of this exists: the server's gate refuses a client
-that did not declare it (error -32021), and a claimed shape from a server that
-skips the gate fails validation, exactly as the spec requires for an
-unrecognized `resultType`. Off by default, on both ends of the wire.
-
-An extension can also expose methods of its own. Pass its type to `client.extension()`
-after connecting to get the API bound to that connection. Run the
-[Skills server](skills.md#serving-a-skill) at `http://localhost:8000/mcp` for this example:
+With **[the low-level Server](low-level-server.md)**, call `apply_extensions` once, before the server starts:
 
 ```python
-import anyio
+from mcp.server import Server, apply_extensions
 
-from mcp import Client
-from mcp.client.extensions.skills import Skills
+server = Server("Bookshop", on_list_resources=list_resources, on_read_resource=read_resource)
+apply_extensions(server, [Editing({"shop://hours": save_hours}, required_scope="shop:write")])
+```
 
+An extension that includes tools needs an `MCPServer`.
 
+## Writing an extension {#writing-your-own}
+
+Subclass `Extension` for the server and `ClientExtension` for the client, and override only what you need. Below, the
+**application** is the server or client that enables your extension.
+
+### Choosing an identifier {#the-identifier}
+
+Give both classes the same `identifier`, such as `com.example/editing`: a domain you own in reverse, a slash, and
+a name. Start your method names and `_meta` keys with that domain too.
+
+You don't need to register the identifier anywhere. The `io.modelcontextprotocol/` prefix is reserved for
+[official extensions](https://modelcontextprotocol.io/extensions/overview).
+
+### Adding a custom method {#serving-your-own-methods}
+
+Your host displays resources, and you want to give it a Save button. MCP has `resources/read`, but no method that
+writes. A tool doesn't fit, because the model could call it too, and each server would name it differently.
+
+A **custom method** is one that the host's code calls and the model never sees. Describe it with a `Method`, in a
+module that both sides import:
+
+```python title="mcp_editing/protocol.py" hl_lines="20"
+--8<-- "docs_src/extensions/mcp_editing/protocol.py"
+```
+
+On the server, give the method a handler:
+
+```python title="mcp_editing/server.py" hl_lines="21-22 24-25"
+--8<-- "docs_src/extensions/mcp_editing/server.py"
+```
+
+* `SAVE.server_binding(self.save)` makes `save` the handler. The server validates the params and the result, and
+  your type checker checks the handler's signature. To serve the method on only some protocol versions, pass
+  `protocol_versions=`.
+* The server sends `settings()` to clients with its capabilities. Here they tell the host which resources get a
+  Save button.
+* Any connected client can call a custom method, so the handler checks
+  [the caller's access token](../run/authorization.md#the-callers-identity) and raises `MCPError` to refuse.
+
+### Calling a custom method {#extension-verbs}
+
+Pass the [`Method`](#serving-your-own-methods) and its params to `client.request()`, which returns the validated result:
+
+```python
+async def on_save_clicked(client: Client, uri: str, text: str) -> None:
+    result = await client.request(SAVE, SaveParams(uri=uri, text=text))
+    print(f"Saved at {result.saved_at}")
+```
+
+This works for any server's custom methods, whatever language the server is written in. If a method's
+specification requires the `Mcp-Name` HTTP header, say which param goes in it with `Method(..., name_param="uri")`.
+
+### Writing a client extension
+
+People who use your extension would rather call `editor.save(uri, text)` than build requests. Put the calls in a
+class, and return it from `bind`:
+
+```python title="mcp_editing/client.py" hl_lines="19-23"
+--8<-- "docs_src/extensions/mcp_editing/client.py"
+```
+
+`client.extension(Editing)` calls `bind` once and returns the `Editor`, with its type.
+
+### Checking that the other side supports it {#the-client-side}
+
+Many of the clients and servers you connect to won't have your extension, so keep working without it where you can.
+
+* On the client, look for your identifier in `client.server_capabilities.extensions or {}`. Its value is the server's
+  `settings()`.
+* On the server, pass `ClientCapabilities(extensions={EXTENSION_ID: {}})` to `ctx.session.check_client_capability()`.
+* To refuse a request instead, call `require_client_extension(ctx, EXTENSION_ID)` from `mcp.server.mcpserver`. A
+  client that didn't declare the extension gets error `-32021` (missing required client capability).
+
+### Adding data to every tool result {#intercepting-toolscall}
+
+Your tools cost credits, and you want the host to show users what they have spent. The cost is for the host and
+not the model, so it goes in the result's `_meta`.
+
+If you own both the server and the host, plain middleware is enough. With an extension, any server can report costs
+the same way, and a host can tell which servers do.
+
+Return the middleware from `middleware_layers()`. `Costs` adds the cost on the server, and `CostTracker` keeps a total
+on the client:
+
+```python title="mcp_costs.py" hl_lines="21-24 33-34 43-44 47-49"
+--8<-- "docs_src/extensions/mcp_costs.py"
+```
+
+The tools and the code that calls them don't change. If a server has `extensions=[Costs({"translate": 5})]`:
+
+```python
 async def main() -> None:
-    async with Client("http://localhost:8000/mcp", extensions=[Skills()]) as client:
-        for skill in await client.extension(Skills).list_skills():
-            print(skill.uri)
-
-
-if __name__ == "__main__":
-    anyio.run(main)
+    costs = CostTracker()
+    async with Client("http://localhost:8000/mcp", extensions=[costs]) as client:
+        await client.call_tool("translate", {"title": "Dune"})
+        await client.call_tool("translate", {"title": "Emma"})
+    print(costs.total)  # 10
 ```
 
-`client.extension(Skills)` calls the extension's `bind(session)` method and returns the result.
-Your own extension can define `bind` too. You get a `ValueError` if you didn't pass the
-extension in `extensions=`, and a `RuntimeError` if the client isn't connected.
+* On the server, the list takes any kind of **[middleware](middleware.md)**. If you add a function, its `call_next`
+  is a `HandleNext`, which returns the result as a `dict`.
+* On the client, adding **[middleware](../client/middleware.md)**
+  [turns off the default cache](../client/middleware.md#caching).
+* On both sides, your middleware runs [after the application's](extension-points.md#middleware-order).
 
-To advertise an identifier with **no** client-side behaviour (the server gates on
-the capability, the client does nothing, as in the search client above), use
-`advertise()`:
+To wrap tool calls on the server without a provisional API, override `intercept_tool_call(params, ctx, call_next)`
+instead. Return `await call_next(ctx)` or your own result, or raise `MCPError` to refuse the call.
+
+### Sending notifications
+
+Your host has thumbs-up and thumbs-down buttons on each tool result, and server authors want those ratings. The
+host doesn't need a response, so use a **notification**, which is a `Method` with no result type.
+
+This extension forwards each rating to an analytics service:
+
+```python title="mcp_feedback.py" hl_lines="16 30-31"
+--8<-- "docs_src/extensions/mcp_feedback.py"
+```
+
+The host sends it with `client.notify()`:
 
 ```python
-from mcp.client import advertise
-
-client = Client("http://localhost:8000/mcp", extensions=[advertise("com.example/search")])
+async def on_thumbs_down(client: Client, tool: str) -> None:
+    await client.notify(RATED, Rating(tool=tool, helpful=False))
 ```
 
-## Writing a client extension
+A notification doesn't include the client's capabilities, so don't call `require_client_extension` in its handler.
+If your middleware checks access, check notifications as well as requests.
 
-Subclass `ClientExtension` and override only what you need. Three contribution
-kinds, each with a default: `settings()`, `claims()`, and `notifications()`.
+A server can also notify the client while it handles a request, with `await ctx.session.notify(method, params)`. To
+receive that, return `method.client_binding(handler)` from your `ClientExtension`'s `notifications()`. A server
+running with `json_response=True` drops these notifications, as it does progress.
 
-```python title="client.py" hl_lines="16-17 25-26 28-29"
---8<-- "docs_src/extensions/tutorial006_client.py"
+### Sharing an HTTP client or a database pool
+
+To keep something open for your handlers while the server runs, open it in `extension_lifespan` and yield it, as
+[`mcp_feedback.py`](#sending-notifications) does. A handler gets it from `ctx.extension_state(self)`.
+
+* Don't store it on `self`, because some transports run one lifespan per connection.
+* Your lifespan starts after the application's **[lifespan](../handlers/lifespan.md)** and ends before it.
+* If you start background tasks there, catch their exceptions. An unhandled one stops the server.
+
+### Serving resources from an extension
+
+You want the host to show earlier versions of a resource. A custom method can return a URI for each version, and
+the host already knows how to read a URI.
+
+On your own server, you would serve those URIs with `@mcp.resource("history://{id}")`. An extension runs on other
+people's servers and doesn't have their `mcp` object. Subclass `ResourceProvider` instead, an `Extension` that also
+handles `resources/read`:
+
+```python title="mcp_history.py" hl_lines="19 38-43"
+--8<-- "docs_src/extensions/mcp_history.py"
 ```
 
-* The identifier follows the same grammar as the server's, validated when the class
-  is defined.
-* `claims()` returns `ResultClaim`s: a wire tag, the model that parses it, and the
-  resolver that finishes it. The model must pin the tag with
-  `result_type: Literal["receipt"]` and must not subclass the verb's core result
-  types; both are enforced when the claim is constructed. Vendor fields like
-  `receipt_token` ride the wire as-is: a substituted shape reaches the client
-  verbatim.
-* The resolver receives the parsed model and a `ClaimContext`; `ctx.session` is the
-  same public handle as `client.session`, so follow-ups are ordinary session calls.
-  It returns the verb's normal `CallToolResult`.
-* `settings()` is the value advertised at `ClientCapabilities.extensions[identifier]`,
-  read once at `Client` construction.
+* Return `None` for a URI that isn't yours. The server then tries later providers and its own resources.
+* The versions don't appear in `resources/list`. To list your resources there, override `list_resources`.
+* Every client can read these versions. If yours are private, check access in `read_resource` itself, because a
+  tool's `ctx.read_resource()` runs no middleware.
 
-`notifications()` declares vendor server notifications to observe:
+### Including tools and fixed resources {#contributing-tools}
 
-```python
-def notifications(self) -> Sequence[NotificationBinding[Any]]:
-    return [NotificationBinding(method="notifications/receipts", params_type=ReceiptEvent, handler=self.on_receipt)]
+To add a tool or a resource to your own server, use `@mcp.tool()` or `@mcp.resource()`. Include them in an extension
+when its specification has rules for them.
+
+MCP Apps, for example, requires a `_meta` entry on each tool and a particular MIME type on its HTML. The `Apps`
+extension sets both. Its `tools()` returns a `ToolBinding(fn, meta=...)` for each tool, and its `resources()`
+returns a `ResourceBinding(resource)` for each HTML document. Both classes are in `mcp.server.extension`.
+
+### Handling a new type of result
+
+A server responds to slow tool calls with a job ID to poll, and you want `client.call_tool()` to return the finished
+result anyway. The official
+[Tasks extension](https://modelcontextprotocol.io/extensions/tasks/overview) works this way.
+
+A client rejects a `resultType` that it doesn't know, so your client extension has to **claim** the new one:
+
+```python title="mcp_jobs.py" hl_lines="11 30-31"
+--8<-- "docs_src/extensions/mcp_jobs.py"
 ```
 
-The handler receives validated params one at a time, in dispatch order. It observes; it cannot veto
-or reply.
+* When the server responds with a `JobStarted`, `client.call_tool()` calls `wait` and returns its result. To get the
+  `JobStarted` itself, call `client.session.call_tool(..., allow_claimed=True)`.
+* To write the server side, use [middleware](#intercepting-toolscall). If the client
+  [declared the extension](#the-client-side), run `call_next` in a task group from
+  [`extension_lifespan`](#sharing-an-http-client-or-a-database-pool) and return a `JobStarted`. Return the tool's
+  result from your `GET_JOB` handler.
 
-Two quiet rules. Claims are active on 2026-07-28 connections only, and the capability
-ad follows them: on a legacy connection the claims dissolve and the identifier drops
-out of the ad with them, so the client never advertises an extension whose shapes it
-would reject. And when you want the claimed shape yourself instead of the resolver,
-call `client.session.call_tool(..., allow_claimed=True)`; without that flag, a
-claimed shape reaching a session-tier caller raises `UnexpectedClaimedResult`.
+Claims need protocol version 2026-07-28. On a legacy connection, the client doesn't declare an extension that has any.
 
-### Extension verbs
+### Declaring dependencies
 
-An extension's own request methods need no client-side registration. A vendor request
-type subclasses `mcp.types.Request` and goes through `client.session.send_request`,
-as in [Serving your own methods](#serving-your-own-methods). Take a server whose
-extension serves one verb about a named job:
+List the core capabilities that your extension needs in `requires_capabilities`, and the identifiers of other
+extensions in `requires_extensions`. If one is missing, the server doesn't start, or the client doesn't connect.
 
-```python title="server.py" hl_lines="12-13 30"
---8<-- "docs_src/extensions/tutorial007.py"
+[The editing extension](#serving-your-own-methods) needs resources, so a low-level `Server` without them raises:
+
+```text
+RuntimeError: Extension 'com.example/editing' requires the 'resources' capability
 ```
 
-One addition on the client: when a params key must ride the `Mcp-Name` header
-(extension specs such as tasks require this for their verbs), the request type
-declares `name_param`:
+For an optional dependency, override `on_extensions_registered(extensions)` and look for its identifier.
 
-```python title="client.py" hl_lines="20-23 28-29"
---8<-- "docs_src/extensions/tutorial007_client.py"
+### Packaging an extension
+
+An extension is an ordinary Python package. Put both sides in it, and declare the SDK versions it supports:
+
+```toml title="pyproject.toml"
+[project]
+name = "mcp-editing"
+version = "1.0.0"
+dependencies = ["mcp>=2.X,<2.Y"]
 ```
 
-The session mirrors `params["jobId"]` into `Mcp-Name` on every send path, and a
-missing value fails loudly rather than silently omitting a required header.
+[Provisional APIs](extension-points.md#provisional-apis) such as `Method` may change in a minor release,
+so set `X` to the first minor version you have tested and `Y` to one more than the last. If you use no provisional APIs,
+the upper bound can be `<3`.
+
+To avoid `Method`, return `MethodBinding(name, params_type, handler)` from `methods()`, send a `Request` subclass
+with `client.session.send_request()`, and return a `NotificationBinding` from `notifications()`.
+
+Installing the package doesn't enable it. The application [passes it in `extensions=[...]`](#using-an-extension).
 
 ## What an extension cannot do
 
-The contribution surface is **closed** on purpose. On the server: settings, tools,
-resources, methods, one `tools/call` interceptor. On the client: settings, result
-claims, notification bindings. An extension cannot:
+An extension cannot:
 
-* **Reach into the host.** It declares data; it holds no server or client reference.
-* **Replace core behaviour.** Spec methods and core result tags are rejected at
-  construction (`initialize` is reserved by the runner outright); a notification
-  binding shadowed by core vocabulary goes quiet with a warning instead.
-* **Register late.** After `MCPServer(...)` or `Client(...)` returns, the extension
-  set is what it is.
+* **Replace a method.** Binding a method that MCP defines, or that already has a handler, raises `ValueError`.
+  Use middleware to change what it does.
+* **Remove or reorder other middleware.** The application decides the order.
+* **Be added later.** The extensions are fixed once `MCPServer(...)` or `Client(...)` returns.
 
-If you are fighting these walls, you are not writing an extension. You are writing
-a fork. The walls are the feature: a user reading `extensions=[Apps(), Stamps()]`
-knows *everything* those two can have touched.
+These rules let independent extensions work together, but they are not a sandbox. An extension
+runs in your process and can change a request after your own middleware has checked it, so enable
+only extensions you trust.

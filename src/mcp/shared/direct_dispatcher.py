@@ -24,10 +24,11 @@ from typing import Any
 
 import anyio
 import anyio.abc
-from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, INVALID_PARAMS, REQUEST_TIMEOUT, RequestId
+from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, INVALID_PARAMS, REQUEST_TIMEOUT, JSONRPCNotification, RequestId
 from pydantic import ValidationError
 
 from mcp.shared._compat import resync_tracer
+from mcp.shared._middleware import NotifyFilter, progress_params
 from mcp.shared.dispatcher import (
     CallOptions,
     OnNotify,
@@ -55,7 +56,7 @@ DIRECT_TRANSPORT_KIND = "direct"
 
 
 _Request = Callable[[str, Mapping[str, Any] | None, CallOptions | None], Awaitable[dict[str, Any]]]
-_Notify = Callable[[str, Mapping[str, Any] | None], Awaitable[None]]
+_Notify = Callable[[str, Mapping[str, Any] | None, ProgressFnT | None], Awaitable[None]]
 
 
 @dataclass
@@ -81,8 +82,14 @@ class _DirectDispatchContext:
     def can_send_request(self) -> bool:
         return self.transport.can_send_request
 
+    @property
+    def progress_token(self) -> str | None:
+        """A generated token for the progress notifications that middleware sees. A direct request has none."""
+        return None if self._on_progress is None else f"direct-{self.request_id}"
+
     async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
-        await self._back_notify(method, params)
+        is_progress = method == "notifications/progress" and (params or {}).get("progressToken") == self.progress_token
+        await self._back_notify(method, params, self._on_progress if is_progress else None)
 
     async def send_raw_request(
         self,
@@ -95,11 +102,8 @@ class _DirectDispatchContext:
         return await self._back_request(method, params, opts)
 
     async def progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
-        if self._on_progress is not None:
-            try:
-                await self._on_progress(progress, total, message)
-            except Exception:
-                logger.exception("progress callback raised")
+        if self.progress_token is not None:
+            await self.notify("notifications/progress", progress_params(self.progress_token, progress, total, message))
 
 
 class DirectDispatcher:
@@ -124,6 +128,7 @@ class DirectDispatcher:
         self._on_request: OnRequest | None = None
         self._on_notify: OnNotify | None = None
         self._on_notify_intercept: OnNotifyIntercept | None = None
+        self.notify_filter: NotifyFilter = lambda notification: notification
         self._next_id = 0
         self._in_flight_ids: set[RequestId] = set()
         self._ready = anyio.Event()
@@ -213,7 +218,7 @@ class DirectDispatcher:
         return _DirectDispatchContext(
             transport=self._transport_ctx,
             _back_request=lambda m, p, o: peer._dispatch_request(m, p, o),
-            _back_notify=lambda m, p: peer._dispatch_notify(m, p),
+            _back_notify=peer._dispatch_notify,
             request_id=request_id,
             _on_progress=on_progress,
         )
@@ -302,7 +307,19 @@ class DirectDispatcher:
         finally:
             await resync_tracer()
 
-    async def _dispatch_notify(self, method: str, params: Mapping[str, Any] | None) -> None:
+    async def _dispatch_notify(
+        self, method: str, params: Mapping[str, Any] | None, on_progress: ProgressFnT | None = None
+    ) -> None:
+        received = JSONRPCNotification.model_construct(jsonrpc="2.0", method=method, params=params)
+        if (notification := self.notify_filter(received)) is None:
+            return
+        params = notification.params
+        if on_progress is not None and params is not None:
+            try:
+                await on_progress(params["progress"], params.get("total"), params.get("message"))
+            except Exception:
+                logger.exception("progress callback raised")
+            return
         try:
             await self._wait_ready()
         except MCPError:

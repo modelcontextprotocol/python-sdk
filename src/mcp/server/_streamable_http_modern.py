@@ -6,9 +6,9 @@ path for earlier protocol revisions.
 
 A 2026-07-28 request is a self-contained POST: no `initialize` handshake, no
 `Mcp-Session-Id`, one JSON-RPC request in, one JSON-RPC response out. A
-notification POST is acknowledged `202` and dropped: the core protocol defines
-no client-to-server notifications on this wire (cancellation is closing the
-response stream), and a per-request entry has nothing for one to act on. JSON
+notification POST is acknowledged `202`, then dispatched only if it was added with
+`Server.add_method`: the core protocol defines no client-to-server
+notifications on this wire (cancellation is closing the response stream). JSON
 mode handles the request directly in the ASGI task. SSE mode runs the handler
 as a sibling task and defers committing to `text/event-stream` until the
 handler emits a notification or `_SSE_PING_INTERVAL` elapses, whichever
@@ -56,14 +56,16 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcp.server._malformed import recover_request_id
 from mcp.server.connection import Connection
-from mcp.server.runner import modern_error_data, serve_one
+from mcp.server.runner import modern_error_data, modern_on_notify, serve_one
 from mcp.server.streamable_http import check_accept_headers
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.shared._compat import resync_tracer
+from mcp.shared._middleware import progress_params
 from mcp.shared.dispatcher import CallOptions
 from mcp.shared.exceptions import NoBackChannelError
 from mcp.shared.inbound import (
     ERROR_CODE_HTTP_STATUS,
+    MCP_METHOD_HEADER,
     MCP_PARAM_HEADER_PREFIX,
     MCP_PROTOCOL_VERSION_HEADER,
     InboundLadderRejection,
@@ -94,7 +96,7 @@ class _SingleExchangeDispatchContext:
     """
 
     transport: TransportContext
-    request_id: RequestId
+    request_id: RequestId | None
     message_metadata: MessageMetadata
     progress_token: ProgressToken | None = None
     sink: MemoryObjectSendStream[bytes] | None = None
@@ -119,14 +121,8 @@ class _SingleExchangeDispatchContext:
             logger.debug("dropped %s: response stream closed", method)
 
     async def progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
-        if self.progress_token is None:
-            return
-        params: dict[str, Any] = {"progressToken": self.progress_token, "progress": progress}
-        if total is not None:
-            params["total"] = total
-        if message is not None:
-            params["message"] = message
-        await self.notify("notifications/progress", params)
+        if self.progress_token is not None:
+            await self.notify("notifications/progress", progress_params(self.progress_token, progress, total, message))
 
 
 async def _to_jsonrpc_response(
@@ -239,6 +235,8 @@ def _is_notification_shaped(decoded: Any) -> bool:
 
 
 async def _acknowledge_notification(
+    app: Server[Any],
+    lifespan_state: Any,
     decoded: dict[str, Any],
     request: Request,
     scope: Scope,
@@ -248,7 +246,7 @@ async def _acknowledge_notification(
     """Answer an id-less POST body: `202` for a notification at a served version, a rejection otherwise.
 
     Streamable-http §Sending Messages item 5 lets a server accept (202, no
-    body) or refuse (4xx) a notification POST; this entry accepts and drops.
+    body) or refuse (4xx) a notification POST; this entry accepts.
     The 2026-07-28 core protocol defines no client-to-server notifications over
     HTTP (a client cancels by closing the response stream) and a per-request
     entry holds no cross-request state for one to act on — honouring a posted
@@ -258,7 +256,11 @@ async def _acknowledge_notification(
     as the handshake-era transport does rather than answered with an error
     nobody reads. Header requirements for notification POSTs are undefined at
     this revision; only the routing header that brought the POST here is
-    checked, so a version this entry does not serve is told so, as a request is.
+    required, so a version this entry does not serve is told so, as a request is.
+
+    A custom notification added with `Server.add_method` is then dispatched.
+    The handler runs in this ASGI call, as a request handler does, so it
+    has the caller's auth context and the ASGI server waits for it to finish.
     """
     try:
         notification = JSONRPCNotification.model_validate(decoded)
@@ -269,8 +271,19 @@ async def _acknowledge_notification(
     if (unsupported := unsupported_protocol_version_rejection(requested)) is not None:
         await _write_rejection(unsupported, None, scope, receive, send)
         return
-    logger.debug("acknowledged and dropped client notification %s at %s", notification.method, requested)
+    # Respond first: a client may hold back its next message until this POST completes.
     await Response(status_code=202)(scope, receive, send)
+    if any(method != notification.method for method in request.headers.getlist(MCP_METHOD_HEADER)):
+        # A gateway may have allowed this POST because of the method in the header.
+        logger.debug("dropped client notification %r: the Mcp-Method header differs", notification.method)
+        return
+    dctx = _SingleExchangeDispatchContext(
+        transport=TransportContext(kind="streamable-http", can_send_request=False, headers=request.headers),
+        request_id=None,
+        message_metadata=ServerMessageMetadata(request_context=request),
+    )
+    on_notify = modern_on_notify(app, lifespan_state, requested)
+    await on_notify(dctx, notification.method, notification.params)
 
 
 _MCP_PARAM_PREFIX_LOWER: Final = MCP_PARAM_HEADER_PREFIX.lower()
@@ -442,7 +455,7 @@ async def handle_modern_request(
         await _write(rej, scope, receive, send)
         return
     if _is_notification_shaped(decoded):
-        await _acknowledge_notification(decoded, request, scope, receive, send)
+        await _acknowledge_notification(app, lifespan_state, decoded, request, scope, receive, send)
         return
     try:
         req = JSONRPCRequest.model_validate(decoded)
@@ -466,7 +479,8 @@ async def handle_modern_request(
         await _write_rejection(rejection, req.id, scope, receive, send)
         return
 
-    verdict = classify_inbound_request(decoded, headers=dict(request.headers))
+    name_param = declared.name_param if (declared := app.get_method(req.method)) else None
+    verdict = classify_inbound_request(decoded, headers=dict(request.headers), name_param=name_param)
     if isinstance(verdict, InboundLadderRejection):
         await _write_rejection(verdict, req.id, scope, receive, send)
         return

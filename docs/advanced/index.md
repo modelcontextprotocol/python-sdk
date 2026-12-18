@@ -13,6 +13,7 @@ layer is in the way:
   of its arguments.
 * **[Extensions](extensions.md)** and **[MCP Apps](apps.md)**: the protocol's
   extension surface. Compose extension packages into a server, or write your own.
+  **[Extension points](extension-points.md)** lists the APIs that extensions use.
 
 A few things you might reasonably look for here live where you'd actually use them
 instead:
