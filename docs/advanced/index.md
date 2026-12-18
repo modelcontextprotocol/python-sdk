@@ -14,6 +14,7 @@ layer is in the way:
 * **[Extensions](extensions.md)** and **[MCP Apps](apps.md)**: the protocol's
   extension surface. Compose extension packages into a server, or write your own.
   **[Extension points](extension-points.md)** lists the APIs that extensions use.
+* **[File transfer](files.md)**: tools that take files from the client, and return files to it.
 
 A few things you might reasonably look for here live where you'd actually use them
 instead:
