@@ -242,11 +242,13 @@ class TokenHandler:
                         )
                     )
 
-                # Parse scopes if provided
-                scopes = token_request.scope.split(" ") if token_request.scope else refresh_token.scopes
+                # Parse scopes if provided; whitespace-only counts as omitted (RFC 6749 §6).
+                requested_scopes = token_request.scope.split() if token_request.scope else []
+                scopes = requested_scopes or refresh_token.scopes
 
+                granted_scopes = set(refresh_token.scopes)
                 for scope in scopes:
-                    if scope not in refresh_token.scopes:
+                    if scope not in granted_scopes:
                         return self.response(
                             TokenErrorResponse(
                                 error="invalid_scope",

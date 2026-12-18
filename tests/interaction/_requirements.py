@@ -3138,6 +3138,15 @@ REQUIREMENTS: dict[str, Requirement] = {
         transports=("streamable-http",),
         note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
     ),
+    "hosting:auth:as:register-scope-normalization": Requirement(
+        source="sdk",
+        behavior=(
+            "The bundled registration endpoint deduplicates and single-spaces `scope` before storing it, "
+            "and treats a whitespace-only `scope` as omitted so `default_scopes` applies."
+        ),
+        transports=("streamable-http",),
+        note="Auth is enforced at the HTTP layer; the bundled AS is an ASGI app.",
+    ),
     # ═══════════════════════════════════════════════════════════════════════════
     # Hosting: resumability
     # ═══════════════════════════════════════════════════════════════════════════
