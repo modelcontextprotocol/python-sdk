@@ -39,11 +39,14 @@ from mcp_types import (
     InitializeRequestParams,
     InitializeResult,
     JSONRPCRequest,
+    ListToolsResult,
     NotificationParams,
+    PaginatedRequestParams,
     ProgressToken,
     RequestId,
     RequestParams,
     RequestParamsMeta,
+    Tool,
     UnsupportedProtocolVersionErrorData,
 )
 from mcp_types import methods as _methods
@@ -138,6 +141,30 @@ def _apply_middleware(
     """Adapt one middleware to the `CallNext` shape: bind `call_next`, take
     `ctx` at call time so a rewritten context flows down the chain."""
     return middleware(ctx, call_next)
+
+
+_TOOL_LIST_PAGE_CAP = 100
+
+
+async def _find_tool(server: Server[Any], ctx: ServerRequestContext[Any, Any], name: str) -> Tool | None:
+    """Look for a tool in the pages that the server's `tools/list` handler returns."""
+    entry = server.get_request_handler("tools/list")
+    if entry is None:
+        return None
+    cursor: str | None = None
+    for _ in range(_TOOL_LIST_PAGE_CAP):
+        params = PaginatedRequestParams(cursor=cursor)
+        wire_params = params.model_dump(by_alias=True, exclude_none=True)
+        result = await entry.handler(replace(ctx, method="tools/list", params=wire_params), params)
+        listing = ListToolsResult.model_validate(_dump_result(result), by_name=False)
+        for tool in listing.tools:
+            if tool.name == name:
+                return tool
+        cursor = listing.next_cursor
+        if cursor is None:
+            return None
+    logger.warning("gave up looking for tool %r after %d pages of tools/list", name, _TOOL_LIST_PAGE_CAP)
+    return None
 
 
 async def _ignore(ctx: ServerRequestContext[Any], params: NotificationParams) -> None:
@@ -332,6 +359,7 @@ class ServerRunner(Generic[LifespanT]):
             session=session,
             lifespan_context=lifespan_context,
             _extension_states=extension_states,
+            _find_tool=partial(_find_tool, self.server),
             method=method,
             params=params,
             request_id=dctx.request_id,

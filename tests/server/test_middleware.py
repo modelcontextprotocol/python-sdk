@@ -590,3 +590,55 @@ async def test_outgoing_middleware_wraps_requests_to_a_legacy_client() -> None:
     async with connect(server, "legacy-stream", elicitation_callback=decline) as client:
         assert (await client.call_tool("ask")).structured_content == {"result": "cancel"}
         assert seen == snapshot([("elicitation/create", False, {"action": "decline"})])
+
+
+@all_connections
+async def test_middleware_can_look_up_a_tool(over: str) -> None:
+    """SDK-defined: `ctx.get_tool` returns a tool as `tools/list` describes it, also if middleware hides it."""
+    found: list[types.Tool | None] = []
+
+    async def look_up(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        found.extend([await ctx.get_tool("greet"), await ctx.get_tool("unknown")])
+        return await call_next(ctx)
+
+    async def hide(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        return types.ListToolsResult(tools=[])
+
+    layers = [only("tools/call", look_up), only("tools/list", hide)]
+    server = MCPServer(extensions=[Example(middleware=layers)])
+
+    @server.tool()
+    def other() -> str:
+        raise NotImplementedError
+
+    @server.tool(title="Greet")
+    def greet(name: str) -> str:
+        return f"Hello, {name}"
+
+    async with connect(server, over) as client:
+        assert (await client.call_tool("greet", {"name": "Ada"})).structured_content == {"result": "Hello, Ada"}
+    tool, unknown = found
+    assert tool is not None
+    assert (tool.name, tool.title, list(tool.input_schema["properties"])) == ("greet", "Greet", ["name"])
+    assert unknown is None
+
+
+async def test_looking_up_a_tool_ends_if_the_server_cannot_list_it(caplog: pytest.LogCaptureFixture) -> None:
+    """SDK-defined: a low-level server can have no `tools/list` handler, or one whose pages never end."""
+
+    async def list_tools(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=[], next_cursor="more")
+
+    async def get_prompt(ctx: ServerRequestContext, params: types.GetPromptRequestParams) -> types.GetPromptResult:
+        return types.GetPromptResult(messages=[], description=str(await ctx.get_tool(params.name)))
+
+    endless = Server("endless", on_list_tools=list_tools, on_get_prompt=get_prompt)
+    silent = Server("silent", on_get_prompt=get_prompt)
+    for server in (endless, silent):
+        async with Client(server) as client:
+            assert (await client.get_prompt("greet")).description == "None"
+    assert [record.getMessage() for record in caplog.records if record.name == "mcp.server.runner"] == snapshot(
+        ["gave up looking for tool 'greet' after 100 pages of tools/list"]
+    )
