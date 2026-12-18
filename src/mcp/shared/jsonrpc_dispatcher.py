@@ -664,13 +664,21 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                 ):
                     total = msg.params.get("total")
                     message = msg.params.get("message")
-                    self._spawn(
-                        _shielded_progress(pending.on_progress),
-                        float(progress),
-                        float(total) if isinstance(total, int | float) else None,
-                        message if isinstance(message, str) else None,
-                        sender_ctx=sender_ctx,
-                    )
+                    try:
+                        progress_val = float(progress)
+                        total_val = (
+                            float(total) if isinstance(total, int | float) and not isinstance(total, bool) else None
+                        )
+                    except OverflowError:
+                        pass
+                    else:
+                        self._spawn(
+                            _shielded_progress(pending.on_progress),
+                            progress_val,
+                            total_val,
+                            message if isinstance(message, str) else None,
+                            sender_ctx=sender_ctx,
+                        )
                 case _:
                     pass
         if run_notify_intercept(self._on_notify_intercept, msg.method, msg.params):
