@@ -247,7 +247,7 @@ class SseServerTransport:
             session_id = UUID(hex=session_id_param)
             logger.debug(f"Parsed session ID: {session_id}")
         except ValueError:
-            logger.warning("Received invalid session ID: %s", session_id_param[:64])
+            logger.warning("Received invalid session ID: %r", session_id_param[:64])
             response = Response("Invalid session ID", status_code=400)
             return await response(scope, receive, send)
 
