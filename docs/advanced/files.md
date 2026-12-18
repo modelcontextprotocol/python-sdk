@@ -198,7 +198,7 @@ A test can connect [in memory](../get-started/testing.md). It needs no upload, b
 async def test_count_words() -> None:
     async with Client(mcp, extensions=[Files()]) as client:
         files = client.extension(Files)
-        document = await files.attach(b"three made-up words", name="notes.txt")
+        document = await files.attach(b"three short words", name="notes.txt")
         result = await client.call_tool("count_words", {"document": document})
     assert result.structured_content == {"result": "notes.txt has 3 words."}
 ```

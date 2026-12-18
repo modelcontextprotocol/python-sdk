@@ -1,7 +1,9 @@
 """Tests for the client side of the file transfer extension (`mcp.client.extensions.files`).
 
-"Spec" in a docstring is the extension's draft, `specification/draft/file-uploads.md`. Every file is made up
-here. No test opens a connection: each transfer goes to a function in this process.
+"Spec" in a docstring is the extension's draft:
+https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/0608027/specification/draft/file-uploads.md
+
+No test opens a connection: each transfer goes to a function in this process.
 """
 
 import gzip

@@ -8,7 +8,7 @@ from mcp.client.extensions.files import Files, has_file_input
 from stories._harness import Target, run_client
 
 MCP_URL = "http://127.0.0.1:8000/mcp"
-TEXT = b"This line is made up.\n" * 100
+TEXT = b"Hello, world!\n" * 100
 
 
 async def main(target: Target, *, mode: str = "auto") -> None:

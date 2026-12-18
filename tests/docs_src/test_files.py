@@ -1,6 +1,6 @@
 """`docs/advanced/files.md`: the page's examples, proved against the real SDK.
 
-Every file is made up here, and the clients reach the servers inside this process.
+The clients reach the servers inside this process.
 """
 
 from collections.abc import AsyncIterator
@@ -62,13 +62,13 @@ async def test_a_test_in_memory_needs_no_upload() -> None:
     """The page's first snippet in "Testing", against tutorial001."""
     async with Client(tutorial001.mcp, extensions=[Files()]) as client:
         files = client.extension(Files)
-        document = await files.attach(b"three made-up words", name="notes.txt")
+        document = await files.attach(b"three short words", name="notes.txt")
         result = await client.call_tool("count_words", {"document": document})
     assert result.structured_content == {"result": "notes.txt has 3 words."}
 
 
 async def test_a_test_in_memory_can_upload_to_the_app(tmp_path: Path) -> None:
-    """The page's second snippet in "Testing", with a file that is made up here and does not fit in the call."""
+    """The page's second snippet in "Testing", with a file that does not fit in the call."""
     store = LocalFileStore(tmp_path, base_url="https://notes.test/mcp/files")
     files = ServerFiles(store)
     mcp = MCPServer("Notes", extensions=[files])

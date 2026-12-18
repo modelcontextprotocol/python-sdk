@@ -11,8 +11,6 @@ downloads them over HTTP, outside of the tool call, with the file transfer exten
 uv run python -m stories.file_transfer.client --http
 ```
 
-The text that the client sends is made up in `client.py`, and nothing leaves your machine.
-
 ## What to look at
 
 - `server.py` `document: Annotated[FileInput, TEXT_FILE]`: the parameter takes a file,

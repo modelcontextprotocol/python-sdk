@@ -1,6 +1,6 @@
 """Tests for `mcp.server.files.LocalFileStore`.
 
-Every file is made up here, its directory is temporary, and every request goes to the ASGI app in this process.
+The directory is temporary, and every request goes to the ASGI app in this process.
 """
 
 import hashlib

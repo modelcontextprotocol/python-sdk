@@ -5,7 +5,7 @@ Provisional: the extension is a draft, so this API may change in a 2.x minor rel
 Attach a file, and pass what `attach` returns as the tool's argument. `call_tool` sends a small file in the call.
 It uploads a larger one to the target that the server chooses, and then calls the tool again:
 
-    async with Client("https://drive.example.com/mcp", extensions=[Files()]) as client:
+    async with Client("https://notes.example.com/mcp", extensions=[Files()]) as client:
         files = client.extension(Files)
         report = await files.attach("report.pdf")
         await client.call_tool("save", {"file": report})

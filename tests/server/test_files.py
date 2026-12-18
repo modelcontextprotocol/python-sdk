@@ -1,7 +1,9 @@
 """Tests for the server side of the file transfer extension (`mcp.server.files`).
 
-"Spec" in a docstring is the extension's draft, `specification/draft/file-uploads.md`. Every file is made up
-here, and no test opens a connection.
+"Spec" in a docstring is the extension's draft:
+https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/0608027/specification/draft/file-uploads.md
+
+No test opens a connection.
 """
 
 import base64

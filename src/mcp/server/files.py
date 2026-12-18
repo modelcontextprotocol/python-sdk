@@ -6,9 +6,9 @@ A tool takes a file by annotating a parameter with `FileInput`, and reads it wit
 sends a small file in the call. For a larger one, the server first answers with a target, the client uploads
 the bytes to it over HTTP, and the SDK runs the tool when the client calls again:
 
-    store = LocalFileStore("/var/lib/drive")
+    store = LocalFileStore("/var/lib/notes")
     files = Files(store)
-    mcp = MCPServer("Drive", extensions=[files])
+    mcp = MCPServer("Notes", extensions=[files])
     mcp.custom_route("/mcp/files/{key}", methods=["GET", "PUT"])(store.handle)
 
     @mcp.tool()

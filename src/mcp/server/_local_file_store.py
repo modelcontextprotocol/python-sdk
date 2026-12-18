@@ -35,7 +35,7 @@ class LocalFileStore:
 
     It suits a server that runs on one machine. Add its route below the MCP endpoint:
 
-        store = LocalFileStore("/var/lib/drive")
+        store = LocalFileStore("/var/lib/notes")
         mcp.custom_route("/mcp/files/{key}", methods=["GET", "PUT"])(store.handle)
 
     Each target is accepted only with a ticket, which is in its headers, so no secret is in a URL or an access log.
