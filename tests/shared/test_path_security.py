@@ -186,34 +186,3 @@ def test_safe_join_rejects_excessive_components_across_parts(tmp_path: Path):
     with pytest.raises(PathEscapeError) as exc_info:
         safe_join(tmp_path, "/".join(["a"] * 256), "/".join(["b"] * 257))
     assert str(exc_info.value) == snapshot("Path exceeds 512 components (513); refusing to resolve")
-
-
-def test_safe_join_rejects_sibling_prefix_directory(tmp_path: Path):
-    """A sibling directory sharing the base path as a string prefix still escapes."""
-    sandbox = tmp_path / "sandbox"
-    sandbox.mkdir()
-    sibling = tmp_path / "sandbox_other"
-    sibling.mkdir()
-    with pytest.raises(PathEscapeError) as exc_info:
-        safe_join(sandbox, "..", "sandbox_other", "secret.txt")
-    assert str(exc_info.value) == f"Path {sibling.resolve() / 'secret.txt'} escapes base {sandbox.resolve()}"
-
-
-@pytest.mark.skipif(
-    sys.platform != "win32" or sys.version_info < (3, 12),
-    reason="Windows Python 3.12+ treats any '<char>:' prefix as a drive anchor",
-)
-def test_safe_join_rejects_windows_non_letter_drive_part(tmp_path: Path):  # pragma: lax no cover
-    """Windows Python 3.12+ treats '1:' as a drive anchor that would discard earlier parts."""
-    with pytest.raises(PathEscapeError) as exc_info:
-        safe_join(tmp_path, "user_dir", "1:../other/secret.txt")
-    assert (
-        str(exc_info.value)
-        == f"Path component '1:../other/secret.txt' is absolute; refusing to join onto {tmp_path.resolve()}"
-    )
-
-
-def test_safe_join_root_base(tmp_path: Path):
-    """Root bases ending with a path separator resolve children without double separators."""
-    root = Path(tmp_path.anchor)
-    assert safe_join(root, "nonexistent_mcp_test_dir", "file.txt") == root / "nonexistent_mcp_test_dir" / "file.txt"

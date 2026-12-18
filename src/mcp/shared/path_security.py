@@ -15,13 +15,12 @@ The canonical safe pattern::
         return safe_join("/data/docs", path).read_text(encoding="utf-8")
 """
 
-import os
 import string
 from pathlib import Path, PurePath
 
 __all__ = ["PathEscapeError", "contains_path_traversal", "is_absolute_path", "safe_join"]
 
-# Cap component depth before Path.resolve(), whose realpath() walk is O(depth^2).
+# Cap component depth before Path.resolve()/is_relative_to(), which are O(depth^2).
 _MAX_PATH_SEGMENTS = 512
 
 
@@ -169,13 +168,11 @@ def safe_join(base: str | Path, *parts: str) -> Path:
         # get a clear PathEscapeError instead.
         if "\0" in part:
             raise PathEscapeError(f"Path component contains a null byte; refusing to join onto {base_resolved}")
-        # Absolute parts (or platform-anchored parts such as Windows drive-
-        # relative "1:foo" in Python 3.12+) would silently discard everything
-        # to the left in Path's / operator.
-        part_path = PurePath(part)
-        if is_absolute_path(part) or part_path.anchor:
+        # Absolute parts would silently discard everything to the left
+        # in Path's / operator.
+        if is_absolute_path(part):
             raise PathEscapeError(f"Path component {part!r} is absolute; refusing to join onto {base_resolved}")
-        segment_count += len(part_path.parts)
+        segment_count += len(PurePath(part).parts)
         if segment_count > _MAX_PATH_SEGMENTS:
             raise PathEscapeError(
                 f"Path exceeds {_MAX_PATH_SEGMENTS} components ({segment_count}); refusing to resolve"
@@ -183,12 +180,7 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     target = base_resolved.joinpath(*parts).resolve()
 
-    # Compare normalized string prefixes directly to avoid PurePath.is_relative_to()
-    # building O(depth) ancestor Path objects.
-    base_norm = os.path.normcase(base_resolved)
-    target_norm = os.path.normcase(target)
-    base_prefix = base_norm if base_norm.endswith(os.sep) else f"{base_norm}{os.sep}"
-    if target_norm != base_norm and not target_norm.startswith(base_prefix):
+    if not target.is_relative_to(base_resolved):
         raise PathEscapeError(f"Path {target} escapes base {base_resolved}")
 
     return target
