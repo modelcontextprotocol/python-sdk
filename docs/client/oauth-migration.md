@@ -115,7 +115,7 @@ Some options are now in [`ServerSettings`](oauth-customising.md#settings-for-one
 * **Register your new redirect URI.** If you [registered your client by hand](oauth.md#a-pre-registered-client), or publish a [Client ID Metadata Document](oauth.md#a-client-id-metadata-document), add the new URI there. If you can't change the URI, see [A fixed redirect URI](oauth.md#a-fixed-redirect-uri).
 * **Pass your proxy and TLS settings.** OAuth requests now use a separate HTTP client. Configure it with `http_client_factory=lambda: httpx2.AsyncClient(...)`.
 * **Catch [`OAuthError`](oauth.md#handling-errors).** It replaces `OAuthFlowError`, and the `httpx2` exceptions that OAuth requests raised.
-* **Reconnect after [`SessionNotFoundError`](oauth.md#handling-errors).** With Dynamic Client Registration, signing in again now registers a new client, which can end an open 2025-era session.
+* **Reconnect after [`SessionNotFoundError`](oauth.md#handling-errors).** With Dynamic Client Registration, signing in again can now change your client ID, for example to add a scope. That can end an open 2025-era session.
 * **Check for `http://` URLs.** Except on a loopback address such as `localhost`, they need `allow_insecure_http=True` in `ServerSettings` or `ClientCredentialsAuth`. For an `http://` authorization server, also set `issuer`.
 * **Try signing in to each MCP server.** The SDK refuses an authorization server that [doesn't advertise PKCE](oauth-customising.md#servers-that-dont-advertise-pkce).
 

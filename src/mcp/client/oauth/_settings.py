@@ -166,6 +166,8 @@ class StepContext(AuthContext):
     """Why the previous attempt to replace `tokens` failed, if it did."""
     additional_scopes: Sequence[str] = ()
     """The `additional_scopes` passed to `UserAuth.start_authorization`."""
+    reusable_client: RegisteredClient | None = None
+    """The user's dynamically registered client, if `get_client` can return it instead of registering again."""
 
     def __post_init__(self) -> None:
         check_scopes(self.additional_scopes)

@@ -6,7 +6,7 @@ from typing import Self
 
 from mcp.client.oauth._challenge import Challenge, step_up_scopes
 from mcp.client.oauth._errors import AuthorizationRequiredError, OAuthError
-from mcp.client.oauth._models import RefreshFailure, StoredTokens, Tokens
+from mcp.client.oauth._models import Model, RefreshFailure, StoredTokens, Tokens
 from mcp.client.oauth._records import StoredValue, serialize
 
 # If the MCP server keeps rejecting new access tokens, the SDK renews them `_MAX_REJECTIONS` times. It then stops
@@ -25,11 +25,19 @@ _MAX_TOKENS_BYTES = 48_000
 _NON_BEARER_TOKEN_TYPES = ("dpop", "n_a", "pop")
 
 
+class RegistrationInputs(Model):
+    """The settings and authorization server that a dynamic client was registered for."""
+
+    redirect_uri: str | None  # Not in the digest, because `authorize_in_browser` needs its port.
+    digest: str  # Of the issuer, token endpoint, `client_name` and `registration_params`.
+
+
 class TokenState(StoredTokens, StoredValue):
     authorization_id: str = ""  # The same for all tokens that were refreshed from one authorization.
     authorization_times: tuple[float, ...] = ()
     token_params_digest: str = ""
     rejections: int = 0
+    registration_inputs: RegistrationInputs | None = None  # `None` if `tokens.client` must not be reused.
 
     @property
     def usable(self) -> bool:

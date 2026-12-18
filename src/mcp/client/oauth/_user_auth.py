@@ -27,6 +27,7 @@ from mcp.client.oauth._request_authorizer import Prompt, RequestAuthorizer
 from mcp.client.oauth._settings import ServerSettings, check_https
 from mcp.client.oauth._telemetry import log_fields, logger
 from mcp.client.oauth._token_manager import TokenManager
+from mcp.client.oauth._token_state import TokenState
 from mcp.client.oauth._urls import origin, parse_url
 from mcp.client.oauth._utils import check_id
 from mcp.client.streamable_http import MCP_SESSION_ID
@@ -201,9 +202,7 @@ class UserAuth(AsyncAuth):
         Raises:
             OAuthUnavailableError: The store is unavailable.
         """
-        with self._annotate_errors():
-            manager = await self._manager()
-            return (await manager.load()).tokens
+        return (await self._load()).tokens
 
     async def set_tokens(self, tokens: Tokens, *, overwrite: bool = True) -> bool:
         """Store tokens that you got elsewhere, and return whether they were stored.
@@ -264,6 +263,11 @@ class UserAuth(AsyncAuth):
         kind = request.extensions.get(MESSAGE_KIND_EXTENSION)
         in_background = kind == "background" or (request.method != "POST" and MCP_SESSION_ID in request.headers)
         return partial(self._handler, self) if self._handler and not in_background else None
+
+    async def _load(self) -> TokenState:
+        with self._annotate_errors():
+            manager = await self._manager()
+            return await manager.load()
 
     async def _manager(self) -> TokenManager:
         return self._config.manager(self._context, await self.get_settings())

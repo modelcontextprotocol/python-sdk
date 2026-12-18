@@ -1,7 +1,9 @@
 """How the SDK gets a client ID, and where it keeps the client's credentials."""
 
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Literal
 
+import anyio
 import httpx2
 import pytest
 from inline_snapshot import snapshot
@@ -11,6 +13,7 @@ from mcp.client.oauth import (
     AssertionProvider,
     AuthorizationRequiredError,
     AuthorizationServerMetadata,
+    Discovery,
     OAuthApp,
     OAuthError,
     OAuthSteps,
@@ -28,6 +31,7 @@ from tests.client.oauth._harness import (
     CLIENT,
     CLIENT_METADATA_URL,
     ISSUER,
+    ISSUER_METADATA_URL,
     OTHER_ISSUER,
     REDIRECT_URI,
     REGISTER_URL,
@@ -39,9 +43,12 @@ from tests.client.oauth._harness import (
     Network,
     Store,
     authorize,
+    call_server,
     error_from,
     sign,
+    step_up,
     user_auth,
+    visit,
 )
 
 pytestmark = pytest.mark.anyio
@@ -378,8 +385,169 @@ async def test_unfinished_authorizations_share_a_registration_for_10_minutes_or_
     assert await next_client_id(user_auth(store=store)) == "client-1"
 
 
-async def test_a_registration_is_not_reused_after_its_callback(auth: UserAuth) -> None:
-    """SDK-defined: the user may be authorizing again because the authorization server deleted the client."""
+async def test_a_user_keeps_their_client_id_each_time_that_they_authorize(
+    auth: UserAuth, store: Store, clock: MockClock
+) -> None:
+    """SDK-defined: this also holds in another process, and after a refresh."""
+    await authorize(auth)
+    clock.jump(3600)
+    await auth.refresh()
+
+    assert await next_client_id(user_auth(store=store)) == "client-1"
+
+
+async def test_the_sdk_registers_again_if_the_previous_authorization_did_not_finish(auth: UserAuth) -> None:
+    """SDK-defined: the authorization server may have deleted the client and shown the user an error page."""
+    assert await next_client_id(auth) == "client-1"
+
+    assert await next_client_id(auth) == "client-2"
+
+
+async def test_the_sdk_registers_again_if_a_refresh_shows_that_the_client_was_deleted(
+    auth_server: AuthorizationServer, clock: MockClock
+) -> None:
+    """SDK-defined: the refresh fails with `invalid_client`, so the user sees no error page."""
+    auth = user_auth(handler=authorize)
+    await auth.authorize()
+    auth_server.clients.clear()
+    clock.jump(3600)
+
+    assert await call_server(auth) == "access-2"
+
+
+@pytest.mark.parametrize(("days", "client_id"), [(8, "my-client"), (7, "client-1")])
+async def test_the_sdk_registers_again_if_the_client_secret_expires_within_a_week(
+    network: Network, auth_server: AuthorizationServer, days: int, client_id: str
+) -> None:
+    """SDK-defined: otherwise the user would soon have to authorize once more."""
+    auth_server.pre_register()
+    expires_at = START_TIME + days * 24 * 3600
+    response = {"client_id": "my-client", "client_secret": "my-secret", "client_secret_expires_at": expires_at}
+    network.respond(REGISTER_URL, 201, json=response, times=1)
+    auth = user_auth()
+    await authorize(auth)
+
+    assert await next_client_id(auth) == client_id
+
+
+@pytest.mark.parametrize(
+    ("registered", "scopes", "client_id"),
+    [
+        pytest.param("read write", ["read"], "my-client", id="scope_is_registered"),
+        pytest.param("read", ["read"], "client-1", id="scope_is_not_registered"),
+        pytest.param("read", ["read", "write"], "client-1", id="server_removed_the_scope_from_the_registration"),
+        pytest.param(None, ["read"], "my-client", id="server_does_not_register_scopes"),
+        pytest.param(None, [], "client-1", id="client_has_never_had_a_scope"),
+    ],
+)
+async def test_a_step_up_reuses_a_client_only_if_it_is_likely_to_get_the_new_scope(
+    network: Network, auth_server: AuthorizationServer, registered: str | None, scopes: list[str], client_id: str
+) -> None:
+    """SDK-defined: a server may limit a client to the `scope` of its registration (RFC 7591, section 2)."""
+    auth_server.pre_register()
+    response = {"client_id": "my-client", "client_secret": "my-secret", "scope": registered}
+    network.respond(REGISTER_URL, 201, json=response, times=1)
+    auth = user_auth(ServerSettings(scopes=scopes))
+    await authorize(auth)
+
+    request = await auth.start_authorization(step_up("write"), session_id="session")
+
+    assert httpx2.URL(request.url).params["client_id"] == client_id
+
+
+@pytest.mark.parametrize(
+    ("registered", "scope", "client_id"),
+    [(None, "write", "client-1"), (None, "read", "my-client"), ("read write", "write", "my-client")],
+)
+async def test_a_client_is_reused_only_once_for_a_scope_that_it_has_not_registered_or_been_granted(
+    network: Network, auth_server: AuthorizationServer, registered: str | None, scope: str, client_id: str
+) -> None:
+    """SDK-defined: if the server silently dropped the scope, the user could never get it with this client."""
+    auth_server.pre_register()
+    response = {"client_id": "my-client", "client_secret": "my-secret", "scope": registered}
+    network.respond(REGISTER_URL, 201, json=response, times=1)
+    auth = user_auth()
+    await authorize(auth)
+    first = await auth.start_authorization(session_id="session", additional_scopes=[scope])
+    await auth.finish_authorization(await visit(first.url), session_id="session")
+
+    second = await auth.start_authorization(session_id="session", additional_scopes=[scope])
+
+    assert [httpx2.URL(request.url).params["client_id"] for request in (first, second)] == ["my-client", client_id]
+
+
+async def test_a_client_is_still_reused_after_the_token_endpoint_was_unavailable(
+    auth: UserAuth, network: Network
+) -> None:
+    """SDK-defined: an outage doesn't show that the client was deleted."""
+    network.respond(TOKEN_URL, 503, times=1)
+    await error_from(auth.refresh())
+
+    assert await next_client_id(auth) == "client-1"
+
+
+async def test_a_client_is_still_reused_after_an_authorization_finishes_while_another_is_starting(
+    auth: UserAuth, network: Network
+) -> None:
+    """SDK-defined: the authorization that finished shows that the client works."""
+    discovery = network.hold(ISSUER_METADATA_URL)
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(next_client_id, auth)
+            await discovery.ready.wait()
+            await authorize(auth)
+            discovery.release.set()
+
+    assert await next_client_id(auth) == "client-1"
+
+
+async def test_a_registration_is_not_reused_once_the_server_supports_metadata_documents(
+    auth_server: AuthorizationServer,
+) -> None:
+    """Spec-recommended: a Client ID Metadata Document has priority over Dynamic Client Registration."""
+    auth = auth_with_document(ServerSettings())
+    await authorize(auth)
+
+    auth_server.metadata["client_id_metadata_document_supported"] = True
+    auth_server.metadata["token_endpoint_auth_methods_supported"] = ["none"]
+
+    assert await next_client_id(auth) == CLIENT_METADATA_URL
+
+
+async def test_an_override_can_replace_a_users_dynamically_registered_client(auth: UserAuth, store: Store) -> None:
+    """SDK-defined: `get_client` decides whether to use `ctx.reusable_client`."""
+
+    class Steps(OAuthSteps):
+        async def get_client(self, ctx: StepContext, discovery: Discovery, scopes: Sequence[str]) -> RegisteredClient:
+            assert ctx.reusable_client is not None and ctx.reusable_client.client_id == "client-1"
+            return CLIENT
+
+    assert await next_client_id(user_auth(store=store, steps=Steps())) == CLIENT.client_id
+
+
+async def test_a_pre_registered_client_is_not_reused_after_it_is_removed_from_the_settings(
+    store: Store, auth_server: AuthorizationServer
+) -> None:
+    """SDK-defined: the SDK no longer has its secret."""
+    await authorize(user_auth(ServerSettings(client=auth_server.pre_register()), store=store))
+
+    assert await next_client_id(user_auth(store=store)) == "client-1"
+
+
+async def test_a_registration_is_not_reused_after_the_application_is_renamed(auth: UserAuth, store: Store) -> None:
+    """SDK-defined: the authorization server would show the user the old name."""
+    app = OAuthApp("New name", store=store, redirect_uri=REDIRECT_URI)
+
+    assert await next_client_id(app.auth(SERVER_URL, user_id="alice")) == "client-2"
+
+
+async def test_a_registration_is_not_reused_with_a_different_token_endpoint(
+    auth: UserAuth, auth_server: AuthorizationServer
+) -> None:
+    """SDK-defined: the new endpoint would receive the client's secret."""
+    auth_server.metadata["token_endpoint"] = f"{ISSUER}/v2/token"
+
     assert await next_client_id(auth) == "client-2"
 
 
@@ -401,21 +569,24 @@ async def test_users_do_not_share_a_registration() -> None:
         (ServerSettings(client=CLIENT), "my-client"),
     ],
 )
+@pytest.mark.parametrize("first_use", [next_client_id, authorize], ids=["unfinished", "finished"])
 async def test_a_registration_is_not_reused_after_the_settings_change(
-    store: Store, changed: ServerSettings, client_id: str
+    store: Store, first_use: Callable[[UserAuth], Awaitable[object]], changed: ServerSettings, client_id: str
 ) -> None:
     """SDK-defined: the client was registered for the old settings."""
-    assert await next_client_id(auth_with_document(ServerSettings(), store=store)) == "client-1"
+    await first_use(auth_with_document(ServerSettings(), store=store))
 
     assert await next_client_id(auth_with_document(changed, store=store)) == client_id
 
 
+@pytest.mark.parametrize("first_use", [next_client_id, authorize], ids=["unfinished", "finished"])
 async def test_a_registration_is_not_reused_with_a_different_authorization_server(
-    network: Network, other_auth_server: AuthorizationServer
+    network: Network, other_auth_server: AuthorizationServer, first_use: Callable[[UserAuth], Awaitable[object]]
 ) -> None:
-    """Spec-mandated: the client must register again."""
+    """Spec-mandated: the client must register again, even if both servers list the same token endpoint."""
+    other_auth_server.metadata["token_endpoint"] = TOKEN_URL
     auth = user_auth()
-    await next_client_id(auth)
+    await first_use(auth)
 
     network.respond(
         RESOURCE_METADATA_URL,

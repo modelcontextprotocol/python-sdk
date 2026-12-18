@@ -13,8 +13,10 @@ from mcp_types import (
     CancelledNotificationParams,
     ElicitRequestParams,
     ElicitResult,
+    InputRequiredResult,
     JSONRPCRequest,
     RootsListChangedNotification,
+    TextContent,
     ToolListChangedNotification,
 )
 
@@ -42,6 +44,7 @@ from tests.client.oauth._harness import (
     call_server,
     echo_token,
     on_asyncio,
+    step_up,
     user_auth,
 )
 
@@ -411,14 +414,64 @@ async def test_a_rejected_initialized_notification_is_sent_again_after_a_prompt(
 
 
 @pytest.mark.parametrize("connect", ["legacy", "sse"], indirect=True)
-async def test_a_call_raises_session_not_found_if_the_session_belongs_to_the_previous_client_id(
-    connect: Connect, auth: UserAuth
+async def test_a_session_continues_after_the_tokens_are_revoked_and_the_user_authorizes_again(
+    connect: Connect, auth_server: AuthorizationServer
 ) -> None:
-    """SDK-defined: authorizing again registers a new client, so the application has to reconnect."""
+    """SDK-defined: the new access token has the client ID that the MCP server bound the session to."""
+    with anyio.fail_after(5):
+        async with connect(user_auth(handler=authorize)) as client:
+            await echo_token(client)
+            auth_server.access_tokens.clear()
+            auth_server.refresh_tokens.clear()
+
+            assert await echo_token(client) == "access-2"
+
+
+@pytest.mark.parametrize("connect", ["legacy", "sse"], indirect=True)
+async def test_a_session_continues_after_a_step_up_to_a_registered_scope(
+    connect: Connect, mcp_server: ResourceServer
+) -> None:
+    """SDK-defined: an application can register more scopes than it first requests."""
+    auth = user_auth(ServerSettings(registration_params={"scope": "read write"}), handler=authorize)
+
     with anyio.fail_after(5):
         async with connect(auth) as client:
             await echo_token(client)
-            await authorize(auth)
+            mcp_server.require_scope("write")
+
+            assert await echo_token(client) == "access-2"
+
+
+async def test_a_multi_round_trip_request_continues_after_the_user_authorizes_again_between_rounds(
+    auth_server: AuthorizationServer, mcp_server: ResourceServer
+) -> None:
+    """SDK-defined: the new access token has the client ID that the MCP server bound `requestState` to."""
+    request_state = "first round"
+
+    @mcp_server.mcp.tool()
+    async def two_rounds(ctx: Context) -> str | InputRequiredResult:
+        if ctx.request_state:
+            return ctx.request_state
+        auth_server.access_tokens.clear()
+        auth_server.refresh_tokens.clear()
+        return InputRequiredResult(request_state=request_state)
+
+    with anyio.fail_after(5):
+        async with Client(SERVER_URL, auth=user_auth(handler=authorize)) as client:
+            result = await client.call_tool("two_rounds")
+
+    assert result.content == [TextContent(text=request_state)]
+
+
+@pytest.mark.parametrize("connect", ["legacy", "sse"], indirect=True)
+async def test_a_call_raises_session_not_found_if_the_session_belongs_to_the_previous_client_id(
+    connect: Connect, auth: UserAuth
+) -> None:
+    """SDK-defined: a scope that wasn't registered needs a new client, so the application has to reconnect."""
+    with anyio.fail_after(5):
+        async with connect(auth) as client:
+            await echo_token(client)
+            await authorize(auth, step_up("write"))
             with pytest.raises(SessionNotFoundError):
                 await echo_token(client)
 
@@ -432,11 +485,10 @@ async def test_a_call_fails_if_the_response_that_its_tool_waits_for_is_not_accep
     connect: Connect, auth_server: AuthorizationServer, mcp_server: ResourceServer, user_consents: bool
 ) -> None:
     """SDK-defined: otherwise the call would hang, because the server keeps waiting for the response."""
-    auth_server.issues_refresh_tokens = False
 
     @mcp_server.mcp.tool()
     async def confirm(ctx: Context) -> None:
-        auth_server.access_tokens.clear()
+        mcp_server.require_scope("write")
         auth_server.user_consents = user_consents
         await ctx.session.elicit_form("Continue?", {"type": "object", "properties": {}})
 

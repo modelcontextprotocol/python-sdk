@@ -38,7 +38,7 @@ from mcp.client.oauth._settings import (
 from mcp.client.oauth._step_runner import StepRunner
 from mcp.client.oauth._stores import OAuthStore, StoreKey
 from mcp.client.oauth._telemetry import log_fields, logger
-from mcp.client.oauth._token_state import TokenState, storable
+from mcp.client.oauth._token_state import RegistrationInputs, TokenState, storable
 from mcp.client.oauth._urls import issuers_match, resource_matches
 from mcp.client.oauth._utils import digest, without_none
 
@@ -130,7 +130,9 @@ class TokenManager(ABC):
                         return renewed
                 await waiter.wait()
 
-    async def save_authorization(self, authorization_id: str, tokens: Tokens) -> None:
+    async def save_authorization(
+        self, authorization_id: str, tokens: Tokens, registration_inputs: RegistrationInputs | None
+    ) -> None:
         def change(old: TokenState | None) -> TokenState:
             if old and old.authorization_id == authorization_id:
                 return old
@@ -139,10 +141,21 @@ class TokenManager(ABC):
                     "tokens": tokens,
                     "authorization_id": authorization_id,
                     "authorization_times": (*(old or self._empty).recent_authorization_times, time.time()),
+                    "registration_inputs": registration_inputs,
                 }
             )
 
         await self._record.update_with_retries(change)
+
+    async def suspend_client_reuse(self, state: TokenState) -> None:
+        """Don't reuse the stored client again until `save_authorization` stores new tokens."""
+
+        def change(old: TokenState | None) -> TokenState | None:
+            if old and old.authorization_id == state.authorization_id:
+                return old.model_copy(update={"registration_inputs": None})
+            return old
+
+        await self._record.update(change)
 
     async def confirm_outage(self) -> None:
         """Clear a `refresh_keeps_failing` failure, once a code exchange has shown that the token endpoint is down."""

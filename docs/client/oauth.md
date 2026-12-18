@@ -80,7 +80,7 @@ To store tokens unencrypted, pass `encryption_key=None`. Anyone with a copy of t
 
 ## Getting a client ID
 
-An authorization server knows your application by its **client ID**. By default the SDK asks for a new one when the user signs in, with Dynamic Client Registration. That needs no setup, but not every authorization server allows it, so there are two other ways: publish a [Client ID Metadata Document](#a-client-id-metadata-document), or [register by hand](#a-pre-registered-client). For both, you need to know your redirect URI.
+An authorization server knows your application by its **client ID**. By default the SDK asks for one when the user first signs in, with Dynamic Client Registration. That needs no setup, but not every authorization server allows it, so there are two other ways: publish a [Client ID Metadata Document](#a-client-id-metadata-document), or [register by hand](#a-pre-registered-client). For both, you need to know your redirect URI.
 
 ### Redirect URIs
 
@@ -187,7 +187,7 @@ An `OAuthError` fails only the current request, so a connected `Client` stays op
 
 If authorization fails after the MCP server has accepted your request, you get a `ConnectionClosedError` or `RuntimeError` instead. The tool may already have run, so trying again could run it twice. A [multi-round-trip call](../handlers/multi-round-trip.md) can still raise `OAuthError` after its first round, because each round is a new request.
 
-With Dynamic Client Registration, signing in again gives you a new client ID. An MCP server on a 2025 protocol version may have tied your session to the old ID. If so, the request raises [`SessionNotFoundError`](../troubleshooting.md#sessionnotfounderror-session-not-found) and you have to reconnect.
+With Dynamic Client Registration, the SDK usually reuses the client ID when a user signs in again. It registers a new client if, for example, the MCP server requires a scope that the old client wasn't registered with, or the previous sign-in didn't finish. An MCP server on a 2025 protocol version may have tied your session to the old client ID. If so, the request raises [`SessionNotFoundError`](../troubleshooting.md#sessionnotfounderror-session-not-found) and you have to reconnect.
 
 ## What the MCP server chooses
 

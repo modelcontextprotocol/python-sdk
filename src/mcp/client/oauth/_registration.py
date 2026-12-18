@@ -50,7 +50,7 @@ async def register(ctx: StepContext, server: AuthorizationServerMetadata, scopes
         "client_secret": body.pop("client_secret", None),
         "client_secret_expires_at": body.pop("client_secret_expires_at", None) or None,  # 0 means never.
         "token_endpoint_auth_method": body.get("token_endpoint_auth_method", request["token_endpoint_auth_method"]),
-        "extra": {name: value for name, value in body.items() if name not in request},
+        "extra": {name: value for name, value in body.items() if name not in request or name == "scope"},
     }
     return _http.parse(RegisteredClient, fields)
 

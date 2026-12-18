@@ -24,6 +24,7 @@ from mcp.client.oauth._records import SAVE_TIMEOUT_SECONDS, LockWaiter, Record, 
 from mcp.client.oauth._settings import settings_digest
 from mcp.client.oauth._stores import OAuthStore, StoreKey
 from mcp.client.oauth._token_manager import TokenManager
+from mcp.client.oauth._token_state import RegistrationInputs
 from mcp.client.oauth._utils import digest
 
 # Keep the flow after its authorization request expires, so that the error for a late callback still has `data`.
@@ -42,6 +43,7 @@ class _Flow(StoredValue):
     data: dict[str, JsonValue]
     pending: PendingAuthorization | None  # `None` once the flow has finished.
     failure: _Failure | None = None
+    registration_inputs: RegistrationInputs | None = None
 
 
 async def start(
@@ -53,10 +55,11 @@ async def start(
     additional_scopes: Sequence[str],
     params: Mapping[str, str | None],
 ) -> AuthorizationRequest:
-    runner = manager.runner_for(await manager.load(), challenge, additional_scopes)
+    stored = await manager.load()
+    runner = manager.runner_for(stored, challenge, additional_scopes)
     discovery = await runner.discover()
     scopes = await runner.select_scopes(discovery)
-    client = await _registration_cache.get_client(manager, runner, discovery, scopes)
+    client, registration_inputs = await _registration_cache.get_client(manager, runner, stored, discovery, scopes)
     pending = await runner.start_authorization(discovery, client, scopes, params)
     flow = _Flow(
         context=manager.context,
@@ -64,6 +67,7 @@ async def start(
         settings_digest=settings_digest(manager.settings),
         data=dict(data),
         pending=pending,
+        registration_inputs=registration_inputs,
     )
     await _record(manager.store, pending.state).update(lambda _: flow)
     return AuthorizationRequest(url=pending.url, state=pending.state)
@@ -113,7 +117,7 @@ async def _exchange_once(manager: TokenManager, record: Record[_Flow], flow: _Fl
             except OAuthUnavailableError:
                 await manager.confirm_outage()
                 raise
-            await manager.save_authorization(authorization_id, tokens)
+            await manager.save_authorization(authorization_id, tokens, flow.registration_inputs)
         return True
 
     waiter = LockWaiter(work_seconds)

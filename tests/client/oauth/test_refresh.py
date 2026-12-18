@@ -399,7 +399,7 @@ async def test_a_user_who_authorizes_just_after_a_refresh_is_refused_is_not_prom
             self, key: StoreKey, expected: str | None, value: str | None, ttl: int | None
         ) -> bool:
             stored = await super().compare_and_set(key, expected, value, ttl)
-            if value and "invalid_grant" in value:
+            if value and expected and "invalid_grant" in value and "invalid_grant" not in expected:
                 await authorize(user_auth(store=self))
             return stored
 

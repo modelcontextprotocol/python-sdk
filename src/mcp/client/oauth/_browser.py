@@ -53,22 +53,35 @@ async def authorize_in_browser(
     """
     settings = await auth.get_settings()
     session_id = secrets.token_hex(16)
-    async with _listen(settings.redirect_uri or _DEFAULT_REDIRECT_URI) as (listener, redirect_uri):
+    port = await _registered_port(auth)
+    async with _listen(settings.redirect_uri or _DEFAULT_REDIRECT_URI, port) as (listener, redirect_uri):
         request = await auth.start_authorization(challenge, session_id=session_id, redirect_uri=redirect_uri)
         callback_url = await _receive_callback(listener, request, open_url, timeout)
     await auth.finish_authorization(callback_url, session_id=session_id)
 
 
+async def _registered_port(auth: UserAuth) -> int | None:
+    """Return the port of the registered redirect URI. The SDK reuses a client only with the same redirect URI."""
+    inputs = (await auth._load()).registration_inputs  # pyright: ignore[reportPrivateUsage]
+    return urlsplit(inputs.redirect_uri).port if inputs else None
+
+
 @asynccontextmanager
-async def _listen(redirect_uri: str) -> AsyncGenerator[tuple[MultiListener[SocketStream], str]]:
+async def _listen(
+    redirect_uri: str, preferred_port: int | None
+) -> AsyncGenerator[tuple[MultiListener[SocketStream], str]]:
     """Yield a listener, and `redirect_uri` with the listener's port."""
     url = urlsplit(redirect_uri)
     if url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1", "localhost") or url.port is None:
         raise OAuthError("authorize_in_browser needs a loopback redirect_uri with a port", reason="invalid_settings")
     # With port 0, each address of `localhost` could get a different port.
     host = "127.0.0.1" if (url.hostname, url.port) == ("localhost", 0) else url.hostname
+    listener = None
+    if url.port == 0 and preferred_port:
+        with suppress(OSError):
+            listener = await anyio.create_tcp_listener(local_host=host, local_port=preferred_port)
     try:
-        listener = await anyio.create_tcp_listener(local_host=host, local_port=url.port)
+        listener = listener or await anyio.create_tcp_listener(local_host=host, local_port=url.port)
     except OSError as exc:
         raise OAuthError(f"Could not listen for the callback on {url.netloc}", reason="port_unavailable") from exc
     async with listener:

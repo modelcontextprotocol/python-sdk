@@ -101,7 +101,7 @@ class RegisteredClient(Model):
     kind: Literal["pre_registered", "metadata_document", "dynamic"] = "pre_registered"
     """How the client got its ID."""
     extra: dict[str, Any] = Field(default={}, repr=False)
-    """Other fields that the authorization server added to its registration response."""
+    """The registration response's `scope`, and any fields that the authorization server added."""
 
 
 class AuthorizationRequest(Model):

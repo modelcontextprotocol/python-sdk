@@ -11,7 +11,8 @@ import anyio
 import anyio.to_thread
 import httpx2
 import pytest
-from anyio.abc import SocketListener, SocketStream
+from anyio.abc import SocketAttribute, SocketListener, SocketStream
+from anyio.streams.stapled import MultiListener
 from inline_snapshot import snapshot
 
 from mcp.client.oauth import (
@@ -19,6 +20,7 @@ from mcp.client.oauth import (
     Challenge,
     OAuthApp,
     OAuthError,
+    ServerSettings,
     UserAuth,
     authorize_in_browser,
     issuer_hash,
@@ -29,10 +31,12 @@ from tests.client.oauth._harness import (
     SERVER_URL,
     Network,
     Store,
+    authorize,
     call_server,
     get_authorization_url,
     on_asyncio,
     open_url,
+    user_auth,
     visit,
 )
 
@@ -43,6 +47,10 @@ START_URL = re.compile(r"http://127\.0\.0\.1:\d+/[0-9a-f]{32}")
 
 def local_auth(redirect_uri: str | None = None) -> UserAuth:
     return OAuthApp("Test app", store=Store(), redirect_uri=redirect_uri).auth(SERVER_URL, user_id="alice")
+
+
+def auth_on_port(port: int, store: Store) -> UserAuth:
+    return user_auth(ServerSettings(redirect_uri=f"http://127.0.0.1:{port}/{{issuer_hash}}/callback"), store=store)
 
 
 async def connect_to_listener(start_url: str) -> SocketStream:
@@ -126,6 +134,52 @@ async def test_the_redirect_uri_gets_a_free_port(network: Network, configured: s
     [request] = network.sent(AUTHORIZE_URL)
     assert httpx2.URL(request.query["redirect_uri"]).copy_with(port=None) == without_port
     assert await call_server(auth) == "access-1"
+
+
+async def test_a_later_flow_listens_on_the_registered_port_and_keeps_its_client_id(
+    monkeypatch: pytest.MonkeyPatch, store: Store, network: Network
+) -> None:
+    """SDK-defined: the SDK reuses a client only with the same redirect URI."""
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")  # Keeps other processes from taking the port.
+    port = listener.extra(SocketAttribute.local_port)
+    await authorize(auth_on_port(port, store))
+    auth = OAuthApp("Test app", store=store).auth(SERVER_URL, user_id="alice")
+
+    async def create_tcp_listener(*, local_host: str, local_port: int) -> MultiListener[SocketStream]:
+        assert local_port == port
+        return listener
+
+    monkeypatch.setattr(anyio, "create_tcp_listener", create_tcp_listener)
+
+    with anyio.fail_after(5):
+        await authorize_in_browser(auth, open_url=open_url)
+
+    assert [request.query["client_id"] for request in network.sent(AUTHORIZE_URL)] == ["client-1", "client-1"]
+
+
+@pytest.mark.parametrize(("configured_port", "expected_ports"), [(0, [8000, 0]), (9000, [9000])])
+async def test_a_later_flow_changes_port_if_the_registered_port_is_in_use_or_another_is_configured(
+    monkeypatch: pytest.MonkeyPatch, store: Store, configured_port: int, expected_ports: list[int]
+) -> None:
+    """SDK-defined: the SDK registers a new client for the new redirect URI."""
+    await authorize(auth_on_port(8000, store))
+    auth = auth_on_port(configured_port, store)
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")
+    ports: list[int] = []
+
+    async def create_tcp_listener(*, local_host: str, local_port: int) -> MultiListener[SocketStream]:
+        ports.append(local_port)
+        if local_port == 8000:
+            raise OSError("Address already in use")
+        return listener
+
+    monkeypatch.setattr(anyio, "create_tcp_listener", create_tcp_listener)
+
+    with anyio.fail_after(5):
+        await authorize_in_browser(auth, open_url=open_url)
+
+    assert ports == expected_ports
+    assert await call_server(auth) == "access-2"
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "[::1]", "localhost"])
