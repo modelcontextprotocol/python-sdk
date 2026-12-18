@@ -83,15 +83,15 @@ All three raise `ValueError` if the response is malformed or the server doesn't 
 
 Write the `read_skill` tool with the extension's `read_file` method:
 
-```python title="skill_reader.py" hl_lines="15"
+```python title="skill_reader.py" hl_lines="19"
 --8<-- "docs_src/skills/tutorial002_client.py"
 ```
 
-Inside the `async with` block in `client.py`, create `SkillReader(client, result.skills)` and give its `read_skill` method to your model as a tool. When a customer asks for a refund, the model calls `read_skill` for the instructions, then again for `references/policy.md`.
+Inside the `async with` block in `client.py`, create `SkillReader(client)` and give its `read_skill` method to your model as a tool. When a customer asks for a refund, the model calls `read_skill` for the instructions, then again for `references/policy.md`.
 
 `read_file` **verifies** each file before returning it. It checks that the entry lists the file, and compares the file's size and digest with the entry. For `SKILL.md`, it compares the frontmatter too. If a check fails, you get a `SkillVerificationError`.
 
-If you get that error for a correct path, the skill probably changed after you fetched its entry. Call `get_skill` for the new entry. If the user had approved the skill, ask them to approve it again.
+A skill can change on the server, so `read_skill` fetches the current entry each time the model reads `SKILL.md`, and checks the other files against that entry. If your users approve skills, ask them again when `skill.resources` changes.
 
 * `file.content` has the raw bytes, for files such as images.
 * A skill whose `resources` is `"dynamic"` has no digests, so `read_file` raises `SkillVerificationError` unless you pass `allow_dynamic=True`.

@@ -1,12 +1,7 @@
 # skills
 
-SEP-2640 skills: a server exposes a `skill://index.json` directory resource and
-`@skill` / `@skillDir` registrations that a host can read to bootstrap
-agent-level instructions. The story will list skills and read one.
-
-**Status: not yet implemented** ([#2896](https://github.com/modelcontextprotocol/python-sdk/issues/2896)).
-The `extensions` capability map is not yet surfaced on `MCPServer`, so a server
-cannot advertise the skills extension.
+The SDK supports the Skills extension (SEP-2640), but this story is not written yet.
+See the [Skills page](../../../docs/advanced/skills.md) for examples.
 
 ## Spec
 

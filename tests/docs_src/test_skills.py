@@ -8,8 +8,10 @@ from mcp_types import INVALID_PARAMS, TextResourceContents
 
 from docs_src.skills import tutorial001, tutorial001_client, tutorial002, tutorial002_client, tutorial003, tutorial004
 from mcp import Client
-from mcp.extensions.skills.client import ClientSkills
-from mcp.server import MCPServer, Server
+from mcp.extensions.skills.catalog import SkillCatalog
+from mcp.extensions.skills.client import ClientSkills, SkillVerificationError
+from mcp.extensions.skills.server import Skills
+from mcp.server import MCPServer, Server, ServerRequestContext
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
@@ -36,19 +38,39 @@ async def test_the_refunds_skill_mentions_the_servers_tools() -> None:
     """tutorial001 and tutorial002_client: `read_skill` returns instructions for the tools that the server has."""
     async with Client(tutorial001.mcp, extensions=[ClientSkills()]) as client:
         [skill] = (await client.extension(ClientSkills).list_skills()).skills
-        instructions = await tutorial002_client.SkillReader(client, [skill]).read_skill(skill.uri)
+        instructions = await tutorial002_client.SkillReader(client).read_skill(skill.uri)
         tools = (await client.list_tools()).tools
     assert [tool.name for tool in tools if tool.name in instructions] == ["get_order", "request_refund"]
 
 
-async def test_read_skill_fetches_an_entry_that_it_was_not_given() -> None:
-    """tutorial002_client: the model can read a supporting file of a skill that wasn't listed."""
+async def test_read_skill_fetches_an_entry_that_it_does_not_have() -> None:
+    """tutorial002_client: the model can read a supporting file without reading `SKILL.md` first."""
     async with Client(tutorial001.mcp, extensions=[ClientSkills()]) as client:
-        reader = tutorial002_client.SkillReader(client, [])
+        reader = tutorial002_client.SkillReader(client)
         policy = await reader.read_skill("skill://refunds/SKILL.md", "references/policy.md")
     assert policy.splitlines() == snapshot(
         ["From the Bookshop MCP server:", "", "Books can be returned within 30 days of delivery."]
     )
+
+
+async def test_read_skill_picks_up_a_changed_skill_when_skill_md_is_read_again() -> None:
+    """tutorial002_client: a changed file fails verification until the model reads `SKILL.md` again."""
+    uri = "skill://refunds/SKILL.md"
+    files = {"refunds/SKILL.md": "---\nname: refunds\ndescription: Refunds.\n---\n", "refunds/policy.md": "30 days"}
+
+    async def get_catalog(ctx: ServerRequestContext) -> SkillCatalog:
+        return SkillCatalog(files)
+
+    server = MCPServer("Bookshop", extensions=[Skills(get_catalog=get_catalog)])
+    async with Client(server, extensions=[ClientSkills()]) as client:
+        reader = tutorial002_client.SkillReader(client)
+        await reader.read_skill(uri)
+        files["refunds/policy.md"] = "60 days"
+        with pytest.raises(SkillVerificationError):
+            await reader.read_skill(uri, "policy.md")
+        await reader.read_skill(uri)
+        policy = await reader.read_skill(uri, "policy.md")
+    assert policy.endswith(files["refunds/policy.md"])
 
 
 async def test_a_generated_skill_serves_the_current_schema() -> None:

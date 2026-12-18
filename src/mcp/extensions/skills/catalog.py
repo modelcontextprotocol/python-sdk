@@ -176,7 +176,11 @@ def _build_skill(folder: PurePosixPath, files: _Files) -> Skill:
     frontmatter = parse_frontmatter(files[folder / "SKILL.md"])
     if frontmatter.get("name") != folder.name:
         raise ValueError(f"name must be {folder.name!r}, to match its directory")
-    # `Skill` doesn't validate `metadata` or `compatibility`, but some hosts reject the listing if either is invalid.
+    # `Skill` doesn't validate the optional fields, but some hosts reject the whole listing if one is invalid.
+    if not isinstance(frontmatter.get("license", ""), str):
+        raise ValueError("license must be a string")
+    if not isinstance(frontmatter.get("allowed-tools", ""), str):
+        raise ValueError("allowed-tools must be a space-separated string, like 'Read Grep'")
     metadata = frontmatter.get("metadata", {})
     if not isinstance(metadata, dict) or not all(isinstance(value, str) for value in metadata.values()):
         raise ValueError("metadata must map names to strings; put numbers and booleans in quotes")
