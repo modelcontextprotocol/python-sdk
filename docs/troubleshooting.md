@@ -224,7 +224,7 @@ mcp.shared.exceptions.MCPError: Server returned an error response
 The words the server actually sent, `421` and `Invalid Host header`, never reach you: the 421 body has no `Content-Type: application/json`, so the client cannot parse it. They are in the **server's log**, which is where to look next:
 
 ```text
-WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
+WARNING mcp.server.transport_security: Invalid Host header: 'mcp.example.com'
 ```
 
 The fix is `transport_security=`. Allowlist the hostname you actually serve:

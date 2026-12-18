@@ -285,7 +285,7 @@ async def test_the_default_streamable_http_app_answers_a_real_hostname_with_421(
         # No `Content-Type: application/json`, which is exactly why the python client cannot show the body.
         assert response.headers.get("content-type") is None
         # What the server operator finds by grepping the server log.
-        assert "Invalid Host header: mcp.example.com" in caplog.messages
+        assert "Invalid Host header: 'mcp.example.com'" in caplog.messages
         # What the python `Client` raises instead: the generic stand-in, wrapped by the task group.
         async with httpx2.AsyncClient(transport=transport) as http_client:
             client = Client(streamable_http_client("http://mcp.example.com/mcp", http_client=http_client))

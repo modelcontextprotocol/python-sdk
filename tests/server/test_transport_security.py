@@ -218,5 +218,20 @@ async def test_rejected_host_and_origin_headers_are_truncated_when_logged(caplog
 
     assert host_response is not None and host_response.status_code == 421
     assert origin_response is not None and origin_response.status_code == 403
-    assert f"Invalid Host header: {long_host[:256]}" in caplog.messages
-    assert f"Invalid Origin header: {long_origin[:256]}" in caplog.messages
+    assert f"Invalid Host header: {long_host[:256]!r}" in caplog.messages
+    assert f"Invalid Origin header: {long_origin[:256]!r}" in caplog.messages
+
+
+@pytest.mark.anyio
+async def test_rejected_host_and_origin_headers_escape_control_characters_in_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """SDK-defined: control characters in rejected `Host`/`Origin` headers are escaped when logged."""
+    middleware = TransportSecurityMiddleware(SETTINGS)
+
+    with caplog.at_level(logging.WARNING, logger="mcp.server.transport_security"):
+        await middleware.validate_request(_request("evil\r\nFAKE: entry", None))
+        await middleware.validate_request(_request("good.example", "http://evil\x1b[31m"))
+
+    assert "Invalid Host header: 'evil\\r\\nFAKE: entry'" in caplog.messages
+    assert "Invalid Origin header: 'http://evil\\x1b[31m'" in caplog.messages
