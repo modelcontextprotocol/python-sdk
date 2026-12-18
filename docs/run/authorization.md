@@ -4,7 +4,7 @@ Over Streamable HTTP your MCP server is an ordinary web service, and you protect
 
 In OAuth terms, your server is a **resource server**. It never signs anyone in and it never issues a token. It does one thing: look at the `Authorization` header on each request and decide whether the token in it is good.
 
-This page is the server side. A client that discovers your authorization server and fetches the token is **[OAuth clients](../client/oauth-clients.md)**.
+This page is the server side. A client that discovers your authorization server and fetches the token is **[OAuth](../client/oauth.md)**.
 
 ## The three parties
 
@@ -157,4 +157,4 @@ An authorization server can also accept an enterprise identity provider's signed
 * `get_access_token()` in any handler is who's calling.
 * Authorization is an HTTP concern. `stdio` and the in-memory test client never see it.
 
-The client half (discovering your authorization server and fetching the token for you) is **[OAuth clients](../client/oauth-clients.md)**. And a client that *asserts* an identity instead of asking a user for one is **[Identity assertion](../client/identity-assertion.md)**.
+The client half (discovering your authorization server and fetching the token for you) is **[OAuth](../client/oauth.md)**. And a client that *asserts* an identity instead of asking a user for one is **[Identity assertion](../client/identity-assertion.md)**.

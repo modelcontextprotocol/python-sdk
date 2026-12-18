@@ -13,6 +13,8 @@ from opentelemetry.trace import SpanKind, StatusCode, get_current_span, get_trac
 from opentelemetry.trace.span import Span
 from pydantic import BaseModel
 
+from mcp.shared._per_request_error import PerRequestError
+
 _tracer = get_tracer("mcp-python-sdk")
 
 
@@ -61,10 +63,13 @@ def send_span(method: str, params: Mapping[str, Any]) -> Generator[SendSpan]:
     """Create the span of an outgoing request, and record the response when the span ends."""
     target = params.get("name")
     name = f"MCP send {method}{f' {target}' if isinstance(target, str) else ''}"
+    error: PerRequestError | None = None
     with otel_span(name, kind=SpanKind.CLIENT, attributes={"mcp.method.name": method}) as span:
         sent = SendSpan(span)
         try:
             yield sent
+        except PerRequestError as exc:  # The span would record its cause, which may contain a secret.
+            error = exc
         finally:
             if isinstance(sent.response, ErrorData):
                 code = str(sent.response.code)
@@ -72,6 +77,8 @@ def send_span(method: str, params: Mapping[str, Any]) -> Generator[SendSpan]:
                 span.set_status(StatusCode.ERROR, sent.response.message)
             else:
                 record_result(span, method, sent.response)
+    if error is not None:
+        raise error
 
 
 def record_result(span: Span, method: str, result: BaseModel | dict[str, Any] | None) -> None:

@@ -30,7 +30,7 @@ That serves it at `http://localhost:8000/mcp`. The client is its own program. Sa
 
 `Client` takes one positional argument and resolves the transport from its type:
 
-* A URL string (`Client("http://localhost:8000/mcp")`): Streamable HTTP, the transport you deploy behind.
+* A URL string (`Client("http://localhost:8000/mcp")`): Streamable HTTP, the transport you deploy behind. If the server needs a token, add `auth=` (see **[OAuth](oauth.md)**).
 * A `StdioServerParameters`: the command to launch as a local **subprocess**, spoken to over its stdin and stdout.
 * A **transport**: anything you can `async with ... as (read, write)`, such as `streamable_http_client(url, http_client=...)` around your own HTTP client.
 * An `MCPServer` (or low-level `Server`) instance: connected **in-process**, with no subprocess and no port. That one is for tests, and **[Testing](../get-started/testing.md)** builds on it.

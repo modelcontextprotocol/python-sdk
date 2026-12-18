@@ -65,7 +65,7 @@ class RevocationHandler:
             self.provider.load_access_token,
             partial(self.provider.load_refresh_token, client),
         ]
-        if revocation_request.token_type_hint == "refresh_token":  # pragma: no cover
+        if revocation_request.token_type_hint == "refresh_token":
             loaders = reversed(loaders)
 
         token: None | AccessToken | RefreshToken = None

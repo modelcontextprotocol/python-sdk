@@ -20,7 +20,7 @@ The errors this page quotes are real: the SDK's own test suite reproduces every 
 
 This is not an MCP error. It is anyio noise, and your real error is the **last line** of the paste.
 
-`Client.__aenter__` starts a task group. anyio wraps anything that leaves a task group in an `ExceptionGroup`, so *every* exception that escapes an `async with Client(...)` block, whatever it is, arrives inside one:
+`Client.__aenter__` starts a task group. anyio wraps anything that leaves a task group in an `ExceptionGroup`, so *every* exception that escapes an `async with Client(...)` block, other than an [`OAuthError`](client/oauth.md#handling-errors), arrives inside one:
 
 ```python
 async def main() -> None:

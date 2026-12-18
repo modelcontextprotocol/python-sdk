@@ -61,6 +61,9 @@ def _origin(url: str) -> tuple[str, str, int | None]:
 class IdentityAssertionOAuthProvider(RedirectAwareAuth):
     """`httpx2.Auth` for the SEP-990 ID-JAG flow (RFC 7523 jwt-bearer grant) against a configured AS.
 
+    Deprecated: use `OAuthApp` and `jwt_bearer` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+
     The authorization server `issuer` is fixed at construction; metadata is fetched from its
     RFC 8414 well-known and the ID-JAG and client secret are sent only to that issuer's token
     endpoint. The resource server is never consulted for AS selection. The ID-JAG is fetched lazily
