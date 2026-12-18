@@ -42,6 +42,7 @@ from mcp_types import (
 )
 from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 from pydantic import Field
+from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from trio.testing import MockClock
 
@@ -1634,3 +1635,39 @@ async def test_json_cancel_on_disconnect_still_answers_with_a_single_json_body()
 
     assert response.headers["content-type"] == "application/json"
     assert response.json()["result"]["structuredContent"] == {"result": query}
+
+
+async def test_handle_modern_request_does_not_look_up_arbitrary_peer_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: serving a modern POST looks up only the HTTP and MCP routing headers it reads, never
+    arbitrary peer-chosen header names."""
+    looked_up: list[str] = []
+    original_getitem = Headers.__getitem__
+
+    def recording_getitem(self: Headers, key: str) -> str:
+        looked_up.append(key.lower())
+        return original_getitem(self, key)
+
+    monkeypatch.setattr(Headers, "__getitem__", recording_getitem)
+
+    server = MCPServer("test")
+
+    @server.tool()
+    def ping() -> str:
+        return "pong"
+
+    app = server.streamable_http_app(json_response=True)
+    headers = (
+        _TOOL_CALL_HEADERS
+        | {MCP_PROTOCOL_VERSION_HEADER: LATEST_MODERN_VERSION, "mcp-name": "ping"}
+        | {f"x-peer-{i}": "v" for i in range(10)}
+    )
+    body = _tool_call_body({})
+    body["params"]["name"] = "ping"
+
+    with anyio.fail_after(5):
+        async with server.session_manager.run(), httpx2.AsyncClient(transport=StreamingASGITransport(app)) as http:
+            response = await http.post(f"{BASE_URL}/mcp", json=body, headers=headers)
+
+    assert response.status_code == 200
+    assert {MCP_PROTOCOL_VERSION_HEADER.lower(), "mcp-method", "mcp-name"} <= set(looked_up)
+    assert not any(name.startswith("x-peer-") for name in looked_up)
