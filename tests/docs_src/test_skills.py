@@ -66,8 +66,9 @@ async def test_read_skill_picks_up_a_changed_skill_when_skill_md_is_read_again()
         reader = tutorial002_client.SkillReader(client)
         await reader.read_skill(uri)
         files["refunds/policy.md"] = "60 days"
-        with pytest.raises(SkillVerificationError):
+        with pytest.raises(SkillVerificationError) as stale:
             await reader.read_skill(uri, "policy.md")
+        assert str(stale.value) == snapshot("'skill://refunds/policy.md' does not match the digest in its entry")
         await reader.read_skill(uri)
         policy = await reader.read_skill(uri, "policy.md")
     assert policy.endswith(files["refunds/policy.md"])
