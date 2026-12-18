@@ -16,11 +16,13 @@ The canonical safe pattern::
 """
 
 import os
-import stat
 import string
 from pathlib import Path, PurePath
 
 __all__ = ["PathEscapeError", "contains_path_traversal", "is_absolute_path", "safe_join"]
+
+# Cap component depth before Path.resolve(), whose realpath() walk is O(depth^2).
+_MAX_PATH_SEGMENTS = 512
 
 
 class PathEscapeError(ValueError):
@@ -146,7 +148,8 @@ def safe_join(base: str | Path, *parts: str) -> Path:
     Args:
         base: The sandbox root. May be relative; it will be resolved.
         parts: Path components to join. Each is checked for null bytes
-            and absolute form before joining.
+            and absolute form before joining, and the joined path may
+            contain at most 512 components.
 
     Returns:
         The resolved path, verified to be within ``base`` at resolution
@@ -154,11 +157,12 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     Raises:
         PathEscapeError: If any part contains a null byte, any part is
-            absolute, or the resolved path is not contained within the
-            resolved base.
+            absolute, the joined path exceeds 512 components, or the
+            resolved path is not contained within the resolved base.
     """
     base_resolved = Path(base).resolve()
 
+    segment_count = 0
     for part in parts:
         # Null bytes pass through Path construction but fail at the
         # syscall boundary with a cryptic error. Reject here so callers
@@ -168,57 +172,16 @@ def safe_join(base: str | Path, *parts: str) -> Path:
         # Absolute parts (or platform-anchored parts such as Windows drive-
         # relative "1:foo" in Python 3.12+) would silently discard everything
         # to the left in Path's / operator.
-        if is_absolute_path(part) or PurePath(part).anchor:
+        part_path = PurePath(part)
+        if is_absolute_path(part) or part_path.anchor:
             raise PathEscapeError(f"Path component {part!r} is absolute; refusing to join onto {base_resolved}")
+        segment_count += len(part_path.parts)
+        if segment_count > _MAX_PATH_SEGMENTS:
+            raise PathEscapeError(
+                f"Path exceeds {_MAX_PATH_SEGMENTS} components ({segment_count}); refusing to resolve"
+            )
 
-    # Walk segments linearly: resolve symlinks and junctions via Path.resolve(),
-    # keep plain existing entries without re-walking their prefix, and stop
-    # calling lstat once an entry does not exist so deep non-existent tails
-    # avoid realpath's O(depth^2) prefix loop.
-    current = base_resolved
-    missing: list[str] = []
-    resolved_cache: dict[tuple[Path, str], Path | None] = {}
-
-    for segment in PurePath(*parts).parts:
-        if segment == "..":
-            if missing:
-                missing.pop()
-            else:
-                current = current.parent
-            continue
-        if missing:
-            missing.append(segment)
-            continue
-
-        key = (current, segment)
-        if key in resolved_cache:
-            resolved = resolved_cache[key]
-        else:
-            current_str = str(current)
-            sep = "" if current_str.endswith(os.sep) else os.sep
-            candidate = Path(f"{current_str}{sep}{segment}")
-            try:
-                st = os.lstat(candidate)
-            except OSError:
-                resolved = None
-            else:
-                is_link = stat.S_ISLNK(st.st_mode) or bool(
-                    getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-                )
-                resolved = candidate.resolve() if is_link else candidate
-            resolved_cache[key] = resolved
-
-        if resolved is None:
-            missing.append(segment)
-        else:
-            current = resolved
-
-    if missing:
-        current_str = str(current)
-        sep = "" if current_str.endswith(os.sep) else os.sep
-        target = Path(f"{current_str}{sep}{os.sep.join(missing)}")
-    else:
-        target = current
+    target = base_resolved.joinpath(*parts).resolve()
 
     # Compare normalized string prefixes directly to avoid PurePath.is_relative_to()
     # building O(depth) ancestor Path objects.
