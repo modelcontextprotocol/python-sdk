@@ -44,8 +44,9 @@ _ENV = {k: v for k, v in os.environ.items() if k not in _PROXY_VARS}
         ("stories.tools.client",),
         ("stories.tools.client", "--http"),
         ("stories.bearer_auth.client", "--http"),
+        ("stories.file_transfer.client", "--http"),
     ],
-    ids=["tools-stdio", "tools-http", "bearer_auth-http"],
+    ids=["tools-stdio", "tools-http", "bearer_auth-http", "file_transfer-http"],
 )
 async def test_story_main_runs_end_to_end(argv: tuple[str, ...]) -> None:  # pragma: lax no cover
     """``python -m <story>.client [--http]`` (the README command) exits 0 over a real subprocess."""
