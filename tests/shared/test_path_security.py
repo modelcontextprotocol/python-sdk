@@ -178,7 +178,10 @@ def test_safe_join_rejects_sibling_prefix_directory(tmp_path: Path):
     assert str(exc_info.value) == f"Path {sibling.resolve() / 'secret.txt'} escapes base {sandbox.resolve()}"
 
 
-def test_safe_join_root_base(tmp_path: Path):
-    """Root bases ending with a path separator accept children without double separators."""
+def test_safe_join_accepts_child_of_filesystem_root_base(tmp_path: Path):
+    """Joining a relative path onto a filesystem root base stays contained."""
     root = Path(tmp_path.anchor)
-    assert safe_join(root, "nonexistent_mcp_test_dir", "file.txt") == root / "nonexistent_mcp_test_dir" / "file.txt"
+    assert (
+        safe_join(root, "nonexistent_mcp_test_dir", "file.txt")
+        == root.resolve() / "nonexistent_mcp_test_dir" / "file.txt"
+    )

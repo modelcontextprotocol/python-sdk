@@ -15,7 +15,6 @@ The canonical safe pattern::
         return safe_join("/data/docs", path).read_text(encoding="utf-8")
 """
 
-import os
 import string
 from pathlib import Path
 
@@ -171,12 +170,11 @@ def safe_join(base: str | Path, *parts: str) -> Path:
 
     target = base_resolved.joinpath(*parts).resolve()
 
-    # Check containment via normalized string prefixes to avoid
-    # PurePath.is_relative_to() building O(depth) ancestor Path objects.
-    base_norm = os.path.normcase(base_resolved)
-    target_norm = os.path.normcase(target)
-    base_prefix = base_norm if base_norm.endswith(os.sep) else f"{base_norm}{os.sep}"
-    if target_norm != base_norm and not target_norm.startswith(base_prefix):
+    # Index the single ancestor at base_resolved's depth instead of calling
+    # is_relative_to(), which builds every ancestor Path in O(depth^2) on 3.12+.
+    depth = len(target.parents) - len(base_resolved.parents)
+    ancestor = target.parents[depth - 1] if depth > 0 else target
+    if ancestor != base_resolved:
         raise PathEscapeError(f"Path {target} escapes base {base_resolved}")
 
     return target
