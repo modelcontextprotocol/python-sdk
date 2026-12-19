@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any, Generic, Literal, TypeVar
-from weakref import WeakKeyDictionary
 
 from mcp_types import RequestId
 
@@ -12,14 +12,29 @@ from mcp_types._v2025_11_25 import PrimitiveSchemaDefinition
 from mcp_types._wire_base import enable_collection_fail_fast
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
-from pydantic_core import SchemaValidator, core_schema
+from pydantic_core import CoreSchema, SchemaValidator, core_schema
 from typing_extensions import TypeAliasType
 
 from mcp.server.session import ServerSession
 
 ElicitSchemaModelT = TypeVar("ElicitSchemaModelT", bound=BaseModel)
 _PRIMITIVE_SCHEMA_ADAPTER = TypeAdapter[PrimitiveSchemaDefinition](PrimitiveSchemaDefinition)
-_ELICIT_VALIDATORS: WeakKeyDictionary[type[BaseModel], SchemaValidator] = WeakKeyDictionary()
+
+
+@lru_cache(maxsize=256)
+def _elicitation_field_validator(schema: type[BaseModel]) -> SchemaValidator | None:
+    """Build a bounded-cache fail-fast field validator for a caller-supplied elicitation schema."""
+    core: Any = enable_collection_fail_fast(schema.__pydantic_core_schema__)
+    definitions: list[CoreSchema] | None = None
+    if core["type"] == "definitions":
+        definitions = core["definitions"]
+        core = core["schema"]
+    if core["type"] == "model":
+        field_schema: CoreSchema = core["schema"]
+        if definitions is not None:
+            field_schema = core_schema.definitions_schema(field_schema, definitions)
+        return SchemaValidator(field_schema)
+    return None
 
 
 class AcceptedElicitation(BaseModel, Generic[ElicitSchemaModelT]):
@@ -176,12 +191,10 @@ async def elicit_with_validation(
     if result.action == "accept":
         if result.content is None:
             raise ValueError("Received an accepted elicitation with no content")
-        validator = _ELICIT_VALIDATORS.get(schema)
-        if validator is None:
-            validator = SchemaValidator(enable_collection_fail_fast(schema.__pydantic_core_schema__))
-            _ELICIT_VALIDATORS[schema] = validator
         try:
-            validated_data = validator.validate_python(result.content)
+            if (field_validator := _elicitation_field_validator(schema)) is not None:
+                field_validator.validate_python(result.content)
+            validated_data = schema.model_validate(result.content)
         except ValidationError as e:
             raise ValueError(
                 "Received an accepted elicitation whose content does not match the requested schema"

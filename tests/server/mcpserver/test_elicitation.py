@@ -7,7 +7,7 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import ElicitRequestParams, ElicitResult, TextContent
-from pydantic import BaseModel, Field, JsonValue, ValidationError
+from pydantic import BaseModel, Field, JsonValue, ValidationError, model_validator
 from typing_extensions import TypeAliasType
 
 from mcp import Client
@@ -717,3 +717,33 @@ async def test_elicitation_validation_fails_fast_on_invalid_list_elements() -> N
     assert len(caught) == 1
     assert isinstance(caught[0], ValidationError)
     assert len(caught[0].errors()) == 1
+
+
+@pytest.mark.anyio
+async def test_elicitation_validation_runs_model_validator_before_transforms() -> None:
+    """SDK-defined: elicitation schemas with `@model_validator` fall through to `schema.model_validate()`."""
+
+    class NormalizedForm(BaseModel):
+        name: str
+
+        @model_validator(mode="before")
+        @classmethod
+        def normalize(cls, data: Any) -> Any:
+            return {"name": data["name"].strip()}
+
+    mcp = MCPServer()
+
+    @mcp.tool()
+    async def ask(ctx: Context) -> str:
+        res = await ctx.elicit(message="Enter name", schema=NormalizedForm)
+        assert res.action == "accept"
+        return res.data.name
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        return ElicitResult(action="accept", content={"name": "  alice  "})
+
+    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
+        result = await client.call_tool("ask", {})
+
+    assert not result.is_error
+    assert result.content == [TextContent(type="text", text="alice")]
