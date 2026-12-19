@@ -57,16 +57,20 @@ def test_log_level_configures_the_root_logger() -> None:
 
 
 def test_default_rich_handler_disables_regex_highlighting() -> None:
-    """SDK-defined: the default `RichHandler` uses `NullHighlighter` to avoid regex highlighting overhead."""
+    """SDK-defined: the default `RichHandler` disables regex/keyword highlighting and caps formatted message length."""
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     root.handlers = []
     try:
         MCPServer("Bookshop")
         assert len(root.handlers) == 1
-        assert isinstance(root.handlers[0], RichHandler)
-        assert isinstance(root.handlers[0].highlighter, NullHighlighter)
-        assert root.handlers[0].rich_tracebacks is False
+        handler = root.handlers[0]
+        assert isinstance(handler, RichHandler)
+        assert isinstance(handler.highlighter, NullHighlighter)
+        assert handler.keywords == []
+        assert handler.rich_tracebacks is False
+        record = logging.LogRecord("test", logging.INFO, "", 0, "x" * 10_000, (), None)
+        assert len(handler.format(record)) == 4096
     finally:
         root.handlers, root.level = handlers, level
 
