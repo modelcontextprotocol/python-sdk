@@ -731,10 +731,11 @@ async def test_elicitation_validation_fails_fast_on_invalid_list_elements(use_al
 
 
 @pytest.mark.anyio
-async def test_elicitation_validation_runs_validators_once_preserves_config_and_handles_rebuild() -> None:
-    """SDK-defined: single-pass fail-fast elicitation preserves `hide_input_in_errors`, `extra="allow"`,
-    runs `@model_validator` hooks once, and picks up `model_rebuild(force=True)` changes."""
+async def test_elicitation_validation_runs_hooks_once_and_preserves_config() -> None:
+    """SDK-defined: single-pass fail-fast elicitation preserves `hide_input_in_errors` and `extra="allow"`,
+    and runs `@model_validator` and `model_post_init` hooks once."""
     calls: list[str] = []
+    post_init_extras: list[dict[str, Any]] = []
 
     class CustomForm(BaseModel):
         model_config = ConfigDict(hide_input_in_errors=True, extra="allow")
@@ -747,6 +748,10 @@ async def test_elicitation_validation_runs_validators_once_preserves_config_and_
             calls.append("before")
             data["name"] = data.pop("raw_name").strip()
             return data
+
+        def model_post_init(self, context: Any) -> None:
+            calls.append("post_init")
+            post_init_extras.append(dict(self.model_extra or {}))
 
         @model_validator(mode="after")
         def check_after(self) -> "CustomForm":
@@ -783,11 +788,65 @@ async def test_elicitation_validation_runs_validators_once_preserves_config_and_
     assert len(error_texts) == 1
     assert "secret_invalid" not in error_texts[0]
     assert not r2.is_error and r2.content == [TextContent(type="text", text="alice")]
-    assert calls == ["before", "before", "after"]
+    assert calls == ["before", "before", "post_init", "after"]
+    assert post_init_extras == [{"bonus": 7}]
 
-    # After `model_rebuild(force=True)`, the cached validator is rebuilt against the new core schema.
-    CustomForm.model_rebuild(force=True)
-    responses.append({"tags": ["b"], "raw_name": "  bob  ", "bonus": 7})
+
+@pytest.mark.anyio
+async def test_elicitation_validation_rebuilds_cache_after_model_rebuild() -> None:
+    """SDK-defined: mutating a form model's field constraint and calling `model_rebuild(force=True)`
+    invalidates the cached validator."""
+
+    class EvolvingForm(BaseModel):
+        tags: list[Literal["a", "b"]]
+
+    mcp = MCPServer()
+
+    @mcp.tool()
+    async def ask(ctx: Context) -> str:
+        res = await ctx.elicit(message="Pick", schema=EvolvingForm)
+        assert res.action == "accept"
+        return ",".join(res.data.tags)
+
+    responses: list[dict[str, Any]] = [{"tags": ["a"]}, {"tags": ["c"]}]
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        return ElicitResult(action="accept", content=responses.pop(0))
+
     async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
-        r3 = await client.call_tool("ask", {})
-    assert not r3.is_error and r3.content == [TextContent(type="text", text="bob")]
+        first = await client.call_tool("ask", {})
+        assert not first.is_error and first.content == [TextContent(type="text", text="a")]
+
+        EvolvingForm.model_fields["tags"].annotation = list[Literal["a", "b", "c"]]
+        EvolvingForm.model_rebuild(force=True)
+        second = await client.call_tool("ask", {})
+        assert not second.is_error and second.content == [TextContent(type="text", text="c")]
+
+
+@pytest.mark.anyio
+async def test_elicitation_validation_preserves_custom_init() -> None:
+    """SDK-defined: elicitation models defining a custom `__init__` keep their constructor behaviour."""
+
+    class CustomInitForm(BaseModel):
+        name: str
+
+        def __init__(self, **data: Any) -> None:
+            super().__init__(**data)
+            self.name = self.name.upper()
+
+    mcp = MCPServer()
+
+    @mcp.tool()
+    async def ask(ctx: Context) -> str:
+        res = await ctx.elicit(message="Name", schema=CustomInitForm)
+        assert res.action == "accept"
+        return res.data.name
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        return ElicitResult(action="accept", content={"name": "alice"})
+
+    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
+        result = await client.call_tool("ask", {})
+
+    assert not result.is_error
+    assert result.content == [TextContent(type="text", text="ALICE")]

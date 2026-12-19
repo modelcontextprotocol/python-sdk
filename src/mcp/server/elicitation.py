@@ -26,11 +26,7 @@ def _construct_elicitation_model(
     validated: tuple[dict[str, Any], dict[str, Any] | None, set[str]],
 ) -> BaseModel:
     values, extra, fields_set = validated
-    instance = cls.model_construct(_fields_set=fields_set, **values)
-    if extra is not None:
-        instance.__pydantic_extra__ = extra
-    instance.model_post_init(None)
-    return instance
+    return cls.model_construct(_fields_set=fields_set, **values, **(extra or {}))
 
 
 @lru_cache(maxsize=256)
@@ -57,7 +53,13 @@ def _cached_elicitation_validator(schema: type[BaseModel], core_schema_id: int) 
 
 
 def validate_elicitation_content(schema: type[ElicitSchemaModelT], content: dict[str, Any]) -> ElicitSchemaModelT:
-    """Validate accepted elicitation form content in a single pass with fail-fast collection checks."""
+    """Validate accepted elicitation form content in a single pass with fail-fast collection checks.
+
+    Raises:
+        ValidationError: If `content` does not satisfy `schema`.
+    """
+    if schema.__init__ is not BaseModel.__init__:
+        return schema.model_validate(content)
     _, validator = _cached_elicitation_validator(schema, id(schema.__pydantic_core_schema__))
     return validator.validate_python(content)
 
