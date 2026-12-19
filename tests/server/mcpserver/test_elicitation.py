@@ -7,7 +7,7 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import ElicitRequestParams, ElicitResult, TextContent
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import BaseModel, Field, JsonValue
 from typing_extensions import TypeAliasType
 
 from mcp import Client
@@ -688,165 +688,49 @@ def test_enum_of_integers_is_rejected(extra: dict[str, JsonValue]) -> None:
     )
 
 
-_TagAlias = TypeAliasType("_TagAlias", Literal["a", "b"])
-
-
 @pytest.mark.anyio
-@pytest.mark.parametrize("use_alias", [False, True], ids=["plain-model", "definitions-model"])
-async def test_elicitation_validation_fails_fast_on_invalid_list_elements(use_alias: bool) -> None:
-    """SDK-defined: invalid collection elements in an accepted elicitation response fail fast on the first error."""
+@pytest.mark.parametrize(
+    "titled",
+    [False, True],
+    ids=["untitled-enum", "titled-anyOf"],
+)
+async def test_elicitation_rejects_invalid_multi_select_items_before_model_validate(
+    titled: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SDK-defined: invalid multi-select items fail before `schema.model_validate()` accumulates per-item errors."""
 
-    class TagsForm(BaseModel):
+    class UntitledForm(BaseModel):
         tags: list[Literal["a", "b"]]
 
-    class DefsTagsForm(BaseModel):
-        tags: list[_TagAlias]
-        primary: _TagAlias
+    class TitledForm(BaseModel):
+        tags: list[str] = Field(
+            json_schema_extra={"items": {"anyOf": [{"const": "a", "title": "A"}, {"const": "b", "title": "B"}]}}
+        )
 
-    form: type[BaseModel] = DefsTagsForm if use_alias else TagsForm
-    payload: dict[str, Any] = {"tags": ["bad"] * 50, "primary": "a"} if use_alias else {"tags": ["bad"] * 50}
+    form: type[BaseModel] = TitledForm if titled else UntitledForm
+
+    def fail_if_called(*args: Any, **kwargs: Any) -> Any:
+        raise NotImplementedError
+
+    monkeypatch.setattr(form, "model_validate", fail_if_called)
 
     mcp = MCPServer()
-    caught: list[BaseException | None] = []
+    errors: list[str] = []
 
     @mcp.tool()
     async def ask(ctx: Context) -> str:
         try:
             await ctx.elicit(message="Pick tags", schema=form)
         except ValueError as exc:
-            caught.append(exc.__cause__)
+            errors.append(str(exc))
             return "rejected"
         raise NotImplementedError
 
     async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
-        return ElicitResult(action="accept", content=payload)
+        return ElicitResult(action="accept", content={"tags": ["bad"] * 1000})
 
     async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
         result = await client.call_tool("ask", {})
 
     assert not result.is_error
-    assert len(caught) == 1
-    assert isinstance(caught[0], ValidationError)
-    assert len(caught[0].errors()) == 1
-
-
-@pytest.mark.anyio
-async def test_elicitation_validation_runs_hooks_once_and_preserves_config() -> None:
-    """SDK-defined: single-pass fail-fast elicitation preserves `hide_input_in_errors` and `extra="allow"`,
-    and runs `@model_validator` and `model_post_init` hooks once."""
-    calls: list[str] = []
-    post_init_extras: list[dict[str, Any]] = []
-
-    class CustomForm(BaseModel):
-        model_config = ConfigDict(hide_input_in_errors=True, extra="allow")
-        tags: list[Literal["a", "b"]]
-        name: str
-
-        @model_validator(mode="before")
-        @classmethod
-        def normalize_before(cls, data: Any) -> Any:
-            calls.append("before")
-            data["name"] = data.pop("raw_name").strip()
-            return data
-
-        def model_post_init(self, context: Any) -> None:
-            calls.append("post_init")
-            post_init_extras.append(dict(self.model_extra or {}))
-
-        @model_validator(mode="after")
-        def check_after(self) -> "CustomForm":
-            calls.append("after")
-            return self
-
-    mcp = MCPServer()
-    error_texts: list[str] = []
-
-    @mcp.tool()
-    async def ask(ctx: Context) -> str:
-        try:
-            res = await ctx.elicit(message="Enter", schema=CustomForm)
-        except ValueError as exc:
-            error_texts.append(str(exc.__cause__))
-            return "rejected"
-        assert res.action == "accept"
-        assert res.data.model_extra == {"bonus": 7, "_fields_set": "x", "cls": "y"}
-        return res.data.name
-
-    responses: list[dict[str, Any]] = [
-        {"tags": ["secret_invalid"] * 50, "raw_name": "  alice  "},
-        {"tags": ["a"], "raw_name": "  alice  ", "bonus": 7, "_fields_set": "x", "cls": "y"},
-    ]
-
-    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
-        return ElicitResult(action="accept", content=responses.pop(0))
-
-    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
-        r1 = await client.call_tool("ask", {})
-        r2 = await client.call_tool("ask", {})
-
-    assert not r1.is_error and r1.content == [TextContent(type="text", text="rejected")]
-    assert len(error_texts) == 1
-    assert "secret_invalid" not in error_texts[0]
-    assert not r2.is_error and r2.content == [TextContent(type="text", text="alice")]
-    assert calls == ["before", "before", "post_init", "after"]
-    assert post_init_extras == [{"bonus": 7, "_fields_set": "x", "cls": "y"}]
-
-
-@pytest.mark.anyio
-async def test_elicitation_validation_rebuilds_cache_after_model_rebuild() -> None:
-    """SDK-defined: mutating a form model's field constraint and calling `model_rebuild(force=True)`
-    invalidates the cached validator."""
-
-    class EvolvingForm(BaseModel):
-        tags: list[Literal["a", "b"]]
-
-    mcp = MCPServer()
-
-    @mcp.tool()
-    async def ask(ctx: Context) -> str:
-        res = await ctx.elicit(message="Pick", schema=EvolvingForm)
-        assert res.action == "accept"
-        return ",".join(res.data.tags)
-
-    responses: list[dict[str, Any]] = [{"tags": ["a"]}, {"tags": ["c"]}]
-
-    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
-        return ElicitResult(action="accept", content=responses.pop(0))
-
-    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
-        first = await client.call_tool("ask", {})
-        assert not first.is_error and first.content == [TextContent(type="text", text="a")]
-
-        EvolvingForm.model_fields["tags"].annotation = list[Literal["a", "b", "c"]]
-        EvolvingForm.model_rebuild(force=True)
-        second = await client.call_tool("ask", {})
-        assert not second.is_error and second.content == [TextContent(type="text", text="c")]
-
-
-@pytest.mark.anyio
-async def test_elicitation_validation_preserves_custom_init() -> None:
-    """SDK-defined: elicitation models defining a custom `__init__` keep their constructor behaviour."""
-
-    class CustomInitForm(BaseModel):
-        name: str
-
-        def __init__(self, **data: Any) -> None:
-            super().__init__(**data)
-            self.name = self.name.upper()
-
-    mcp = MCPServer()
-
-    @mcp.tool()
-    async def ask(ctx: Context) -> str:
-        res = await ctx.elicit(message="Name", schema=CustomInitForm)
-        assert res.action == "accept"
-        return res.data.name
-
-    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
-        return ElicitResult(action="accept", content={"name": "alice"})
-
-    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
-        result = await client.call_tool("ask", {})
-
-    assert not result.is_error
-    assert result.content == [TextContent(type="text", text="ALICE")]
+    assert errors == ["Received an accepted elicitation whose content does not match the requested schema"]

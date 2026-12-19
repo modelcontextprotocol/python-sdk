@@ -75,8 +75,8 @@ from mcp.server.elicitation import (
     CancelledElicitation,
     DeclinedElicitation,
     ElicitationResult,
+    check_elicitation_multi_select,
     render_elicitation_schema,
-    validate_elicitation_content,
 )
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import InvalidSignature, ToolError
@@ -627,8 +627,9 @@ async def _fulfil(marker: _Marker, key: str, res: _Resolution) -> ElicitationRes
         if answer.content is None:
             raise ToolError(f"Resolver {key!r} received an accepted elicitation with no content")
         try:
-            data = validate_elicitation_content(marker.schema, answer.content)
-        except ValidationError as e:
+            check_elicitation_multi_select(render_elicitation_schema(marker.schema), answer.content)
+            data = marker.schema.model_validate(answer.content)
+        except (ValidationError, ValueError) as e:
             raise ToolError(
                 f"Resolver {key!r} received an accepted elicitation whose content does not match the requested schema"
             ) from e

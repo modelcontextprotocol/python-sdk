@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from functools import lru_cache, partial
 from typing import Any, Generic, Literal, TypeVar
 
 from mcp_types import RequestId
 
 # Internal surface package; imported as the gate's source of truth for spec-valid property schemas.
 from mcp_types._v2025_11_25 import PrimitiveSchemaDefinition
-from mcp_types._wire_base import enable_collection_fail_fast
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
-from pydantic_core import CoreSchema, SchemaValidator, core_schema
+from pydantic_core import core_schema
 from typing_extensions import TypeAliasType
 
 from mcp.server.session import ServerSession
@@ -21,53 +19,18 @@ ElicitSchemaModelT = TypeVar("ElicitSchemaModelT", bound=BaseModel)
 _PRIMITIVE_SCHEMA_ADAPTER = TypeAdapter[PrimitiveSchemaDefinition](PrimitiveSchemaDefinition)
 
 
-def _construct_elicitation_model(
-    cls: type[BaseModel],
-    validated: tuple[dict[str, Any], dict[str, Any] | None, set[str]],
-) -> BaseModel:
-    values, extra, fields_set = validated
-    instance = cls.__new__(cls)
-    object.__setattr__(instance, "__dict__", values)
-    object.__setattr__(instance, "__pydantic_fields_set__", fields_set)
-    object.__setattr__(instance, "__pydantic_extra__", extra)
-    object.__setattr__(instance, "__pydantic_private__", None)
-    instance.model_post_init(None)
-    return instance
-
-
-@lru_cache(maxsize=256)
-def _cached_elicitation_validator(schema: type[BaseModel], core_schema_id: int) -> tuple[CoreSchema, SchemaValidator]:
-    source_schema = schema.__pydantic_core_schema__
-    core: Any = enable_collection_fail_fast(source_schema)
-    config: Any = None
-
-    # pydantic-core 2.50+ reuses cls.__pydantic_validator__ when compiling a `model` schema for
-    # an already-built class; replace the root `model` node with an after-validator that constructs
-    # `schema` from its validated `model-fields` tuple so all validators run once with fail_fast.
-    def replace_model(node: Any) -> Any:
-        nonlocal config
-        if node.__class__ is dict and node.get("type") == "model" and node.get("cls") is schema:
-            config = node.get("config")
-            return core_schema.no_info_after_validator_function(
-                partial(_construct_elicitation_model, schema),
-                node["schema"],
-            )
-        return {**node, "schema": replace_model(node["schema"])}
-
-    # Keeping `source_schema` alive in the cache entry prevents `id()` reuse after `model_rebuild()`.
-    return source_schema, SchemaValidator(replace_model(core), config=config)
-
-
-def validate_elicitation_content(schema: type[ElicitSchemaModelT], content: dict[str, Any]) -> ElicitSchemaModelT:
-    """Validate accepted elicitation form content in a single pass with fail-fast collection checks.
+def check_elicitation_multi_select(requested_schema: dict[str, Any], content: dict[str, Any]) -> None:
+    """Reject invalid multi-select items before `model_validate()` accumulates per-item errors.
 
     Raises:
-        ValidationError: If `content` does not satisfy `schema`.
+        ValueError: If a multi-select field contains an element not in the schema's allowed options.
     """
-    if schema.__init__ is not BaseModel.__init__:
-        return schema.model_validate(content)
-    _, validator = _cached_elicitation_validator(schema, id(schema.__pydantic_core_schema__))
-    return validator.validate_python(content)
+    for field_name, prop in requested_schema.get("properties", {}).items():
+        if prop.get("type") == "array" and isinstance(content.get(field_name), list):
+            items = prop["items"]
+            allowed = set(items["enum"]) if "enum" in items else {opt["const"] for opt in items["anyOf"]}
+            if any(item not in allowed for item in content[field_name]):
+                raise ValueError("Received an accepted elicitation whose content does not match the requested schema")
 
 
 class AcceptedElicitation(BaseModel, Generic[ElicitSchemaModelT]):
@@ -224,8 +187,9 @@ async def elicit_with_validation(
     if result.action == "accept":
         if result.content is None:
             raise ValueError("Received an accepted elicitation with no content")
+        check_elicitation_multi_select(json_schema, result.content)
         try:
-            validated_data = validate_elicitation_content(schema, result.content)
+            validated_data = schema.model_validate(result.content)
         except ValidationError as e:
             raise ValueError(
                 "Received an accepted elicitation whose content does not match the requested schema"
