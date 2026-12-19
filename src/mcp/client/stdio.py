@@ -99,6 +99,11 @@ def get_default_environment() -> dict[str, str]:
 
 
 class StdioServerParameters(BaseModel):
+    """The command and options for starting an MCP server as a subprocess.
+
+    Pass an instance to `Client` or `stdio_client()` to connect over stdio.
+    """
+
     command: str
     """The executable to run to start the server."""
 

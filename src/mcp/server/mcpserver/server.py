@@ -187,6 +187,47 @@ def _truncate_completion(completion: Completion) -> Completion:
 
 
 class MCPServer(Generic[LifespanResultT]):
+    """An MCP server whose tools, resources and prompts are Python functions.
+
+    Register functions with the `tool()`, `resource()` and `prompt()` decorators. Then call
+    `run()` to start the server, or `streamable_http_app()` to get an ASGI app.
+
+    Args:
+        name: The name that identifies the server to clients. Defaults to `"mcp-server"`.
+        title: A human-readable name for clients to display.
+        description: A human-readable description of the server.
+        instructions: Guidance for the model on how to use the server.
+        website_url: The URL of the server's website.
+        icons: Icons for clients to display.
+        version: Your server's version, which is sent to clients.
+        auth_server_provider: Runs an OAuth authorization server inside this server. Requires
+            `auth`. New servers should use `token_verifier` instead.
+        token_verifier: Verifies the access token of each MCP request over HTTP. Requires `auth`.
+        tools: Tools to register, in addition to the ones you add with `tool()`.
+        resources: Resources to register, in addition to the ones you add with `resource()`.
+        extensions: The extensions to enable.
+        debug: Whether the Starlette app runs in debug mode, which puts tracebacks in HTTP 500 responses.
+        log_level: The level to pass to `logging.basicConfig()` and uvicorn. With `None`, the server
+            doesn't configure logging.
+        warn_on_duplicate_resources: Whether to log a warning when a URI or URI template is registered twice.
+        warn_on_duplicate_tools: Whether to log a warning when a tool name is registered twice.
+        warn_on_duplicate_prompts: Whether to log a warning when a prompt name is registered twice.
+        dependencies: Deprecated. Pass packages to `mcp dev` or `mcp install` with `--with` instead.
+        lifespan: An `@asynccontextmanager` function for startup and shutdown code. Handlers get the
+            value it yields from `ctx.request_context.lifespan_context`.
+        auth: The authorization settings for the HTTP transports. Requires exactly one of
+            `token_verifier` and `auth_server_provider`.
+        resource_security: The default checks on resource template parameters, such as rejecting
+            path traversal.
+        request_state_security: How to protect the `requestState` of multi-round-trip requests. By
+            default each `MCPServer` instance generates its own key, so pass shared keys if you run several workers.
+        cache_hints: The default `ttlMs` and `cacheScope` of results, by method name.
+        subscriptions: The bus that delivers change notifications to `subscriptions/listen` streams.
+            Defaults to an in-memory bus. `False` turns off `subscriptions/listen`.
+        middleware: Middleware that runs for every incoming request and notification, outermost first.
+            Provisional: the middleware signature may change in a 2.x minor release.
+    """
+
     def __init__(
         self,
         name: str | None = None,
@@ -1011,7 +1052,7 @@ class MCPServer(Generic[LifespanResultT]):
         icons: list[Icon] | None = None,
         meta: dict[str, Any] | None = None,
     ) -> Callable[[_CallableT], _CallableT]:
-        """Decorator to register a prompt.
+        r"""Decorator to register a prompt.
 
         The function returns the prompt messages (a string, content block, `Image`/`Audio`,
         `Message`, dict, or a sequence of these), or an `InputRequiredResult` to request

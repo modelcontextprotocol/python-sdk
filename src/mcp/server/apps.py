@@ -8,7 +8,7 @@ and the ext-apps spec for the wire format, and SEP-2133 for the extension framew
 
 This is a self-contained, additive `Extension`: it contributes tools and
 resources and advertises the capability, but does not intercept any core method.
-A server opts in by passing an `Apps` instance to `MCPServer(extensions=[...])`.
+A server opts in by passing an `Apps` instance to `MCPServer(extensions=[...])`:
 
     apps = Apps()
 
