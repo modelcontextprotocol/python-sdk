@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  <style>
+    .md-banner { background: #ffd43b; color: #000; }
+    .md-banner .md-typeset a { color: inherit; text-decoration: underline; }
+  </style>
+{% endblock %}
+
+{% block announce %}
+  <strong>These docs are for v1.</strong> The current version is v2. See the
+  <a href="https://py.sdk.modelcontextprotocol.io/">v2 docs</a> or the
+  <a href="https://py.sdk.modelcontextprotocol.io/v2/migration/">Migration Guide</a>.
+{% endblock %}

@@ -30,6 +30,7 @@ nav:
 
 theme:
   name: "material"
+  custom_dir: docs/.overrides
   palette:
     - media: "(prefers-color-scheme)"
       scheme: default
