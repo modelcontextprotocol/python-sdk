@@ -4,7 +4,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from typing import Any, Generic, Protocol, Self
 
-from mcp_types import LoggingLevel, RequestId, RequestParamsMeta
+from mcp_types import LoggingLevel, RequestId, RequestParamsMeta, Tool
 from pydantic import BaseModel
 from typing_extensions import TypeVar, deprecated
 
@@ -31,6 +31,9 @@ RequestT = TypeVar("RequestT", default=Any)
 _StateT_co = TypeVar("_StateT_co", covariant=True)
 
 
+_FindTool = Callable[["ServerRequestContext[Any, Any]", str], Awaitable[Tool | None]]
+
+
 class _HasLifespan(Protocol[_StateT_co]):
     def extension_lifespan(self) -> AbstractAsyncContextManager[_StateT_co]: ...
 
@@ -55,7 +58,13 @@ class ServerRequestContext(Generic[LifespanContextT, RequestT]):
     request: RequestT | None = None
     close_sse_stream: CloseSSEStreamCallback | None = None
     close_standalone_sse_stream: CloseSSEStreamCallback | None = None
+    request_state_ttl: float | None = None
+    """How many seconds a `requestState` in this request's result stays valid.
+
+    `None` means that no `RequestStateBoundary` protects it, so a client could forge one. Provisional.
+    """
     _extension_states: ExtensionStates = field(default=(), repr=False)
+    _find_tool: _FindTool | None = field(default=None, repr=False)
 
     def extension_state(self, extension: type[_HasLifespan[_StateT_co]] | _HasLifespan[_StateT_co]) -> _StateT_co:
         """Return what the `extension_lifespan` of an extension yielded. Pass the extension or its class.
@@ -70,6 +79,15 @@ class ServerRequestContext(Generic[LifespanContextT, RequestT]):
                 return state
         name = extension.__name__ if isinstance(extension, type) else type(extension).__name__
         raise ValueError(f"The server is not running a lifespan for the extension {name!r}")
+
+    async def get_tool(self, name: str) -> Tool | None:
+        """Return one of this server's tools as its `tools/list` handler describes it, or `None`.
+
+        Middleware does not run, so this also finds a tool that middleware hides from the client.
+
+        Provisional: may change in a 2.x minor release.
+        """
+        return None if self._find_tool is None else await self._find_tool(self, name)
 
     def with_meta(self, entries: Mapping[str, Any]) -> Self:
         """Return a copy with `entries` set in both `meta` and `params["_meta"]`, to pass to `call_next`.

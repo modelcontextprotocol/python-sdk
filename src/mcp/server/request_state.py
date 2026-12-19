@@ -370,7 +370,7 @@ class RequestStateBoundary:
             # An explicit JSON null counts as absent: stripping the field is already in any client's power.
             plaintext, binding = self._unseal(ctx)
             ctx = replace(ctx, params={**ctx.params, "requestState": plaintext})
-        result = await call_next(ctx)
+        result = await call_next(replace(ctx, request_state_ttl=self._security.ttl))
         return self._seal_result(ctx, result, binding)
 
     def _unseal(self, ctx: ServerRequestContext[Any, Any]) -> tuple[str, _RoundBinding]:

@@ -45,6 +45,12 @@ Some of them have a stable alternative:
 | Handle a custom notification on the client | A `NotificationBinding`, returned from `notifications()` |
 | Run code before and after a tool call on the server | An override of `Extension.intercept_tool_call()` |
 
+On the server, `ctx` has two more provisional members, which the SEP doesn't define:
+
+* `await ctx.get_tool(name)` returns a tool as the `tools/list` handler describes it, or `None`.
+* `ctx.request_state_ttl` is how many seconds a `requestState` in the result stays valid, or `None` if no
+  `RequestStateBoundary` protects it.
+
 ## Middleware order
 
 On both sides, the application's middleware runs first, in list order. Each extension's middleware
