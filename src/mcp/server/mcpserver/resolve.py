@@ -75,7 +75,6 @@ from mcp.server.elicitation import (
     CancelledElicitation,
     DeclinedElicitation,
     ElicitationResult,
-    check_elicitation_multi_select,
     render_elicitation_schema,
 )
 from mcp.server.mcpserver.context import Context
@@ -627,9 +626,8 @@ async def _fulfil(marker: _Marker, key: str, res: _Resolution) -> ElicitationRes
         if answer.content is None:
             raise ToolError(f"Resolver {key!r} received an accepted elicitation with no content")
         try:
-            check_elicitation_multi_select(render_elicitation_schema(marker.schema), answer.content)
             data = marker.schema.model_validate(answer.content)
-        except (ValidationError, ValueError) as e:
+        except ValidationError as e:
             raise ToolError(
                 f"Resolver {key!r} received an accepted elicitation whose content does not match the requested schema"
             ) from e

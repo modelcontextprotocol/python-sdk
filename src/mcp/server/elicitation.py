@@ -19,20 +19,6 @@ ElicitSchemaModelT = TypeVar("ElicitSchemaModelT", bound=BaseModel)
 _PRIMITIVE_SCHEMA_ADAPTER = TypeAdapter[PrimitiveSchemaDefinition](PrimitiveSchemaDefinition)
 
 
-def check_elicitation_multi_select(requested_schema: dict[str, Any], content: dict[str, Any]) -> None:
-    """Reject invalid multi-select items before `model_validate()` accumulates per-item errors.
-
-    Raises:
-        ValueError: If a multi-select field contains an element not in the schema's allowed options.
-    """
-    for field_name, prop in requested_schema.get("properties", {}).items():
-        if prop.get("type") == "array" and isinstance(content.get(field_name), list):
-            items = prop["items"]
-            allowed = set(items["enum"]) if "enum" in items else {opt["const"] for opt in items["anyOf"]}
-            if any(item not in allowed for item in content[field_name]):
-                raise ValueError("Received an accepted elicitation whose content does not match the requested schema")
-
-
 class AcceptedElicitation(BaseModel, Generic[ElicitSchemaModelT]):
     """Result when user accepts the elicitation."""
 
@@ -187,7 +173,6 @@ async def elicit_with_validation(
     if result.action == "accept":
         if result.content is None:
             raise ValueError("Received an accepted elicitation with no content")
-        check_elicitation_multi_select(json_schema, result.content)
         try:
             validated_data = schema.model_validate(result.content)
         except ValidationError as e:
