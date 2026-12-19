@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
+from weakref import WeakKeyDictionary
 
 from mcp_types import RequestId
 
 # Internal surface package; imported as the gate's source of truth for spec-valid property schemas.
 from mcp_types._v2025_11_25 import PrimitiveSchemaDefinition
+from mcp_types._wire_base import enable_collection_fail_fast
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
-from pydantic_core import core_schema
+from pydantic_core import SchemaValidator, core_schema
 from typing_extensions import TypeAliasType
 
 from mcp.server.session import ServerSession
 
 ElicitSchemaModelT = TypeVar("ElicitSchemaModelT", bound=BaseModel)
 _PRIMITIVE_SCHEMA_ADAPTER = TypeAdapter[PrimitiveSchemaDefinition](PrimitiveSchemaDefinition)
+_ELICIT_VALIDATORS: WeakKeyDictionary[type[BaseModel], SchemaValidator] = WeakKeyDictionary()
 
 
 class AcceptedElicitation(BaseModel, Generic[ElicitSchemaModelT]):
@@ -173,8 +176,12 @@ async def elicit_with_validation(
     if result.action == "accept":
         if result.content is None:
             raise ValueError("Received an accepted elicitation with no content")
+        validator = _ELICIT_VALIDATORS.get(schema)
+        if validator is None:
+            validator = SchemaValidator(enable_collection_fail_fast(schema.__pydantic_core_schema__))
+            _ELICIT_VALIDATORS[schema] = validator
         try:
-            validated_data = schema.model_validate(result.content)
+            validated_data = validator.validate_python(result.content)
         except ValidationError as e:
             raise ValueError(
                 "Received an accepted elicitation whose content does not match the requested schema"

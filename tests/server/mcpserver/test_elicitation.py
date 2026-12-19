@@ -7,7 +7,7 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import ElicitRequestParams, ElicitResult, TextContent
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 from typing_extensions import TypeAliasType
 
 from mcp import Client
@@ -686,3 +686,34 @@ def test_enum_of_integers_is_rejected(extra: dict[str, JsonValue]) -> None:
         "Elicitation schema field 'coats' rendered as {'$ref': '#/$defs/Coats'}, "
         "which is not a valid PrimitiveSchemaDefinition"
     )
+
+
+@pytest.mark.anyio
+async def test_elicitation_validation_fails_fast_on_invalid_list_elements() -> None:
+    """SDK-defined: invalid collection elements in an accepted elicitation response fail fast on the first error."""
+
+    class TagsForm(BaseModel):
+        tags: list[Literal["a", "b"]]
+
+    mcp = MCPServer()
+    caught: list[BaseException | None] = []
+
+    @mcp.tool()
+    async def ask(ctx: Context) -> str:
+        try:
+            await ctx.elicit(message="Pick tags", schema=TagsForm)
+        except ValueError as exc:
+            caught.append(exc.__cause__)
+            return "rejected"
+        raise NotImplementedError
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        return ElicitResult(action="accept", content={"tags": ["bad"] * 50})
+
+    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
+        result = await client.call_tool("ask", {})
+
+    assert not result.is_error
+    assert len(caught) == 1
+    assert isinstance(caught[0], ValidationError)
+    assert len(caught[0].errors()) == 1
