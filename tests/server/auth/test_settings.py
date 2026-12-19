@@ -3,11 +3,12 @@ from collections.abc import Callable
 
 import httpx2
 import pytest
+from inline_snapshot import snapshot
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.applications import Starlette
 
 from mcp.client.auth.utils import extract_scope_from_www_auth
-from mcp.server import MCPServer
+from mcp.server import MCPServer, Server
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.shared.exceptions import MCPDeprecationWarning
@@ -136,3 +137,23 @@ async def test_challenges_name_scopes_supported_and_only_a_403_falls_back_to_the
     assert (missing.status_code, extract_scope_from_www_auth(missing)) == (401, on_401)
     assert (rejected.status_code, extract_scope_from_www_auth(rejected)) == (401, on_401)
     assert (insufficient.status_code, extract_scope_from_www_auth(insufficient)) == (403, on_403)
+
+
+@pytest.mark.anyio
+async def test_the_low_level_app_warns_and_still_publishes_metadata_when_given_only_auth_settings() -> None:
+    """SDK-defined: `auth` with no verifier or provider is deprecated, and the warning points at the caller."""
+    auth = AuthSettings(issuer_url=ISSUER, resource_server_url=RESOURCE, validate_token_resource=False)
+    with pytest.warns(MCPDeprecationWarning) as record:
+        app = Server("notes").streamable_http_app(auth=auth)
+
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://mcp.example.com") as http:
+        response = await http.get("/.well-known/oauth-protected-resource/mcp")
+
+    [warning] = record
+    assert warning.filename == __file__
+    assert str(warning.message) == snapshot(
+        "Passing `auth` without `token_verifier` is deprecated: this app does not check bearer tokens. Pass "
+        "`token_verifier`. If you check tokens yourself, replace `auth` with "
+        "`custom_starlette_routes=create_protected_resource_routes(...)`."
+    )
+    assert response.json()["resource"] == str(RESOURCE)
