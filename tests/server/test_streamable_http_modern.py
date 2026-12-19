@@ -1671,3 +1671,25 @@ async def test_handle_modern_request_does_not_look_up_arbitrary_peer_headers(mon
     assert response.status_code == 200
     assert {MCP_PROTOCOL_VERSION_HEADER.lower(), "mcp-method", "mcp-name"} <= set(looked_up)
     assert not any(name.startswith("x-peer-") for name in looked_up)
+
+
+async def test_handle_modern_request_rejects_deeply_nested_json_with_parse_error() -> None:
+    """SDK-defined: bodies nested past pydantic-core's JSON recursion limit fail at JSON decoding with PARSE_ERROR."""
+    nested = "[" * 200 + "1" + "]" * 200
+    raw = (
+        '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{'
+        f'"{PROTOCOL_VERSION_META_KEY}":"{LATEST_MODERN_VERSION}",'
+        f'"{CLIENT_CAPABILITIES_META_KEY}":{{"extensions":{{"a/b":{{"x":{nested}}}}}}}'
+        "}}}"
+    ).encode()
+    async with _asgi_client(Server("test")) as http:
+        response = await http.post(
+            "/mcp",
+            content=raw,
+            headers={
+                "content-type": "application/json",
+                MCP_METHOD_HEADER: "server/discover",
+            },
+        )
+    assert response.status_code == 400
+    assert response.json() == {"jsonrpc": "2.0", "id": 1, "error": {"code": PARSE_ERROR, "message": "Parse error"}}

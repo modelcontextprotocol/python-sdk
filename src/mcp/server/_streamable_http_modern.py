@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import anyio
 import anyio.lowlevel
+import pydantic_core
 from anyio.streams.memory import MemoryObjectSendStream
 from mcp_types import (
     CLIENT_CAPABILITIES_META_KEY,
@@ -448,10 +449,12 @@ async def handle_modern_request(
         await Response(status_code=400)(scope, receive, send)
         return
     try:
-        decoded = json.loads(body)
-    except (ValueError, RecursionError):
-        # Not just JSONDecodeError: oversized integer literals raise bare ValueError, deep nesting RecursionError.
-        rej = JSONRPCError(jsonrpc="2.0", id=None, error=ErrorData(code=PARSE_ERROR, message="Parse error"))
+        decoded = pydantic_core.from_json(body)
+    except ValueError:
+        # Rejects malformed JSON, oversized integer literals, and nesting past pydantic-core's recursion limit.
+        rej = JSONRPCError(
+            jsonrpc="2.0", id=recover_request_id(body), error=ErrorData(code=PARSE_ERROR, message="Parse error")
+        )
         await _write(rej, scope, receive, send)
         return
     if _is_notification_shaped(decoded):
