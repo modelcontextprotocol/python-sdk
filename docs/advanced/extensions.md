@@ -2,10 +2,11 @@
 
 An **extension** adds an optional feature to MCP. The feature works when both the server and the client support it.
 
-The SDK includes two extensions, and you can install others as Python packages:
+The SDK includes three extensions, and you can install others as Python packages:
 
 * **[Skills](skills.md)** lets a server give an agent instructions for a task, such as handling a refund.
 * **[MCP Apps](apps.md)** lets a tool show the user an interactive HTML interface.
+* **[File transfer](files.md)** lets a tool take files from the client and return files to it.
 
 Extensions are off by default. To enable one, pass it in `extensions=[...]` when you create your server or client.
 

@@ -156,9 +156,16 @@ async def hosted(
     else:
         app = asgi_from(server_module.build_server(), path=path)
     build_auth: AuthBuilder | None = getattr(client_module, "build_auth", None)
+    bridge = StreamingASGITransport(app)
+
+    async def connect(transport: httpx2.AsyncHTTPTransport, request: httpx2.Request) -> httpx2.Response:
+        return await bridge.handle_async_request(request)
+
+    # The file transfer extension does not use `http_client`, so its connections have to lead to the app too.
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", connect)
     async with (
         app.router.lifespan_context(app),
-        httpx2.AsyncClient(transport=StreamingASGITransport(app), base_url=BASE_URL) as http_client,
+        httpx2.AsyncClient(transport=bridge, base_url=BASE_URL) as http_client,
     ):
         if build_auth is not None:
             http_client.auth = build_auth(http_client)

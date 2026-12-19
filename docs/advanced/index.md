@@ -11,8 +11,8 @@ layer is in the way:
   can *only* do on the low-level `Server`.
 * **[Header parameters](header-parameters.md)**: let a gateway route a tool call on one
   of its arguments.
-* **[Using extensions](extensions.md)**: enable optional features such as **[MCP Apps](apps.md)**
-  and **[Skills](skills.md)**.
+* **[Using extensions](extensions.md)**: enable optional features such as **[MCP Apps](apps.md)**,
+  **[Skills](skills.md)** and **[File transfer](files.md)**.
 * **[Writing an extension](writing-extensions.md)**: add your own feature to MCP.
   **[Extension points](extension-points.md)** lists the APIs that extensions use.
 

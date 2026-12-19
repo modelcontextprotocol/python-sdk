@@ -68,6 +68,15 @@ lowlevel   = false
 transports = ["in-memory", "http-asgi"]
 era        = "dual-in-body"
 
+[story.file_transfer]
+# Uploads and downloads are HTTP requests of their own, to the server's URL, which `client.py` names.
+# The server advertises the extension in server/discover, which only `mode="auto"` requests.
+transports    = ["http-asgi"]
+server_export = "app"
+lowlevel      = false
+era           = "dual-in-body"
+fixed_port    = 8000
+
 [story.subscriptions]
 # subscriptions/listen exists only on the 2026 wire, so there is no legacy leg.
 # The listen request parks for the stream's lifetime; the client ends it by
