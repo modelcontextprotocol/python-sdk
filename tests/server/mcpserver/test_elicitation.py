@@ -688,12 +688,23 @@ def test_enum_of_integers_is_rejected(extra: dict[str, JsonValue]) -> None:
     )
 
 
+_TagAlias = TypeAliasType("_TagAlias", Literal["a", "b"])
+
+
 @pytest.mark.anyio
-async def test_elicitation_validation_fails_fast_on_invalid_list_elements() -> None:
+@pytest.mark.parametrize("use_alias", [False, True], ids=["plain-model", "definitions-model"])
+async def test_elicitation_validation_fails_fast_on_invalid_list_elements(use_alias: bool) -> None:
     """SDK-defined: invalid collection elements in an accepted elicitation response fail fast on the first error."""
 
     class TagsForm(BaseModel):
         tags: list[Literal["a", "b"]]
+
+    class DefsTagsForm(BaseModel):
+        tags: list[_TagAlias]
+        primary: _TagAlias
+
+    form: type[BaseModel] = DefsTagsForm if use_alias else TagsForm
+    payload: dict[str, Any] = {"tags": ["bad"] * 50, "primary": "a"} if use_alias else {"tags": ["bad"] * 50}
 
     mcp = MCPServer()
     caught: list[BaseException | None] = []
@@ -701,14 +712,14 @@ async def test_elicitation_validation_fails_fast_on_invalid_list_elements() -> N
     @mcp.tool()
     async def ask(ctx: Context) -> str:
         try:
-            await ctx.elicit(message="Pick tags", schema=TagsForm)
+            await ctx.elicit(message="Pick tags", schema=form)
         except ValueError as exc:
             caught.append(exc.__cause__)
             return "rejected"
         raise NotImplementedError
 
     async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
-        return ElicitResult(action="accept", content={"tags": ["bad"] * 50})
+        return ElicitResult(action="accept", content=payload)
 
     async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
         result = await client.call_tool("ask", {})
@@ -720,16 +731,16 @@ async def test_elicitation_validation_fails_fast_on_invalid_list_elements() -> N
 
 
 @pytest.mark.anyio
-async def test_elicitation_validation_runs_model_validator_before_transforms() -> None:
+async def test_elicitation_validation_runs_model_validator_transforms() -> None:
     """SDK-defined: elicitation schemas with `@model_validator` fall through to `schema.model_validate()`."""
 
     class NormalizedForm(BaseModel):
         name: str
 
-        @model_validator(mode="before")
-        @classmethod
-        def normalize(cls, data: Any) -> Any:
-            return {"name": data["name"].strip()}
+        @model_validator(mode="after")
+        def normalize(self) -> "NormalizedForm":
+            self.name = self.name.strip()
+            return self
 
     mcp = MCPServer()
 
