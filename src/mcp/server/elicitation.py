@@ -26,7 +26,13 @@ def _construct_elicitation_model(
     validated: tuple[dict[str, Any], dict[str, Any] | None, set[str]],
 ) -> BaseModel:
     values, extra, fields_set = validated
-    return cls.model_construct(_fields_set=fields_set, **values, **(extra or {}))
+    instance = cls.__new__(cls)
+    object.__setattr__(instance, "__dict__", values)
+    object.__setattr__(instance, "__pydantic_fields_set__", fields_set)
+    object.__setattr__(instance, "__pydantic_extra__", extra)
+    object.__setattr__(instance, "__pydantic_private__", None)
+    instance.model_post_init(None)
+    return instance
 
 
 @lru_cache(maxsize=256)

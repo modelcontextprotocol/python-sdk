@@ -769,12 +769,12 @@ async def test_elicitation_validation_runs_hooks_once_and_preserves_config() -> 
             error_texts.append(str(exc.__cause__))
             return "rejected"
         assert res.action == "accept"
-        assert res.data.model_extra == {"bonus": 7}
+        assert res.data.model_extra == {"bonus": 7, "_fields_set": "x", "cls": "y"}
         return res.data.name
 
     responses: list[dict[str, Any]] = [
         {"tags": ["secret_invalid"] * 50, "raw_name": "  alice  "},
-        {"tags": ["a"], "raw_name": "  alice  ", "bonus": 7},
+        {"tags": ["a"], "raw_name": "  alice  ", "bonus": 7, "_fields_set": "x", "cls": "y"},
     ]
 
     async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
@@ -789,7 +789,7 @@ async def test_elicitation_validation_runs_hooks_once_and_preserves_config() -> 
     assert "secret_invalid" not in error_texts[0]
     assert not r2.is_error and r2.content == [TextContent(type="text", text="alice")]
     assert calls == ["before", "before", "post_init", "after"]
-    assert post_init_extras == [{"bonus": 7}]
+    assert post_init_extras == [{"bonus": 7, "_fields_set": "x", "cls": "y"}]
 
 
 @pytest.mark.anyio
