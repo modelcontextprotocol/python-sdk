@@ -4,31 +4,39 @@ This module provides a framework for creating an MCP (Model Context Protocol) se
 It allows you to easily define and handle various types of requests and notifications
 using constructor-based handler registration.
 
-Usage:
-1. Define handler functions:
-   async def my_list_tools(ctx, params):
-       return types.ListToolsResult(tools=[...])
+Define handler functions:
 
-   async def my_call_tool(ctx, params):
-       return types.CallToolResult(content=[...])
+```python
+async def my_list_tools(ctx, params):
+    return types.ListToolsResult(tools=[...])
 
-2. Create a Server instance with on_* handlers:
-   server = Server(
-       "your_server_name",
-       on_list_tools=my_list_tools,
-       on_call_tool=my_call_tool,
-   )
+async def my_call_tool(ctx, params):
+    return types.CallToolResult(content=[...])
+```
 
-3. Run the server:
-   async def main():
-       async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
-           await server.run(
-               read_stream,
-               write_stream,
-               server.create_initialization_options(),
-           )
+Create a Server instance with `on_*` handlers:
 
-   asyncio.run(main())
+```python
+server = Server(
+    "your_server_name",
+    on_list_tools=my_list_tools,
+    on_call_tool=my_call_tool,
+)
+```
+
+Run the server:
+
+```python
+async def main():
+    async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
+        await server.run(
+            read_stream,
+            write_stream,
+            server.create_initialization_options(),
+        )
+
+asyncio.run(main())
+```
 
 The Server class dispatches incoming requests and notifications to registered
 handler callables by method string.
@@ -135,6 +143,43 @@ async def _ping_handler(ctx: ServerRequestContext[Any], params: types.RequestPar
 
 
 class Server(Generic[LifespanResultT]):
+    """A low-level MCP server, where you write the handler for each MCP method.
+
+    Pass the handlers as `on_*` arguments, such as `on_list_tools` and `on_call_tool`. A request
+    handler is an async function that takes `(ctx, params)` and returns the method's result.
+
+    `Server` doesn't generate schemas or validate tool arguments. Use `MCPServer` for that.
+
+    Args:
+        name: The name that identifies the server to clients.
+        version: Your server's version, which is sent to clients.
+        title: A human-readable name for clients to display.
+        description: A human-readable description of the server.
+        instructions: Guidance for the model on how to use the server.
+        website_url: The URL of the server's website.
+        icons: Icons for clients to display.
+        cache_hints: The default `ttlMs` and `cacheScope` of results, by method name.
+        lifespan: An `@asynccontextmanager` function for startup and shutdown code. Handlers get the
+            value it yields from `ctx.lifespan_context`.
+        get_tool_input_schema: Returns a tool's input schema by name, so that `Mcp-Param-*` headers
+            can be validated without calling `on_list_tools`.
+        on_list_tools: Handles `tools/list`.
+        on_call_tool: Handles `tools/call`.
+        on_list_resources: Handles `resources/list`.
+        on_list_resource_templates: Handles `resources/templates/list`.
+        on_read_resource: Handles `resources/read`.
+        on_subscribe_resource: Handles `resources/subscribe`, which only legacy clients send.
+        on_unsubscribe_resource: Handles `resources/unsubscribe`, which only legacy clients send.
+        on_subscriptions_listen: Handles `subscriptions/listen`.
+        on_list_prompts: Handles `prompts/list`.
+        on_get_prompt: Handles `prompts/get`.
+        on_completion: Handles `completion/complete`.
+        on_set_logging_level: Deprecated. Handles `logging/setLevel`.
+        on_ping: Handles `ping`, which only legacy clients send. The default returns an empty result.
+        on_roots_list_changed: Deprecated. Handles `notifications/roots/list_changed`.
+        on_progress: Deprecated. Handles `notifications/progress`.
+    """
+
     @overload
     def __init__(
         self,
