@@ -1692,4 +1692,4 @@ async def test_handle_modern_request_rejects_deeply_nested_json_with_parse_error
             },
         )
     assert response.status_code == 400
-    assert response.json() == {"jsonrpc": "2.0", "id": None, "error": {"code": PARSE_ERROR, "message": "Parse error"}}
+    assert response.json() == {"jsonrpc": "2.0", "id": 1, "error": {"code": PARSE_ERROR, "message": "Parse error"}}

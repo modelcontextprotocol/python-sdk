@@ -452,7 +452,9 @@ async def handle_modern_request(
         decoded = pydantic_core.from_json(body)
     except ValueError:
         # Rejects malformed JSON, oversized integer literals, and nesting past pydantic-core's recursion limit.
-        rej = JSONRPCError(jsonrpc="2.0", id=None, error=ErrorData(code=PARSE_ERROR, message="Parse error"))
+        rej = JSONRPCError(
+            jsonrpc="2.0", id=recover_request_id(body), error=ErrorData(code=PARSE_ERROR, message="Parse error")
+        )
         await _write(rej, scope, receive, send)
         return
     if _is_notification_shaped(decoded):

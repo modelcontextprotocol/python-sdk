@@ -7,7 +7,7 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import ElicitRequestParams, ElicitResult, TextContent
-from pydantic import BaseModel, Field, JsonValue, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from typing_extensions import TypeAliasType
 
 from mcp import Client
@@ -731,30 +731,63 @@ async def test_elicitation_validation_fails_fast_on_invalid_list_elements(use_al
 
 
 @pytest.mark.anyio
-async def test_elicitation_validation_runs_model_validator_transforms() -> None:
-    """SDK-defined: elicitation schemas with `@model_validator` fall through to `schema.model_validate()`."""
+async def test_elicitation_validation_runs_validators_once_preserves_config_and_handles_rebuild() -> None:
+    """SDK-defined: single-pass fail-fast elicitation preserves `hide_input_in_errors`, `extra="allow"`,
+    runs `@model_validator` hooks once, and picks up `model_rebuild(force=True)` changes."""
+    calls: list[str] = []
 
-    class NormalizedForm(BaseModel):
+    class CustomForm(BaseModel):
+        model_config = ConfigDict(hide_input_in_errors=True, extra="allow")
+        tags: list[Literal["a", "b"]]
         name: str
 
+        @model_validator(mode="before")
+        @classmethod
+        def normalize_before(cls, data: Any) -> Any:
+            calls.append("before")
+            data["name"] = data.pop("raw_name").strip()
+            return data
+
         @model_validator(mode="after")
-        def normalize(self) -> "NormalizedForm":
-            self.name = self.name.strip()
+        def check_after(self) -> "CustomForm":
+            calls.append("after")
             return self
 
     mcp = MCPServer()
+    error_texts: list[str] = []
 
     @mcp.tool()
     async def ask(ctx: Context) -> str:
-        res = await ctx.elicit(message="Enter name", schema=NormalizedForm)
+        try:
+            res = await ctx.elicit(message="Enter", schema=CustomForm)
+        except ValueError as exc:
+            error_texts.append(str(exc.__cause__))
+            return "rejected"
         assert res.action == "accept"
+        assert res.data.model_extra == {"bonus": 7}
         return res.data.name
 
+    responses: list[dict[str, Any]] = [
+        {"tags": ["secret_invalid"] * 50, "raw_name": "  alice  "},
+        {"tags": ["a"], "raw_name": "  alice  ", "bonus": 7},
+    ]
+
     async def callback(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
-        return ElicitResult(action="accept", content={"name": "  alice  "})
+        return ElicitResult(action="accept", content=responses.pop(0))
 
     async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
-        result = await client.call_tool("ask", {})
+        r1 = await client.call_tool("ask", {})
+        r2 = await client.call_tool("ask", {})
 
-    assert not result.is_error
-    assert result.content == [TextContent(type="text", text="alice")]
+    assert not r1.is_error and r1.content == [TextContent(type="text", text="rejected")]
+    assert len(error_texts) == 1
+    assert "secret_invalid" not in error_texts[0]
+    assert not r2.is_error and r2.content == [TextContent(type="text", text="alice")]
+    assert calls == ["before", "before", "after"]
+
+    # After `model_rebuild(force=True)`, the cached validator is rebuilt against the new core schema.
+    CustomForm.model_rebuild(force=True)
+    responses.append({"tags": ["b"], "raw_name": "  bob  ", "bonus": 7})
+    async with Client(mcp, mode="legacy", elicitation_callback=callback) as client:
+        r3 = await client.call_tool("ask", {})
+    assert not r3.is_error and r3.content == [TextContent(type="text", text="bob")]

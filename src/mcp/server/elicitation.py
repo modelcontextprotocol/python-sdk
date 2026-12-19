@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Any, Generic, Literal, TypeVar
 
 from mcp_types import RequestId
@@ -21,20 +21,45 @@ ElicitSchemaModelT = TypeVar("ElicitSchemaModelT", bound=BaseModel)
 _PRIMITIVE_SCHEMA_ADAPTER = TypeAdapter[PrimitiveSchemaDefinition](PrimitiveSchemaDefinition)
 
 
+def _construct_elicitation_model(
+    cls: type[BaseModel],
+    validated: tuple[dict[str, Any], dict[str, Any] | None, set[str]],
+) -> BaseModel:
+    values, extra, fields_set = validated
+    instance = cls.model_construct(_fields_set=fields_set, **values)
+    if extra is not None:
+        instance.__pydantic_extra__ = extra
+    instance.model_post_init(None)
+    return instance
+
+
 @lru_cache(maxsize=256)
-def _elicitation_field_validator(schema: type[BaseModel]) -> SchemaValidator | None:
-    """Build a bounded-cache fail-fast field validator for a caller-supplied elicitation schema."""
-    core: Any = enable_collection_fail_fast(schema.__pydantic_core_schema__)
-    definitions: list[CoreSchema] | None = None
-    if core["type"] == "definitions":
-        definitions = core["definitions"]
-        core = core["schema"]
-    if core["type"] == "model":
-        field_schema: CoreSchema = core["schema"]
-        if definitions is not None:
-            field_schema = core_schema.definitions_schema(field_schema, definitions)
-        return SchemaValidator(field_schema)
-    return None
+def _cached_elicitation_validator(schema: type[BaseModel], core_schema_id: int) -> tuple[CoreSchema, SchemaValidator]:
+    source_schema = schema.__pydantic_core_schema__
+    core: Any = enable_collection_fail_fast(source_schema)
+    config: Any = None
+
+    # pydantic-core 2.50+ reuses cls.__pydantic_validator__ when compiling a `model` schema for
+    # an already-built class; replace the root `model` node with an after-validator that constructs
+    # `schema` from its validated `model-fields` tuple so all validators run once with fail_fast.
+    def replace_model(node: Any) -> Any:
+        nonlocal config
+        if node.__class__ is dict and node.get("type") == "model" and node.get("cls") is schema:
+            config = node.get("config")
+            return core_schema.no_info_after_validator_function(
+                partial(_construct_elicitation_model, schema),
+                node["schema"],
+            )
+        return {**node, "schema": replace_model(node["schema"])}
+
+    # Keeping `source_schema` alive in the cache entry prevents `id()` reuse after `model_rebuild()`.
+    return source_schema, SchemaValidator(replace_model(core), config=config)
+
+
+def validate_elicitation_content(schema: type[ElicitSchemaModelT], content: dict[str, Any]) -> ElicitSchemaModelT:
+    """Validate accepted elicitation form content in a single pass with fail-fast collection checks."""
+    _, validator = _cached_elicitation_validator(schema, id(schema.__pydantic_core_schema__))
+    return validator.validate_python(content)
 
 
 class AcceptedElicitation(BaseModel, Generic[ElicitSchemaModelT]):
@@ -192,9 +217,7 @@ async def elicit_with_validation(
         if result.content is None:
             raise ValueError("Received an accepted elicitation with no content")
         try:
-            if (field_validator := _elicitation_field_validator(schema)) is not None:
-                field_validator.validate_python(result.content)
-            validated_data = schema.model_validate(result.content)
+            validated_data = validate_elicitation_content(schema, result.content)
         except ValidationError as e:
             raise ValueError(
                 "Received an accepted elicitation whose content does not match the requested schema"
