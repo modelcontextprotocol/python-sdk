@@ -30,11 +30,11 @@ def configure_logging(
         from rich.highlighter import NullHighlighter
         from rich.logging import RichHandler
 
-        handlers.append(RichHandler(console=Console(stderr=True), highlighter=NullHighlighter()))
+        handlers.append(RichHandler(console=Console(stderr=True), highlighter=NullHighlighter(), keywords=[]))
     except ImportError:  # pragma: no cover
         pass
 
     if not handlers:  # pragma: no cover
         handlers.append(logging.StreamHandler())
 
-    logging.basicConfig(level=level, format="%(message)s", handlers=handlers)
+    logging.basicConfig(level=level, format="%(message).4096s", handlers=handlers)
