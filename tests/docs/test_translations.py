@@ -154,8 +154,16 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def write_current_ui(root: Path, code: str) -> None:
+    write(root / "i18n" / code / "ui.json", json.dumps(dict.fromkeys(t.load_repo(root).ui, "既存")))
+
+
+def read_ui(root: Path) -> dict[str, str]:
+    return json.loads((root / "i18n" / "ja" / "ui.json").read_bytes())
+
+
 def make_repo(tmp_path: Path) -> Path:
-    """A repository with three English prose pages, an excluded page and the ja inputs, nothing translated."""
+    """A repository with three English prose pages, an excluded page and the ja inputs, no page translated."""
     root = tmp_path / "repo"
     write(root / "docs" / "site.yml", CONFIG)
     write(root / "docs" / "index.md", INDEX)
@@ -168,6 +176,7 @@ def make_repo(tmp_path: Path) -> Path:
     write(root / "i18n" / "notices.md", NOTICES)
     write(root / "i18n" / "ja" / "instructions.md", "Japanese rules.\n")
     write(root / "i18n" / "ja" / "glossary.json", json.dumps(GLOSSARY, ensure_ascii=False))
+    write_current_ui(root, "ja")
     return root
 
 
@@ -1018,6 +1027,7 @@ def test_translate_without_lang_works_through_every_language_with_that_languages
     write(root / "i18n" / "languages.yml", LANGUAGES + "  - code: ko\n    name: 한국어\n    hreflang: ko\n")
     write(root / "i18n" / "ko" / "instructions.md", "Korean rules.\n")
     write(root / "i18n" / "ko" / "glossary.json", json.dumps({"keep": ["MCP"], "terms": []}))
+    write_current_ui(root, "ko")
     fake = FakeTranslator(
         [INDEX_JA, INDEX_JA, TOOLS_JA, TOOLS_JA, TRANSLATIONS_JA, TRANSLATIONS_JA, NOTICES_JA, NOTICES_JA]
     )
@@ -1219,3 +1229,95 @@ ja (日本語): 1 missing, 1 outdated, 1 current, 1 removable
             "",
         )
     )
+
+
+def test_translate_replaces_a_renamed_nav_group_in_ui_json_and_keeps_the_other_strings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tool-defined: a nav change needs no hand edit, and the model cannot change text it was not asked for."""
+    root = make_repo(tmp_path)
+    write(root / "docs" / "site.yml", CONFIG.replace("All:", "Old name:"))
+    write_current_ui(root, "ja")
+    translate_all(capsys, root)
+    expected = read_ui(root) | {"Basics": "基本"}
+    del expected["Old name"]
+    write(root / "docs" / "site.yml", CONFIG.replace("All:", "Basics:"))
+    assert run(capsys, root, "status")[1] == snapshot("""\
+ja (日本語): 0 missing, 1 outdated, 4 current, 0 removable
+  outdated  ui.json  (1 to translate)
+""")
+
+    code, _, err = translate(capsys, root, translator=FakeTranslator(['{"Basics": "基本", "Search": "変更"}']))
+
+    assert (code, err) == (0, "")
+    assert read_ui(root) == expected
+    assert translate(capsys, root) == (0, "ja: nothing to translate\n", "")
+
+
+def test_translate_removes_an_unused_string_from_ui_json_without_calling_the_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tool-defined: like a removed section of a page, removed text needs no credentials."""
+    root = make_repo(tmp_path)
+    translate_all(capsys, root)
+    current = read_ui(root)
+    write(root / "i18n" / "ja" / "ui.json", json.dumps(current | {"Unused": "未使用"}))
+
+    assert translate(capsys, root)[0] == 0
+    assert read_ui(root) == current
+
+
+def test_naming_ui_json_in_pages_retranslates_the_template_and_nav_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tool-defined: this is how a glossary change reaches existing strings."""
+    root = make_repo(tmp_path)
+    write(root / "docs" / "site.yml", CONFIG.replace("Guides:", "A tab:").replace("Tools.}", "Tools., label: A label}"))
+    reply = dict.fromkeys([*read_ui(root), "Copy code", "A tab", "A label"], "新規")
+
+    code, _, err = translate(capsys, root, "--pages", "ui.json", translator=FakeTranslator([json.dumps(reply)]))
+
+    assert (code, err) == (0, "")
+    assert read_ui(root) == reply
+
+
+@pytest.mark.parametrize(
+    ("reply", "finding"),
+    [
+        ("ツール", snapshot("the reply is not a JSON object of strings")),
+        ("{}", snapshot("no translation of 'Tools'")),
+        ('{"Tools": "道具"}', snapshot("banned rendering '道具' of 'tool' appears: use 'ツール'")),
+    ],
+    ids=["not-json", "missing-key", "glossary"],
+)
+def test_an_unusable_ui_reply_fails_after_the_repair_turns_and_leaves_ui_json_unchanged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reply: str, finding: str
+) -> None:
+    """Tool-defined: the model is told what to fix, as it is for a page."""
+    root = make_repo(tmp_path)
+    translate_all(capsys, root)
+    before = read_ui(root)
+    write(root / "docs" / "site.yml", CONFIG.replace("All:", "Tools:"))
+    fake = FakeTranslator([reply] * 3)
+
+    code, _, err = translate(capsys, root, translator=fake)
+
+    assert (code, err) == (1, f"ja: error: ui.json: unfixed after 2 repairs: {finding}\n")
+    assert finding in fake.conversations[1][-1].content
+    assert read_ui(root) == before
+
+
+def test_the_ui_request_includes_a_page_title_translated_in_the_same_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tool-defined: a new group's name can match its new page, even when there is room to request both at once."""
+    root = make_repo(tmp_path)
+    translate_all(capsys, root)
+    (root / "i18n" / "ja" / "pages" / "tools.md").unlink()
+    write(root / "docs" / "site.yml", CONFIG.replace("All:", "Tools:"))
+    fake = FakeTranslator([TOOLS_JA, '{"Tools": "ツール"}'])
+
+    code, _, err = translate(capsys, root, jobs=2, translator=fake)
+
+    assert (code, err) == (0, "")
+    assert '"Tools": "ツール"' in fake.conversations[1][0].content

@@ -9,7 +9,8 @@ English under `docs/` is the source of truth. Every language in
 that language's hand-written `instructions.md` and `glossary.json` plus the
 shared `i18n/general-prompt.md`. Corrections go into those inputs, never into
 the generated pages. Each generated page records, in its own front matter, the
-English section hashes it reflects; nothing else tracks state.
+English section hashes it reflects; nothing else tracks state. The text outside
+the pages is generated into `i18n/<code>/ui.json`, keyed by its English.
 
 Usage (from the repository root):
     python -m docs_site.translations status [--lang CODE]
@@ -39,11 +40,13 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, cast, get_args
 
 import yaml
+from pydantic import TypeAdapter, ValidationError
 
 from docs_site.config import ROOT, Language, Registry, load_config, load_registry
 from docs_site.links import page_url
 from docs_site.model import BuildError
 from docs_site.syntax import CODE_SPAN, FRONT_MATTER, Parser
+from docs_site.theme import ui_strings
 
 # Bumped only when the generated-file contract changes; older files then read as missing.
 TOOL_VERSION = 1
@@ -59,6 +62,7 @@ DEFAULT_JOBS = 8
 # a request fails its page; generous, since many pages share one rate limit.
 API_RETRIES = 6
 NOTICES_PAGE = "i18n/notices.md"
+UI_FILE = "ui.json"
 # The nav page the notices link to for how the translations are made.
 TRANSLATIONS_DOC = "translations.md"
 
@@ -384,6 +388,7 @@ class Repo:
     i18n: Path
     registry: Registry
     translatable: list[str]
+    ui: dict[str, str]
     renderer: Parser
     # python-markdown instances are not thread-safe; pages render one at a time.
     _render_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -455,12 +460,13 @@ def load_repo(root: Path) -> Repo:
         BuildError: Any of them is missing or malformed.
     """
     registry = load_registry(root)
-    prose = [guide.page for guide in load_config(root).guides]
+    config = load_config(root)
+    prose = [guide.page for guide in config.guides]
     notices = parse_notices(read_english(root / NOTICES_PAGE))
     if missing := [kind for kind in get_args(NoticeKind) if kind not in notices]:
         raise ConfigError(f"{root / NOTICES_PAGE}: missing `## ... {{#id}}` sections for {missing}")
     translatable = [page for page in prose if not _excluded(page, registry.exclude)]
-    return Repo(root, root / "docs", root / "i18n", registry, translatable, Parser())
+    return Repo(root, root / "docs", root / "i18n", registry, translatable, ui_strings(config), Parser())
 
 
 # ---- Page status ----
@@ -822,7 +828,7 @@ def select_jobs(states: Sequence[PageState], pages: Sequence[str]) -> list[Job]:
     Raises:
         ConfigError: A `pages` entry is not a translatable page.
     """
-    if unknown := [page for page in pages if page not in {state.page.key for state in states}]:
+    if unknown := [page for page in pages if page not in {UI_FILE, *(state.page.key for state in states)}]:
         raise ConfigError(f"not translatable pages (nav paths such as servers/tools.md): {unknown}")
     if pages:  # a previous translation would carry nothing forward and only anchor the model on it
         return [_fresh(state) for state in states if state.page.key in pages]
@@ -891,8 +897,6 @@ def translate_page(repo: Repo, inputs: Inputs, job: Job, translator: Translator,
         PageError: The page could not be produced (API failure, refusal, or unrepairable structure).
         ConfigError: The credentials were rejected.
     """
-    if not job.open:
-        return reassemble(repo, job)
     english = job.state.english
     ids = repo.heading_ids(english)
     system, messages = system_prompt(inputs), build_messages(job)
@@ -918,13 +922,88 @@ def translate_page(repo: Repo, inputs: Inputs, job: Job, translator: Translator,
     raise PageError(f"unfixed after {MAX_REPAIRS} repairs: " + "; ".join(findings))
 
 
+_UI_TRANSLATIONS = TypeAdapter(dict[str, str])
+
+
+@dataclass(frozen=True)
+class UiJob:
+    """An update to one language's `ui.json`: the strings the model translates, and the translations to keep."""
+
+    open: list[str]
+    kept: dict[str, str]
+
+
+def select_ui_job(repo: Repo, language: Language, pages: Sequence[str] = ()) -> UiJob | None:
+    """The job that adds new strings and drops unused ones, or that starts afresh if `pages` names the file."""
+    if pages:
+        return UiJob(list(repo.ui), {}) if UI_FILE in pages else None
+    stored = stored_ui(repo.root, language)
+    if stored.keys() == repo.ui.keys():
+        return None
+    kept = {english: text for english, text in stored.items() if english in repo.ui}
+    return UiJob([english for english in repo.ui if english not in kept], kept)
+
+
+def _ui_json(strings: dict[str, str]) -> str:
+    return json.dumps(strings, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def ui_request(repo: Repo, language: Language, job: UiJob) -> str:
+    """The request includes the translated page titles and two whole pages, so that labels use the same words."""
+    pages = {key: body for key, (body, _) in stored_pages(repo, language).items() if key in repo.translatable}
+    titles = {
+        english.text: translated.text
+        for key, body in pages.items()
+        for english, translated in zip(parse_headings(read_english(repo.docs / key))[:1], parse_headings(body))
+    }
+    samples = "\n".join(pages[key] for key in ("index.md", TRANSLATIONS_DOC) if key in pages)
+    return (
+        f"<translated-pages>\n{samples}</translated-pages>\n\n"
+        f"<translated-page-titles>\n{_ui_json(titles)}</translated-page-titles>\n\n"
+        f"<existing-translations>\n{_ui_json(job.kept)}</existing-translations>\n\n"
+        "Translate this interface text. Each key is the English, and its value says where the site shows it.\n"
+        "Return only a JSON object with the same keys, each mapped to its translation as plain text.\n\n"
+        f"<strings>\n{_ui_json({english: repo.ui[english] for english in job.open})}</strings>"
+    )
+
+
+def translate_ui(repo: Repo, inputs: Inputs, job: UiJob, translator: Translator, model: str, usage: Usage) -> str:
+    """Translate the open strings and return the new `ui.json`; token usage accumulates into `usage`.
+
+    Raises:
+        PageError: The request failed, or the reply was still unusable after the repair turns.
+        ConfigError: The credentials were rejected.
+    """
+    system, messages = system_prompt(inputs), [Message("user", ui_request(repo, inputs.language, job))]
+    findings: list[str] = []
+    for _ in range(1 + MAX_REPAIRS):
+        completion = translator.complete(model=model, system=system, messages=messages, max_tokens=OUTPUT_TOKEN_BUDGET)
+        usage.add(completion.usage)
+        try:
+            reply = _UI_TRANSLATIONS.validate_json(unwrap("", completion.text))
+        except ValidationError:
+            findings = ["the reply is not a JSON object of strings"]
+        else:
+            new = {english: reply.get(english, "").strip() for english in job.open}
+            findings = [f"no translation of {english!r}" for english, text in new.items() if not text]
+            for english, text in new.items():
+                findings += validate(english, text, inputs.glossary, repr(english))
+            if not findings:
+                return _ui_json(job.kept | new)
+        repair = "Fix these problems and return the full JSON object: " + "; ".join(findings)
+        messages += [Message("assistant", completion.text), Message("user", repair)]
+    raise PageError(f"unfixed after {MAX_REPAIRS} repairs: " + "; ".join(findings))
+
+
 def command_translate(repo: Repo, args: argparse.Namespace, translator: Translator | None) -> int:
     codes = list(dict.fromkeys(args.lang))  # each language once, in the order given
     languages = [repo.language(code) for code in codes] if codes else repo.registry.languages
-    per_language: list[list[tuple[Inputs, Job]]] = []
+    per_language: list[list[tuple[Inputs, Job | UiJob]]] = []
     for language in languages:
         inputs = repo.inputs(language)
-        jobs = select_jobs([classify(page) for page in repo.pages(language)], args.pages)
+        jobs: list[Job | UiJob] = [*select_jobs([classify(page) for page in repo.pages(language)], args.pages)]
+        if ui_job := select_ui_job(repo, language, args.pages):
+            jobs.append(ui_job)
         if not jobs:
             print(f"{language.code}: nothing to translate")
         per_language.append([(inputs, job) for job in jobs])
@@ -940,11 +1019,16 @@ def command_translate(repo: Repo, args: argparse.Namespace, translator: Translat
     if translator is None and any(job.open for _, job in work):
         translator = anthropic_translator()
 
-    def produce(inputs: Inputs, job: Job) -> tuple[str | PageError | ConfigError, Usage]:
+    def produce(inputs: Inputs, job: Job | UiJob) -> tuple[str | PageError | ConfigError, Usage]:
         """The page body, or why it failed or must stop the run, with the tokens it cost; runs on a pool thread."""
         spent = Usage()
         try:
-            body = translate_page(repo, inputs, job, translator, model, spent) if translator else reassemble(repo, job)
+            if translator is None or not job.open:
+                body = _ui_json(job.kept) if isinstance(job, UiJob) else reassemble(repo, job)
+            elif isinstance(job, UiJob):
+                body = translate_ui(repo, inputs, job, translator, model, spent)
+            else:
+                body = translate_page(repo, inputs, job, translator, model, spent)
         except (PageError, ConfigError) as exc:
             return exc, spent
         return body, spent
@@ -952,8 +1036,8 @@ def command_translate(repo: Repo, args: argparse.Namespace, translator: Translat
     active = sorted({inputs.language.code for inputs, _ in work}, key=[lang.code for lang in languages].index)
     print(f"translating {len(work)} pages ({', '.join(active)}), {args.jobs} at a time, with {model}", flush=True)
     usage, failed = Usage(), False
-    queue = deque(work)
-    running: dict[Future[tuple[str | PageError | ConfigError, Usage]], tuple[Language, Job]] = {}
+    queue = deque(sorted(work, key=lambda item: isinstance(item[1], UiJob)))
+    running: dict[Future[tuple[str | PageError | ConfigError, Usage]], tuple[Language, Job | UiJob]] = {}
     stopped: ConfigError | None = None  # rejected credentials: start nothing more, keep what still lands
     pool = ThreadPoolExecutor(max_workers=args.jobs)
     try:
@@ -962,6 +1046,8 @@ def command_translate(repo: Repo, args: argparse.Namespace, translator: Translat
         # flight are still collected, and written if they made it, before the run stops.
         while (queue and stopped is None) or running:
             while queue and stopped is None and len(running) < args.jobs:
+                if isinstance(queue[0][1], UiJob) and any(isinstance(other, Job) for _, other in running.values()):
+                    break  # `ui_request` reads the translated pages, so they are written first
                 inputs, job = queue.popleft()
                 running[pool.submit(produce, inputs, job)] = (inputs.language, job)
             for future in wait(running, return_when=FIRST_COMPLETED).done:
@@ -971,15 +1057,19 @@ def command_translate(repo: Repo, args: argparse.Namespace, translator: Translat
                 if isinstance(result, ConfigError):
                     stopped = stopped or result
                     continue
-                page = job.state.page
+                key = UI_FILE if isinstance(job, UiJob) else job.state.page.key
                 if isinstance(result, PageError):
                     failed = True
-                    print(f"{language.code}: error: {page.key}: {result}", file=sys.stderr)
+                    print(f"{language.code}: error: {key}: {result}", file=sys.stderr)
                     continue
-                page.target.parent.mkdir(parents=True, exist_ok=True)
-                page.target.write_text(with_provenance(result, job.state.hashes), encoding="utf-8", newline="\n")
-                done = f"{len(job.open)} of {len(job.state.hashes)} sections"
-                print(f"{language.code}: translated {page.key} ({done})", flush=True)
+                if isinstance(job, UiJob):
+                    target, total = repo.i18n / language.code / UI_FILE, f"{len(repo.ui)} strings"
+                else:
+                    target, total = job.state.page.target, f"{len(job.state.hashes)} sections"
+                    result = with_provenance(result, job.state.hashes)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(result, encoding="utf-8", newline="\n")
+                print(f"{language.code}: translated {key} ({len(job.open)} of {total})", flush=True)
     except KeyboardInterrupt:
         # The pool's threads are not daemons: left to them, the process would sit until every
         # page in flight finished (and was thrown away). Leave now instead.
@@ -1017,6 +1107,19 @@ def stored_notices(repo: Repo, language: Language) -> dict[str, Notice]:
     return {**parse_notices(state.english), **parse_notices(state.translation.body if state.translation else "")}
 
 
+def stored_ui(root: Path, language: Language) -> dict[str, str]:
+    """The translations in the language's `ui.json`, keyed by their English.
+
+    Raises:
+        ConfigError: The file is not a JSON object of strings.
+    """
+    file = root / "i18n" / language.code / UI_FILE
+    try:
+        return _UI_TRANSLATIONS.validate_json(file.read_bytes()) if file.exists() else {}
+    except ValidationError as exc:
+        raise ConfigError(f"{file}: {exc}") from exc
+
+
 def render_notice(notice: Notice, kind: NoticeKind, page: str) -> str:
     """The notice as an admonition (collapsed for translated pages) with its placeholder links filled."""
     body = notice.body.replace("(ENGLISH_PAGE)", f"({page_url(page)})")
@@ -1036,6 +1139,8 @@ def command_status(repo: Repo, args: argparse.Namespace) -> int:
         states = [classify(page) for page in repo.pages(language)]
         strays = removable(repo, language)
         counts = Counter(state.status for state in states)
+        if ui_job := select_ui_job(repo, language):
+            counts["outdated"] += 1
         print(
             f"{language.code} ({language.name}): {counts['missing']} missing, {counts['outdated']} outdated,"
             f" {counts['current']} current, {len(strays)} removable"
@@ -1043,6 +1148,8 @@ def command_status(repo: Repo, args: argparse.Namespace) -> int:
         for state in states:
             if state.status != "current":
                 print(f"  {state.status:<9} {state.page.key}" + (f"  ({state.note})" if state.note else ""))
+        if ui_job:
+            print(f"  {'outdated':<9} {UI_FILE}  ({len(ui_job.open)} to translate)")
         for page in strays:
             print(f"  {'removable':<9} {page}  (git rm i18n/{language.code}/pages/{page})")
     return 0

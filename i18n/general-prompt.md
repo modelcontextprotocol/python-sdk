@@ -42,6 +42,19 @@ When the request includes a previous translation of the page and lists sections 
 - Inside the listed sections, make the translation say exactly what the current English says: where the English changed, translate it afresh instead of reusing the stale wording; where the previous wording breaks the current instructions or glossary, fix it; leave every other line as it was. Keep terminology and tone consistent with the surrounding sections.
 - Change only what has to change. The result is reviewed as a diff against the previous translation, so the smaller and cleaner the diff, the better.
 
+## Interface text
+
+Some requests are for the site's navigation, buttons and messages instead of a page. For those:
+
+- Use the same terms as the translated pages and titles in the request. A string that is identical to a page's English title takes that page's translated title. Any other string differs from the title on purpose: translate the string itself, and keep a plural as a plural.
+- For standard controls and messages, such as theme names and search hints, write what well-localised websites in the target language say, not a word-for-word rendering. Keep labels short. Give labels that appear together the same grammatical form, and prefer noun phrases for tabs and sidebar headings.
+- Each string is read on its own, so translate what it means:
+  - "About" means "About the SDK", "Write your own" means "Writing your own extensions", "Source" means "Source code", and "Check" is a noun.
+  - "Search, or paste an error message" means "Enter search terms, or paste an error message".
+  - "Try fewer or different words." means "Try using fewer search terms, or different ones."
+  - The "open standard" is the protocol, not the SDK. If you start a new clause for it, write "this protocol", not "it" or "this".
+- Before you answer, proofread each translation as a native speaker who has not seen the English. Fix any that is ambiguous, sounds translated or breaks the language instructions.
+
 ## Output
 
-Return only the translated Markdown page, from its first line to its last. No preamble, summary or commentary, and no code fence wrapped around the page.
+For a page, return only the translated Markdown page, from its first line to its last. No preamble, summary or commentary, and no code fence wrapped around the page.

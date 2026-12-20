@@ -287,6 +287,11 @@
       "source": "Try it",
       "target": "इसे आज़माएँ",
       "note": "Recurring section heading above a runnable example; one rendering everywhere (with the nuqta and chandrabindu: आज़माएँ), not आज़माएं on some pages and इसे try करें on others. Provisional pending native review."
+    },
+    {
+      "source": "System / Light / Dark",
+      "target": "System / Light / Dark",
+      "note": "The options in the site's theme menu stay in English, capitalised. On their own, हल्का and गहरा read as \"lightweight\" and \"deep\". Provisional pending native review."
     }
   ]
 }

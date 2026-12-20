@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, nodes
 from markupsafe import Markup
 
 from docs_site.config import Config
@@ -57,6 +57,22 @@ def outline(headings: Sequence[Heading]) -> list[tuple[Heading, list[Heading]]]:
         else:
             result.append((heading, []))
     return result
+
+
+def ui_strings(config: Config) -> dict[str, str]:
+    """The English text that `ui.json` translates, each with a description of where the site shows it."""
+    strings = dict.fromkeys(["Check", "Info", "Note", "Tip", "Warning"], "the title of an admonition")
+    for file in sorted(TEMPLATES.rglob("*.html")):
+        source = file.read_text(encoding="utf-8")
+        for call in Environment(autoescape=True).parse(source).find_all(nodes.Call):
+            if isinstance(call.node, nodes.Name) and call.node.name == "t":
+                strings[call.args[0].as_const()] = f"{file.name}: {source.splitlines()[call.lineno - 1].strip()}"
+    for tab, groups in config.nav.items():
+        for group, guides in groups.items():
+            strings.update({guide.label: "a short sidebar link" for guide in guides if guide.label})
+            strings[group] = f"the sidebar heading above {', '.join(guide.page for guide in guides)}"
+        strings[tab] = f"a tab in the header, and {strings[tab]}" if tab in groups else "a tab in the header"
+    return strings
 
 
 class Templates:

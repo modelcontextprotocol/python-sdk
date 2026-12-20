@@ -21,6 +21,7 @@ from docs_site.reference import Reference, SymbolFinder, reference_pages, write_
 from docs_site.render import Renderer
 from docs_site.syntax import Fence, Parser
 from docs_site.theme import Assets, Templates
+from docs_site.translations import stored_ui
 
 NOT_FOUND = Page(url="/404.html", title="Page not found", noindex=True)
 
@@ -113,9 +114,7 @@ class Builder:
         )
         languages = [english_guides(config, english)]
         for language in self._translations:
-            file = self._root / "i18n" / language.code / "ui.json"
-            strings: dict[str, str] = json.loads(file.read_bytes()) if file.exists() else {}
-            renderer = replace(english, templates=Templates(config, assets, strings))
+            renderer = replace(english, templates=Templates(config, assets, stored_ui(self._root, language)))
             languages.append(translated_guides(config, language, renderer, english, self._warn))
         return languages
 
