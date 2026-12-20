@@ -78,6 +78,7 @@ nav:
       - MCP Apps: advanced/apps.md
       - Skills: advanced/skills.md
   - Troubleshooting: troubleshooting.md
+  - MCPServer and FastMCP: fastmcp.md
   - Translations: translations.md
   - Migration Guide: migration.md
   - API Reference: api/

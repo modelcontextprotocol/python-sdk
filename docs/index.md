@@ -91,6 +91,7 @@ You wrote two Python functions with type hints and a docstring. The SDK does the
 * Hunting an exact error message? **[Troubleshooting](troubleshooting.md)** is keyed by the verbatim text.
 * Wondering what changed in v2? **[What's new in v2](whats-new.md)** is the five-minute tour.
 * Migrating from v1? Start with the **[Migration Guide](migration.md)**.
+* Wondering how this SDK relates to FastMCP? See **[MCPServer and FastMCP](fastmcp.md)**.
 * Hunting for an exact signature? The **[API Reference](api/mcp/index.md)** is generated from the source.
 * Reading with an LLM? This documentation is also published in the [llms.txt](https://llmstxt.org/) format:
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) is an index of the pages, and
