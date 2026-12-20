@@ -86,7 +86,8 @@ class Renderer:
                 return [
                     "\n".join(self._list_item(item.label, item.url, docstrings.summary(item.obj)) for item in items)
                 ]
-            case Guides(links):
+            case Guides():
+                links = [*block.links, *block.collapsed]
                 return ["Used in these guides: " + ", ".join(f"[{to.label}]({self.site_url}{to.url})" for to in links)]
             case Member(entry, blocks=blocks):
                 return [f"### {entry.qualified_name}", *(text for child in blocks for text in self._paragraphs(child))]

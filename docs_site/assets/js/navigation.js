@@ -16,7 +16,7 @@ function setUpSidebar(sidebar, sectionName) {
   reveal(sidebar, currentPage);
 
   // In a narrow window the sidebar is a popover that covers the page.
-  const close = () => sidebar.togglePopover?.(false);
+  const close = () => sidebar.togglePopover(false);
   sidebar.addEventListener("toggle", () => reveal(sidebar, currentPage));
   document.addEventListener("focusin", ({ target }) => {
     if (!sidebar.contains(target)) close();

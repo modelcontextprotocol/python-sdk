@@ -9,7 +9,7 @@ for (const menu of $$(".menu")) {
     menu.style.left = `${Math.min(button.getBoundingClientRect().left, rightmost)}px`;
   });
   document.addEventListener("focusin", ({ target }) => {
-    if (target !== button && !menu.contains(target)) menu.togglePopover?.(false);
+    if (target !== button && !menu.contains(target)) menu.togglePopover(false);
   });
 }
 
@@ -20,11 +20,17 @@ $("#languages").addEventListener("beforetoggle", () => {
 
 // For browsers without popovers. See 90-older-browsers.css.
 if (!("popover" in document.body)) {
+  for (const popover of $$("[popover]")) {
+    popover.togglePopover = (open = !popover.classList.contains("open")) => {
+      if (open) popover.dispatchEvent(new Event("beforetoggle"));
+      popover.classList.toggle("open", open);
+    };
+  }
   document.addEventListener("click", ({ target }) => {
     const id = target.closest("[popovertarget]")?.getAttribute("popovertarget");
     for (const popover of $$("[popover]")) {
-      if (popover.id === id) popover.classList.toggle("open");
-      else if (!popover.contains(target)) popover.classList.remove("open");
+      if (popover.id === id) popover.togglePopover();
+      else if (!popover.contains(target)) popover.togglePopover(false);
     }
   });
 }

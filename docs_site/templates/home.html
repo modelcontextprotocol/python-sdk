@@ -34,8 +34,8 @@
           {% for call in home.calls %}
             <div role="tabpanel" id="demo-panel-{{ loop.index }}" aria-labelledby="demo-tab-{{ loop.index }}"
                  tabindex="0"{{ " hidden" if not loop.first }}>
-              <pre class="call"><code>{{ highlight(call.code, "python") }}</code></pre>
-              <pre><code>{{ highlight(call.result, "json") }}</code></pre>
+              <pre class="call" translate="no"><code>{{ highlight(call.code, "python") }}</code></pre>
+              <pre translate="no"><code>{{ highlight(call.result, "json") }}</code></pre>
             </div>
           {% endfor %}
         </div>

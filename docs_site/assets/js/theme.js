@@ -14,7 +14,7 @@ for (const button of buttons) {
     root.dataset.theme = button.value;
     preferences.set("theme", button.value);
     markCurrent();
-    $("#themes").hidePopover?.();
+    $("#themes").togglePopover(false);
   });
 }
 markCurrent();

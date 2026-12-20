@@ -113,6 +113,16 @@ test("hovering an SDK name in an example shows its signature until Escape is pre
   await expect(page.getByRole("tooltip")).toBeHidden();
 });
 
+test("the signature of a focused SDK name stays open when the pointer moves", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("servers/tools/");
+  await page.locator('pre [data-symbol$="MCPServer.tool"]').first().focus();
+  await expect(page.getByRole("tooltip")).toBeVisible();
+  await page.mouse.move(1, 1);
+  await page.clock.runFor(1000);
+  await expect(page.getByRole("tooltip")).toBeVisible();
+});
+
 for (const [name, expected] of [
   ["Copy code", /^from mcp.*\n/],
   ["Copy as Markdown", /^# Tools\n/],

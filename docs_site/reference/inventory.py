@@ -49,7 +49,10 @@ def write_inventory(reference: Reference, project: str) -> bytes:
         paths.update(f"{path}.{name}" for path in [cls.obj.path, *cls.import_paths] for name in cls.obj.all_members)
     for path in paths:
         if entry := reference.find(path):
-            role = ("attr" if entry.owner else "data") if entry.obj.is_attribute else entry.obj.kind.value
+            if entry.owner:
+                role = "attribute" if entry.obj.is_attribute else "method"
+            else:
+                role = "data" if entry.obj.is_attribute else entry.obj.kind.value
             priority = 1 if path == entry.path else 2
             rows[path] = f"py:{role} {priority} {entry.url[1:]}"
 

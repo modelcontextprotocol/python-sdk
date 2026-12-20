@@ -47,6 +47,7 @@ document.addEventListener("pointerover", ({ target, pointerType }) => {
   clearTimeout(timer);
   const link = target.closest("[data-symbol]");
   if (card.contains(target) || link === currentLink) return;
+  if (!link && currentLink?.matches(":focus-visible")) return;
   timer = setTimeout(() => (link ? show(link) : hide()), HOVER_DELAY);
 });
 document.addEventListener("focusin", ({ target }) => {
