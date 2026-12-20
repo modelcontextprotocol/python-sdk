@@ -3,7 +3,7 @@
 # Serve the documentation locally with live reload.
 #
 # Usage:
-#   scripts/serve-docs.sh [--lang ja] [--port 8000]
+#   scripts/serve-docs.sh [--lang ja] [--host 127.0.0.1] [--port 8000]
 #
 set -euo pipefail
 

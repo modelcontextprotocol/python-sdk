@@ -53,7 +53,9 @@ class Config(Settings):
     home: Guide
     demo: Demo
     nav: dict[str, dict[str, Annotated[list[Guide], Field(min_length=1)]]]
-    redirects: dict[Annotated[str, Field(pattern=r"^(/[\w-]+)+/$")], str] = {}
+    redirects: dict[
+        Annotated[str, Field(pattern=r"^(/[\w-]+)+/$")], Annotated[str, Field(pattern="^(/|https://)")]
+    ] = {}
     """The old URL of each page that moved, and its new URL."""
     reference: ReferenceConfig
 
@@ -99,8 +101,9 @@ def load_registry(root: Path) -> Registry:
 def docs_files(root: Path) -> list[str]:
     """The pages and images under `docs/`, except in `api/`, whose URLs belong to the API reference."""
     docs = root / "docs"
-    files = (path.relative_to(docs) for path in docs.rglob("[!.]*") if path.is_file() and path != root / CONFIG_FILE)
-    return sorted(file.as_posix() for file in files if file.parts[0] != "api")
+    files = (path.relative_to(docs) for path in docs.rglob("*") if path.is_file() and path != root / CONFIG_FILE)
+    visible = (file for file in files if not any(part.startswith(".") for part in file.parts))
+    return sorted(file.as_posix() for file in visible if file.parts[0] != "api")
 
 
 def load_config(root: Path) -> Config:

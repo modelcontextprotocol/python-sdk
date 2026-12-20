@@ -69,11 +69,13 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     build.add_argument("--out", type=Path, default=root / "site", help="the directory to replace (default: site)")
     serve = commands.add_parser("serve", help="serve the site, and reload it when a file changes")
     serve.add_argument("--lang", nargs="+", metavar="CODE", default=[], help="languages to serve besides English")
+    serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)
 
     if args.command == "serve":
-        uvicorn.run(DevServer(root, lambda: create_builder(root, args.lang)).app, port=args.port, access_log=False)
+        server = DevServer(root, lambda: create_builder(root, args.lang))
+        uvicorn.run(server.app, host=args.host, port=args.port, access_log=False)
         return 0
     try:
         files = create_builder(root, args.lang).build()

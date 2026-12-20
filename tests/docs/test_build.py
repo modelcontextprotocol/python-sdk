@@ -538,6 +538,14 @@ warning: /ja/migration/ links to /ja/gone/, which does not exist
     assert select(site, "/ja/servers/tools/", "h1[lang=en], .admonition-title") == ["Tools", "In English"]
 
 
+def test_files_in_a_hidden_directory_are_not_published(repo: Repo) -> None:
+    """Editors keep their settings and notes in such directories."""
+    repo.write("docs/.editor/note.md", "# Note\n")
+    repo.write("docs/.editor/settings.json", "{}")
+
+    assert [url for url in repo.build() if ".editor" in url] == []
+
+
 @pytest.mark.anyio
 async def test_dev_server_shows_a_build_error_and_then_the_fixed_page(repo: Repo) -> None:
     """A page reloads when `/_version` differs from the version in its script."""

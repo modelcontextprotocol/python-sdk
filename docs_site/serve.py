@@ -4,6 +4,7 @@ import mimetypes
 import threading
 import traceback
 from collections.abc import Callable
+from contextlib import suppress
 from html import escape
 from pathlib import Path
 
@@ -18,6 +19,9 @@ from docs_site.model import BuildError
 
 _SDK_FILES = ["src/**/*.py", CONFIG_FILE]
 _PAGE_FILES = ["docs/**/*.*", "docs_src/**/*.py", "i18n/**/*.*", "docs_site/assets/**/*.*", "docs_site/**/*.html"]
+
+# Python's built-in table. The module-level one includes the Windows registry, which can map `.js` to plain text.
+_MIME_TYPES = mimetypes.MimeTypes()
 
 _RELOAD_SCRIPT = """<script>
   const reloadTimer = setInterval(async () => {
@@ -40,8 +44,13 @@ class DevServer:
         self._site: tuple[str, dict[str, bytes]] | None = None
 
     def _version(self, *patterns: str) -> str:
-        stats = {path: path.lstat() for pattern in patterns for path in self._root.glob(pattern)}
-        return str(hash(frozenset((path, stat.st_mtime_ns, stat.st_size) for path, stat in stats.items())))
+        paths = (path for pattern in patterns for path in self._root.glob(pattern) if not path.name.startswith("."))
+        stats: set[tuple[Path, int, int]] = set()
+        for path in paths:
+            with suppress(FileNotFoundError):  # An editor or git can remove a file during the scan.
+                stat = path.lstat()
+                stats.add((path, stat.st_mtime_ns, stat.st_size))
+        return str(hash(frozenset(stats)))
 
     def _files(self, version: str) -> dict[str, bytes]:
         with self._lock:
@@ -71,4 +80,4 @@ class DevServer:
             return HTMLResponse(files[NOT_FOUND.url].decode() + script, 404)
         if file.endswith(".html"):
             return HTMLResponse(files[file].decode() + script)
-        return Response(files[file], media_type=mimetypes.guess_type(file)[0] or "text/plain")
+        return Response(files[file], media_type=_MIME_TYPES.guess_type(file)[0] or "text/plain")
