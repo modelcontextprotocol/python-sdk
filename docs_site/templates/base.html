@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="{{ language.hreflang }}" data-root="/">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{ head }}
+  {% if markdown_url %}
+    <link rel="alternate" type="text/markdown" href="{{ markdown_url }}">
+  {% endif %}
+  <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="/assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  {# Inline, so that the saved theme is in place before the first paint. #}
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "" } catch {}</script>
+  <link rel="stylesheet" href="{{ asset('site.css') }}">
+  {% if is_api %}
+    <link rel="stylesheet" href="{{ asset('api.css') }}">
+  {% endif %}
+  <noscript><link rel="stylesheet" href="{{ asset('noscript.css') }}"></noscript>
+  <script type="module" src="{{ asset('js/site.js') }}"></script>
+  <script type="speculationrules">{"prefetch": [{"where": {"href_matches": "/*"}, "eagerness": "moderate"}]}</script>
+</head>
+<body class="{% block kind %}{% endblock %}">
+  {% include "icons.svg" %}
+  <a class="skip" href="#main-content">{{ t("Skip to content") }}</a>
+  {% include "partials/header.html" %}
+  <div class="layout">
+    {% include "partials/sidebar.html" %}
+    {% block body %}{% endblock %}
+  </div>
+  <footer class="foot">
+    <span>{{ icon("mcp") }}{{ site.name }}</span>
+    <a href="https://modelcontextprotocol.io/specification/latest">{{ t("MCP specification") }}</a>
+    <a href="{{ site.repo }}">GitHub</a>
+    <a href="https://pypi.org/project/mcp/">PyPI</a>
+    <a href="{{ site.url }}/v1/">{{ t("v1 docs") }}</a>
+    <a href="/llms.txt">llms.txt</a>
+  </footer>
+  {% include "partials/search.html" %}
+  <div class="visually-hidden" id="copy-status" role="status" aria-live="polite"
+       data-copied="{{ t('Copied') }}" data-failed="{{ t('Could not copy') }}"></div>
+  {% if page.moved %}
+    <script type="application/json" id="moved-anchors">{{ page.moved|tojson }}</script>
+  {% endif %}
+</body>
+</html>

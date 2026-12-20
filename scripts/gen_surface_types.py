@@ -308,7 +308,7 @@ def build(entry: dict[str, str]) -> str:
     source = source.replace('"JSONValue" | None', '"JSONValue"')
     # Schema descriptions link to spec-site pages with site-absolute paths; expand
     # them to full URLs so they resolve from the rendered API docs and pass the
-    # strict mkdocs link validation.
+    # docs build's link check.
     source = source.replace("](/", "](https://modelcontextprotocol.io/")
     source = re.sub(
         r'model_config = ConfigDict\(\n\s+(extra="ignore"),\n\s+\)', r"model_config = ConfigDict(\1)", source

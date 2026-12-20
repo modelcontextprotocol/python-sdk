@@ -1,0 +1,51 @@
+{# The HTML that render.py puts in place of Markdown blocks. #}
+
+{% macro copy_button() -%}
+  <button class="copy" data-copy aria-label="{{ t('Copy code') }}">{{ icon("copy") }}</button>
+{%- endmacro %}
+
+{% macro code_block(fence, code, version, source_url, results) %}
+  {% set kind = "file" if source_url or "." in fence.title else version %}
+  <div class="{{ ('code ' ~ kind)|trim }}" data-lang="{{ fence.language }}">
+    {% if fence.title %}
+      <div class="code-head" data-nosearch>
+        <span>{{ fence.title }}</span>
+        {% if source_url %}<a href="{{ source_url }}">{{ t("Source") }}</a>{% endif %}
+        {{ copy_button() }}
+      </div>
+    {% else %}
+      {{ copy_button() }}
+    {% endif %}
+    <pre tabindex="0" translate="no"><code>{{ code }}</code></pre>
+    {% if results %}
+      <details class="received" data-nosearch>
+        <summary>{{ icon("right") }}{{ t("What the client receives") }}</summary>
+        {% for method, result in results.items() %}
+          <p>{{ method }}</p>
+          <pre tabindex="0" translate="no"><code>{{ highlight(result, "json") }}</code></pre>
+        {% endfor %}
+      </details>
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{% macro diagram(source) %}
+  <div class="diagram" lang="en" data-nosearch><pre class="mermaid">{{ source }}</pre></div>
+{% endmacro %}
+
+{% macro tabs(number, labels, panels) %}
+  <div class="tabs" data-sync>
+    <div role="tablist" data-nosearch>
+      {% for label in labels %}
+        {% set id = "__tabbed_%d_%d"|format(number, loop.index) %}
+        <button role="tab" id="{{ id }}" aria-controls="{{ id }}-panel" aria-selected="{{ loop.first|lower }}"
+                tabindex="{{ 0 if loop.first else -1 }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    {% for panel in panels %}
+      {% set id = "__tabbed_%d_%d"|format(number, loop.index) %}
+      <div role="tabpanel" id="{{ id }}-panel" aria-labelledby="{{ id }}"
+           data-label="{{ labels[loop.index0] }}"{{ " hidden" if not loop.first }}>{{ panel }}</div>
+    {% endfor %}
+  </div>
+{% endmacro %}

@@ -9,8 +9,7 @@
 # root, the way /v1/... does for v1 today.
 #
 # The two lines use different toolchains: v1.x still builds with MkDocs, while
-# main builds with Zensical (which needs a pre-build step to materialise the API
-# reference and a post-build step for llms.txt — see scripts/docs/). Each branch
+# main builds with the generator in docs_site/ (see its README.md). Each branch
 # is fetched fresh from origin and built with its own synced `docs` group. Only
 # main deploys the combined site (the v1.x branch carries no deploy workflow), so
 # a v1.x docs change goes live on the next main deploy or a manual
@@ -40,11 +39,8 @@ trap cleanup EXIT
 
 # Build the checked-out worktree into its local `site/`, picking the toolchain
 # from the branch's own files rather than hard-coding it here: a branch that
-# ships the Zensical build recipe (scripts/docs/build.sh) builds with it,
-# otherwise it falls back to MkDocs. This keeps the combined build correct
-# regardless of which branch triggered it. Zensical requires site_dir to live
-# within the project root, so both paths build to the local `site/` and let
-# the caller copy it to its destination.
+# ships scripts/docs/build.sh builds with it, otherwise it falls back to MkDocs.
+# This keeps the combined build correct regardless of which branch triggered it.
 build_site() {
     if [[ -f scripts/docs/build.sh ]]; then
         bash scripts/docs/build.sh

@@ -1,0 +1,275 @@
+/* The home page. Each "##" section of index.md is a .band, with a class named after its anchor. */
+
+.home .layout {
+  display: block;
+  max-width: none;
+  padding: 0;
+}
+
+.home main {
+  padding: 0;
+}
+
+.wrap {
+  position: relative;
+  max-width: 76rem;
+  margin: auto;
+  padding-inline: var(--gutter);
+}
+
+.hero {
+  --focus: var(--yellow);
+  position: relative;
+  overflow: hidden;
+  padding: 2.5rem 0 11.25rem;
+  border-top: 1px solid #ffffff1f;
+  background: var(--blue);
+  color: #d5e3f1;
+}
+
+.hero-mark {
+  position: absolute;
+  top: -2.5rem;
+  left: calc(50% + 7rem);
+  width: 42rem;
+  height: 42rem;
+  color: #ffffff10;
+}
+
+.hero h1 {
+  max-width: 12.5em;
+  margin: 0;
+  color: #fff;
+  font-size: clamp(2.125rem, 1.2rem + 3.4vw, 3.625rem);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.hero p {
+  max-width: 38rem;
+  margin: 1.1rem 0 1.6rem;
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.button,
+.install {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 1.15rem;
+  border: 1px solid #ffffff59;
+  border-radius: 9px;
+  color: #fff;
+  font-weight: 570;
+}
+
+.button:hover {
+  background: #ffffff1a;
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--yellow);
+  color: #0e1c2b;
+}
+
+.button.primary:hover {
+  background: #ffe277;
+}
+
+.install {
+  gap: 0.6rem;
+  padding-right: 0.35rem;
+  border-color: transparent;
+  background: #00000040;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.install .copy:not(:hover) {
+  color: #d5e3f1;
+}
+
+.demo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: -9rem;
+  overflow: hidden;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px #7d9cbd59,
+    var(--shadow);
+}
+
+.demo > :is(.code, .tabs) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.demo > .code pre {
+  font-size: 0.9375rem;
+  line-height: 1.75;
+}
+
+.demo .call {
+  border-bottom: 1px solid var(--line);
+}
+
+.demo [role="tabpanel"] > pre + pre {
+  line-height: 1.5;
+}
+
+.caption {
+  margin: 1rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.intro {
+  margin: 2.5rem 0 3rem;
+}
+
+.band {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1rem 3rem;
+  padding: 3rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.band h2,
+.band > div > :first-child {
+  margin-top: 0;
+}
+
+.band h2,
+.band > div > :last-child {
+  margin-bottom: 0;
+}
+
+.band-requirements {
+  padding-bottom: 0;
+  align-items: baseline;
+}
+
+.band-installation {
+  border: 0;
+  padding-top: 2rem;
+}
+
+.band-where-to-go-next ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  gap: 1.6rem 3rem;
+  max-width: none;
+  margin-bottom: 2rem;
+  padding: 0;
+  list-style: none;
+}
+
+.band-where-to-go-next li {
+  margin: 0;
+}
+
+.band.band-features {
+  display: block;
+  padding-top: 0;
+  border: 0;
+}
+
+.band-features ul {
+  display: contents;
+  list-style: none;
+}
+
+.band-features > div {
+  display: grid;
+  grid-auto-flow: dense;
+  gap: 1px;
+  margin-top: 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--line);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.band-features :is(li, div > p) {
+  margin: 0;
+  padding: 1.5rem;
+  background: var(--bg);
+}
+
+.band-features li > strong:first-child {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 1.0625rem;
+}
+
+.band-features div > p:not(:last-child) {
+  grid-column: 1 / -1;
+  max-width: none;
+}
+
+.band-features div > p:last-child {
+  align-content: center;
+  background: var(--mark);
+  color: var(--ink);
+  font-size: 1.125rem;
+}
+
+.band-features + .band {
+  padding-top: 1rem;
+  border: 0;
+}
+
+@media (min-width: 36rem) {
+  .band-features > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 68rem) {
+  .band-features > div {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 60rem) {
+  .band {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 2rem;
+  }
+
+  .demo > .code pre {
+    font-size: 0.8438rem;
+  }
+}
+
+@media (max-width: 44rem) {
+  .demo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero {
+    padding-top: 2rem;
+  }
+
+  .hero-mark {
+    left: 30%;
+    width: 28rem;
+  }
+}

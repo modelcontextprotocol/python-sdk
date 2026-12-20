@@ -1,0 +1,40 @@
+/* Browsers from before mid-2024 get the light theme, without syntax colours. */
+@supports not (color: light-dark(#fff, #000)) {
+  :root,
+  .code.file {
+    color-scheme: light;
+    --bg: #fff;
+    --surface: #f6f8fa;
+    --surface-2: #ebeff4;
+    --ink: #0e1c2b;
+    --text: #2a3746;
+    --muted: #546274;
+    --line: #e1e6ec;
+    --line-strong: #8592a3;
+    --link: #175fa6;
+    --mark: #fff5cc;
+    --code-bg: #f9fafc;
+    --blue: #12395f;
+  }
+
+  .l.hl {
+    background: var(--mark);
+  }
+
+  [popovertarget="themes"] {
+    display: none;
+  }
+}
+
+/* menus.js sets .open in place of the popover state. */
+@supports not selector(:popover-open) {
+  .menu {
+    display: none;
+    overflow-y: auto;
+  }
+
+  [popover].open {
+    display: block;
+    z-index: 20;
+  }
+}
