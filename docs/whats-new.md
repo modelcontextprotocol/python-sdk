@@ -124,6 +124,17 @@ On those types, every Python attribute is now snake_case: `result.is_error`, `to
 
 **[Running your server](run/index.md)** covers the options; **[Add to an existing app](run/asgi.md)** covers mounting.
 
+### Faster tool calls over HTTP
+
+A v2 server handles more tool calls per second over Streamable HTTP than a v1 server:
+
+| Server settings | v1.30.0 | v2.4.0 | Speedup |
+| --- | --- | --- | --- |
+| Defaults | 670 calls/s | 960 calls/s | 1.4x |
+| `stateless_http=True, json_response=True` | 550 calls/s | 1,230 calls/s | 2.2x |
+
+These numbers are from one local client calling a tool that adds two integers, with protocol version 2025-11-25. The more time your tool itself takes, the smaller the speedup.
+
 ### Behavior that changes without an import error
 
 The renames announce themselves. These do not:

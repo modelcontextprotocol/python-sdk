@@ -1,17 +1,31 @@
 # MCP Python SDK
 
-!!! info "This documents v2, the current stable release line"
-    New to v2, or coming from v1? **[What's new in v2](whats-new.md)** is the five-minute tour of what changed, and the **[Migration Guide](migration.md)** covers every breaking change.
-    Still on v1.x? Its documentation lives at the [v1.x docs](https://py.sdk.modelcontextprotocol.io/v1/).
-    Something rough or confusing? [Tell us](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
+**The official Python SDK for building MCP servers and clients.**
 
-The **Model Context Protocol (MCP)** lets applications provide context to LLMs in a standardized way, separating the concern of *providing* context from the LLM interaction itself.
+!!! info "These docs are for v2"
+    Coming from v1? See **[What's new in v2](whats-new.md)**, the **[Migration Guide](migration.md)** or the **[v1 docs](https://py.sdk.modelcontextprotocol.io/v1/)**.
 
-This is the official Python SDK for it. With it you can:
+## What is MCP?
+
+The [Model Context Protocol](https://modelcontextprotocol.io) lets you build servers that expose data and functionality to LLM applications in a secure, standardized way. Think of it like a web API, but designed for LLM interactions. With this SDK you can:
 
 * **Build MCP servers** that expose tools, resources, and prompts to any MCP host.
 * **Build MCP clients** that connect to any MCP server.
 * Speak every standard transport: stdio, Streamable HTTP, and SSE.
+
+## Features
+
+* **Schemas from type hints.** Write [tools](servers/tools.md), [resources](servers/resources.md) and [prompts](servers/prompts.md) as Python functions. The SDK generates the schemas and validates the arguments.
+* **Works with any MCP host.** [Connect your server](get-started/real-host.md) to Claude, Cursor, VS Code and others. Your server supports the current protocol version and [earlier versions](run/legacy-clients.md).
+* **Local or remote.** [Run your server](run/index.md) over stdio or Streamable HTTP, or [add it to a FastAPI or Starlette app](run/asgi.md).
+* **A client with OAuth.** [Connect to any MCP server](client/index.md). The [OAuth client](client/oauth.md) gets, stores and refreshes access tokens for you.
+* **Ready for production.** Require [authorization](run/authorization.md), trace requests with [OpenTelemetry](run/opentelemetry.md) and [run multiple workers](run/deploy.md).
+* **Extensions.** Add interactive UIs with [MCP Apps](advanced/apps.md), serve [Skills](advanced/skills.md) or [write your own extension](advanced/writing-extensions.md).
+* **Easy to test.** [Call your server from pytest](get-started/testing.md) in memory, with no subprocess or port.
+
+The SDK averages more than 10 million downloads a day. Projects that use it include the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) and [Strands Agents](https://github.com/strands-agents/harness-sdk).
+
+If you find the SDK useful, please [star it on GitHub](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Requirements
 
@@ -91,6 +105,7 @@ You wrote two Python functions with type hints and a docstring. The SDK does the
 * Hunting an exact error message? **[Troubleshooting](troubleshooting.md)** is keyed by the verbatim text.
 * Wondering what changed in v2? **[What's new in v2](whats-new.md)** is the five-minute tour.
 * Migrating from v1? Start with the **[Migration Guide](migration.md)**.
+* Wondering how this SDK relates to FastMCP? See **[MCPServer and FastMCP](fastmcp.md)**.
 * Hunting for an exact signature? The **[API Reference](api/mcp/index.md)** is generated from the source.
 * Reading with an LLM? This documentation is also published in the [llms.txt](https://llmstxt.org/) format:
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) is an index of the pages, and

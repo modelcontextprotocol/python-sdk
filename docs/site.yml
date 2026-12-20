@@ -52,6 +52,9 @@ nav:
       - page: protocol-versions.md
         search_title: MCP protocol versions and negotiation
         description: How a Python MCP client chooses between server/discover and the initialize handshake, and how to pin a protocol version.
+      - page: fastmcp.md
+        description: How MCPServer relates to FastMCP, why the name changed, and what to do when a tutorial imports mcp.server.fastmcp.
+        shows_other_apis: true
       - page: translations.md
         search_title: Documentation translations
         description: The MCP Python SDK documentation is machine translated into twelve languages. See how the translations are made and how to report a problem.
