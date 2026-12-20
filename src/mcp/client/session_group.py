@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Literal, Self, TypeAlias, overload
 
-import anyio
 import httpx2
 import mcp_types as types
 from pydantic import BaseModel, Field
@@ -154,7 +153,7 @@ class ClientSessionGroup:
         self._session_exit_stacks = {}
         self._component_name_hook = component_name_hook
 
-    async def __aenter__(self) -> Self:  # pragma: no cover
+    async def __aenter__(self) -> Self:
         # Enter the exit stack only if we created it ourselves
         if self._owns_exit_stack:
             await self._exit_stack.__aenter__()
@@ -165,17 +164,17 @@ class ClientSessionGroup:
         _exc_type: type[BaseException] | None,
         _exc_val: BaseException | None,
         _exc_tb: TracebackType | None,
-    ) -> bool | None:  # pragma: no cover
+    ) -> bool | None:
         """Closes session exit stacks and main exit stack upon completion."""
 
         # Only close the main exit stack if we created it
         if self._owns_exit_stack:
             await self._exit_stack.aclose()
-
-        # Concurrently close session stacks.
-        async with anyio.create_task_group() as tg:
-            for exit_stack in self._session_exit_stacks.values():
-                tg.start_soon(exit_stack.aclose)
+        else:
+            # Unwind our sessions in the opening task, in reverse order, without closing the caller's stack.
+            async with contextlib.AsyncExitStack() as sessions:
+                for stack in self._session_exit_stacks.values():
+                    sessions.push_async_callback(stack.aclose)
 
     @property
     def sessions(self) -> list[mcp.ClientSession]:

@@ -486,3 +486,15 @@ async def test_keep_open_on_network_error_keeps_a_grouped_server_connected_after
             with pytest.raises(ConnectionClosedError):
                 await group.call_tool("echo", {"text": "hi"})
             assert [tool.name for tool in (await session.list_tools()).tools] == ["echo"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("external", [False, True])
+async def test_group_closes_connected_servers_in_the_opening_task(external: bool) -> None:
+    """SDK-defined: normal group exit works with either a caller-supplied or a group-owned stack."""
+    with anyio.fail_after(5):
+        async with http_group("initialize", refuse) as supplied:
+            async with supplied if external else ClientSessionGroup() as group:
+                await group.connect_to_server(HEALTHY)
+                result = await group.call_tool("echo", {"text": "hello"})
+                assert result.structured_content == {"result": "hello"}
