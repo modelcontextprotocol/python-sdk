@@ -467,12 +467,27 @@ def test_elicit_result_bounds_multi_select_list_length() -> None:
             "elicitation/create", "2025-11-25", {"action": "accept", "content": {"tags": ["a"] * 1001}}
         )
 
-    modern_payload: dict[str, Any] = {
-        "name": "ask",
-        "inputResponses": {"k": {"action": "accept", "content": {"tags": ["a"] * 1001}}},
-    }
+    modern_accepted = methods.parse_client_request(
+        "tools/call",
+        "2026-07-28",
+        {
+            "_meta": META_TRIPLE,
+            "name": "ask",
+            "inputResponses": {"k": {"action": "accept", "content": {"tags": ["a"] * 1000}}},
+        },
+    )
+    assert isinstance(modern_accepted, types.CallToolRequest)
+
     with pytest.raises(ValidationError):
-        methods.parse_client_request("tools/call", "2026-07-28", modern_payload)
+        methods.parse_client_request(
+            "tools/call",
+            "2026-07-28",
+            {
+                "_meta": META_TRIPLE,
+                "name": "ask",
+                "inputResponses": {"k": {"action": "accept", "content": {"tags": ["a"] * 1001}}},
+            },
+        )
 
 
 def test_discovery_capabilities_preserve_nested_json_values() -> None:
