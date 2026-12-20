@@ -75,6 +75,56 @@ Starlette's `Host` route works the same way: swap `Mount("/", ...)` for `Host("m
 
     Nothing starts the session manager except its `run()`.
 
+## Mounting in FastAPI
+
+To add an MCP server to a FastAPI app, mount it and run its session manager in the FastAPI lifespan:
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+Run it with `uvicorn server:app`. An MCP client connects to `http://127.0.0.1:8000/mcp` and calls `add_note`, and `GET /notes` returns the saved notes.
+
+* If your app already has a lifespan, put `async with mcp.session_manager.run():` around its `yield`.
+* Call `app.mount("/", ...)` **after** you add your routes and routers, because it matches every path.
+* A mount at `/` also stops FastAPI from redirecting `/notes/` to `/notes`.
+
+!!! warning
+    FastAPI dependencies don't run for a mounted app, so authentication in `FastAPI(dependencies=[...])`
+    doesn't protect `/mcp`. To require an access token, see **[Authorization](authorization.md)**.
+
 ## Two servers, one app
 
 Each `MCPServer` is its own app with its own session manager. Mount as many as you like; enter every manager from the one host lifespan:

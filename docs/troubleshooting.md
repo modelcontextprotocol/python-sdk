@@ -16,6 +16,26 @@ uv run mcp run server.py --transport streamable-http
 
 The errors this page quotes are real: the SDK's own test suite reproduces every one of them.
 
+## `ModuleNotFoundError: No module named 'mcp.server.fastmcp'`
+
+The code was written for v1 of this SDK, and you have v2 installed. v2 renamed `FastMCP` to `MCPServer`.
+
+If it's your code, change the import and the class name:
+
+```python
+from mcp.server import MCPServer
+
+mcp = MCPServer("Weather")
+```
+
+The **[Migration Guide](migration.md)** lists the other changes in v2.
+
+To run the code unchanged, install v1 with `uv add "mcp<2"` or `pip install "mcp<2"`. If you start someone else's server with `uvx`, add `--with`:
+
+```console
+uvx --with "mcp<2" <package>
+```
+
 ## `ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)`
 
 This is not an MCP error. It is anyio noise, and your real error is the **last line** of the paste.
@@ -484,6 +504,7 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 
 ## Recap
 
+* `No module named 'mcp.server.fastmcp'` means v1 code is running on v2. Use `MCPServer`, or install `mcp<2`.
 * `ExceptionGroup: unhandled errors in a TaskGroup` is never the error. Read the **last line**; catching `MCPError` *inside* the `async with Client(...)` block skips the wrapping entirely.
 * `call_tool` does not raise for a failing tool. `Error executing tool ...` and `Unknown tool: ...` are results: check `result.is_error`. No message after the tool name means it crashed, and the traceback is in the server log.
 * `Client must be used within an async context manager` -> use `async with`. `Use @tool() instead of @tool` -> add the parentheses.
