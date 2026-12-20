@@ -2,16 +2,16 @@
 
 **The official Python SDK for building MCP servers and clients.**
 
-The [Model Context Protocol (MCP)](https://modelcontextprotocol.io) is an open standard for connecting AI applications to tools and data. This is a complete MCP server:
-
-```python title="server.py"
---8<-- "docs_src/index/tutorial001.py"
-```
-
-The SDK averages more than 10 million downloads a day. Projects that use it include the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) and [Strands Agents](https://github.com/strands-agents/harness-sdk).
-
 !!! info "These docs are for v2"
     Coming from v1? See **[What's new in v2](whats-new.md)**, the **[Migration Guide](migration.md)** or the **[v1 docs](https://py.sdk.modelcontextprotocol.io/v1/)**.
+
+## What is MCP?
+
+The [Model Context Protocol](https://modelcontextprotocol.io) lets you build servers that expose data and functionality to LLM applications in a secure, standardized way. Think of it like a web API, but designed for LLM interactions. With this SDK you can:
+
+* **Build MCP servers** that expose tools, resources, and prompts to any MCP host.
+* **Build MCP clients** that connect to any MCP server.
+* Speak every standard transport: stdio, Streamable HTTP, and SSE.
 
 ## Features
 
@@ -22,6 +22,8 @@ The SDK averages more than 10 million downloads a day. Projects that use it incl
 * **Ready for production.** Require [authorization](run/authorization.md), trace requests with [OpenTelemetry](run/opentelemetry.md) and [run multiple workers](run/deploy.md).
 * **Extensions.** Add interactive UIs with [MCP Apps](advanced/apps.md), serve [Skills](advanced/skills.md) or [write your own extension](advanced/writing-extensions.md).
 * **Easy to test.** [Call your server from pytest](get-started/testing.md) in memory, with no subprocess or port.
+
+The SDK averages more than 10 million downloads a day. Projects that use it include the [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) and [Strands Agents](https://github.com/strands-agents/harness-sdk).
 
 If you find the SDK useful, please [star it on GitHub](https://github.com/modelcontextprotocol/python-sdk).
 
@@ -50,7 +52,13 @@ See [Installation](get-started/installation.md) for what each dependency is for.
 
 ### Create it
 
-Save the code at the top of this page as `server.py`.
+Create a file `server.py`:
+
+```python title="server.py"
+--8<-- "docs_src/index/tutorial001.py"
+```
+
+That's a complete MCP server.
 
 It exposes one **tool**, `add`, and one templated **resource**, `greeting://{name}`.
 
