@@ -138,7 +138,18 @@ def _import_server(file: Path, server_object: str | None = None):
         sys.exit(1)
 
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Register in sys.modules before executing so postponed annotations
+    # (`from __future__ import annotations`) resolve for dataclasses/pydantic.
+    prev_module = sys.modules.get("server_module")
+    sys.modules["server_module"] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        if prev_module is None:
+            sys.modules.pop("server_module", None)
+        else:
+            sys.modules["server_module"] = prev_module
+        raise
 
     def _check_server_object(server_object: Any, object_name: str):
         """Helper function to check that the server object is supported

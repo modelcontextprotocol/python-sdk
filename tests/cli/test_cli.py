@@ -88,3 +88,30 @@ def test_dev_installs_the_dependencies_a_server_declares(file_spec: str, npx_cal
     with pytest.warns(MCPDeprecationWarning):
         assert run_mcp("dev", file_spec) == 0
     assert npx_calls[-1] == [*INSPECTOR, "--with", "pandas", "mcp", "run", file_spec]
+
+
+def test_import_server_supports_future_annotations_with_dataclass(tmp_path):
+    """Regression test for #4141: _import_server must register the module in sys.modules
+    before exec_module so postponed annotations resolve for dataclasses."""
+    from mcp.cli.cli import _import_server
+
+    server_file = tmp_path / "server_future_annotations.py"
+    server_file.write_text(
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "from mcp.server import MCPServer\n"
+        "\n"
+        "@dataclass\n"
+        "class Item:\n"
+        "    name: str\n"
+        "\n"
+        "mcp = MCPServer('demo')\n"
+        "\n"
+        "@mcp.tool()\n"
+        "def echo(item: Item) -> str:\n"
+        "    return item.name\n",
+        encoding="utf-8",
+    )
+
+    server = _import_server(server_file)
+    assert server.name == "demo"
