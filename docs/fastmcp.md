@@ -35,4 +35,4 @@ Change the import and the class name:
 +mcp = MCPServer("Bookshop")
 ```
 
-If the tutorial passes `host`, `port`, `json_response` or `stateless_http` to `FastMCP(...)`, pass them to `mcp.run(...)` instead. The **[Migration Guide](migration.md#fastmcp-renamed-to-mcpserver)** lists the other changes.
+If the tutorial passes `host`, `port`, `json_response` or `stateless_http` to `FastMCP(...)`, pass them to `mcp.run(...)` instead. If it calls `mcp.streamable_http_app()`, pass all except `port` to that method. The **[Migration Guide](migration.md#fastmcp-renamed-to-mcpserver)** lists the other changes.
