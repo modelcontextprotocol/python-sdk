@@ -49,7 +49,7 @@ Some requests are for the site's navigation, buttons and messages instead of a p
 - Use the same terms as the translated pages and titles in the request. A string that is identical to a page's English title takes that page's translated title. Any other string differs from the title on purpose: translate the string itself, and keep a plural as a plural.
 - For standard controls and messages, such as theme names and search hints, write what well-localised websites in the target language say, not a word-for-word rendering. Keep labels short. Give labels that appear together the same grammatical form, and prefer noun phrases for tabs and sidebar headings.
 - Each string is read on its own, so translate what it means:
-  - "About" means "About the SDK", "Write your own" means "Writing your own extensions", "Source" means "Source code", and "Check" is a noun.
+  - "About" means "About the SDK", "Write your own" means "Writing your own extensions", "Source" means "Source code", "Info" means "Information", and "Check" is a noun.
   - "Search, or paste an error message" means "Enter search terms, or paste an error message".
   - "Try fewer or different words." means "Try using fewer search terms, or different ones."
   - The "open standard" is the protocol, not the SDK. If you start a new clause for it, write "this protocol", not "it" or "this".

@@ -887,6 +887,17 @@ def _validate_open(english: str, body: str, job: Job, glossary: Glossary) -> lis
     return [finding for label, source, output in rewritten for finding in validate(source, output, glossary, label)]
 
 
+def _complete(translator: Translator, model: str, system: str, messages: Sequence[Message], usage: Usage) -> Completion:
+    """One model call; a cut-off reply or a refusal is a `PageError`, since no repair turn can fix it."""
+    completion = translator.complete(model=model, system=system, messages=messages, max_tokens=OUTPUT_TOKEN_BUDGET)
+    usage.add(completion.usage)
+    if completion.stop_reason == "max_tokens":
+        raise PageError(f"the reply was cut off at {OUTPUT_TOKEN_BUDGET} output tokens")
+    if completion.stop_reason == "refusal":
+        raise PageError("the model declined to translate this page")
+    return completion
+
+
 def translate_page(repo: Repo, inputs: Inputs, job: Job, translator: Translator, model: str, usage: Usage) -> str:
     """Translate one page and return its body; token usage accumulates into `usage`.
 
@@ -902,12 +913,7 @@ def translate_page(repo: Repo, inputs: Inputs, job: Job, translator: Translator,
     system, messages = system_prompt(inputs), build_messages(job)
     findings: list[str] = []
     for _ in range(1 + MAX_REPAIRS):
-        completion = translator.complete(model=model, system=system, messages=messages, max_tokens=OUTPUT_TOKEN_BUDGET)
-        usage.add(completion.usage)
-        if completion.stop_reason == "max_tokens":
-            raise PageError(f"the reply was cut off at {OUTPUT_TOKEN_BUDGET} output tokens")
-        if completion.stop_reason == "refusal":
-            raise PageError("the model declined to translate this page")
+        completion = _complete(translator, model, system, messages, usage)
         reply = unwrap(english, completion.text)
         # Only a reply whose sections line up with the English can be assembled; one that
         # does not is checked as it stands and fails the heading check.
@@ -977,8 +983,7 @@ def translate_ui(repo: Repo, inputs: Inputs, job: UiJob, translator: Translator,
     system, messages = system_prompt(inputs), [Message("user", ui_request(repo, inputs.language, job))]
     findings: list[str] = []
     for _ in range(1 + MAX_REPAIRS):
-        completion = translator.complete(model=model, system=system, messages=messages, max_tokens=OUTPUT_TOKEN_BUDGET)
-        usage.add(completion.usage)
+        completion = _complete(translator, model, system, messages, usage)
         try:
             reply = _UI_TRANSLATIONS.validate_json(unwrap("", completion.text))
         except ValidationError:
@@ -1111,12 +1116,12 @@ def stored_ui(root: Path, language: Language) -> dict[str, str]:
     """The translations in the language's `ui.json`, keyed by their English.
 
     Raises:
-        ConfigError: The file is not a JSON object of strings.
+        ConfigError: The file is unreadable or not a JSON object of strings.
     """
     file = root / "i18n" / language.code / UI_FILE
     try:
         return _UI_TRANSLATIONS.validate_json(file.read_bytes()) if file.exists() else {}
-    except ValidationError as exc:
+    except (OSError, ValidationError) as exc:
         raise ConfigError(f"{file}: {exc}") from exc
 
 

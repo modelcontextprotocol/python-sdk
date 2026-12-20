@@ -74,8 +74,8 @@ def translated_guides(
         if page is None:
             markdown = translations.read_english(repo.docs / guide.page)
             page = replace(english.guide(guide, markdown, language), in_english=True)
-        # The translated heading is better than a label that has no translation.
-        page = replace(page, label=translate(guide.label, page.title))
+        # The translated heading is better than a label or search title that has no translation.
+        page = replace(page, label=translate(guide.label, page.title), search_title=translate(guide.search_title, ""))
         notice = translations.render_notice(notices[kind], kind, guide.page)
         pages[guide.page] = renderer.with_notice(page, notice, language)
     return _with_navigation(config, language, renderer, pages)

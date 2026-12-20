@@ -16,7 +16,7 @@ from inline_snapshot import snapshot
 from docs_site.__main__ import create_builder, main
 from docs_site.model import BuildError
 from docs_site.serve import DevServer
-from docs_site.translations import section_hashes, with_provenance
+from docs_site.translations import load_repo, section_hashes, with_provenance
 
 # The templates link to the last three pages.
 CONFIG = """\
@@ -477,6 +477,15 @@ def test_redirect_to_a_missing_page_or_from_an_existing_page_fails_the_build(
         repo.build()
 
     assert str(error.value) == message
+
+
+def test_translated_home_page_has_the_translation_of_its_search_title(repo: Repo) -> None:
+    """Unlike other pages, the home page has no heading of its own to use as a title."""
+    repo.configure(home={"page": "index.md", "description": "About the SDK.", "search_title": "Build servers"})
+    repo.write("i18n/ja/ui.json", '{"Build servers": "サーバーの構築"}')
+
+    assert "Build servers" in load_repo(repo.root).ui
+    assert select(repo.build("ja"), "/ja/", "head title") == snapshot(["Test SDK: サーバーの構築"])
 
 
 def test_translated_page_links_to_its_own_language_and_to_the_english_reference(repo: Repo) -> None:

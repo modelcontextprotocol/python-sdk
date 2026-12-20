@@ -67,6 +67,8 @@ def ui_strings(config: Config) -> dict[str, str]:
         for call in Environment(autoescape=True).parse(source).find_all(nodes.Call):
             if isinstance(call.node, nodes.Name) and call.node.name == "t":
                 strings[call.args[0].as_const()] = f"{file.name}: {source.splitlines()[call.lineno - 1].strip()}"
+    if config.home.search_title:
+        strings[config.home.search_title] = "the title of the home page"
     for tab, groups in config.nav.items():
         for group, guides in groups.items():
             strings.update({guide.label: "a short sidebar link" for guide in guides if guide.label})
