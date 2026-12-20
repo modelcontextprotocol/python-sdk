@@ -455,12 +455,24 @@ def test_elicit_result_surface_accepts_null_content_values_at_every_version_that
 
 
 def test_elicit_result_bounds_multi_select_list_length() -> None:
-    """SDK-defined: `ElicitResult.content` bounds multi-select list length at the wire input layer."""
-    accepted = types.ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1000}})
+    """SDK-defined: `ElicitResult.content` bounds multi-select list length across wire parse paths."""
+    accepted = methods.parse_client_result(
+        "elicitation/create", "2025-11-25", {"action": "accept", "content": {"tags": ["a"] * 1000}}
+    )
+    assert isinstance(accepted, types.ElicitResult)
     assert accepted.content == {"tags": ["a"] * 1000}
 
     with pytest.raises(ValidationError):
-        types.ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1001}})
+        methods.parse_client_result(
+            "elicitation/create", "2025-11-25", {"action": "accept", "content": {"tags": ["a"] * 1001}}
+        )
+
+    modern_payload: dict[str, Any] = {
+        "name": "ask",
+        "inputResponses": {"k": {"action": "accept", "content": {"tags": ["a"] * 1001}}},
+    }
+    with pytest.raises(ValidationError):
+        methods.parse_client_request("tools/call", "2026-07-28", modern_payload)
 
 
 def test_discovery_capabilities_preserve_nested_json_values() -> None:

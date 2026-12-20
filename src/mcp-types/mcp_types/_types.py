@@ -2035,7 +2035,7 @@ class ElicitResult(Result):
     """
     The submitted form data, only present when action is "accept" in form mode.
     Contains values matching the requested schema. Values can be strings, integers, floats,
-    booleans, arrays of strings, or null.
+    booleans, arrays of up to 1,000 strings, or null.
     For URL mode, this field is omitted.
     """
 
