@@ -1,6 +1,8 @@
 import threading
+from collections import deque
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import pytest
 from mcp_types import (
@@ -329,3 +331,79 @@ async def test_prompt_returning_media_with_an_unreadable_file_fails_to_render(tm
 
     with pytest.raises(ValueError):
         await Prompt.from_function(fn).render(None, Context())
+
+
+class _CustomPromptSequence(Sequence[Any]):
+    """Custom Sequence (neither list nor tuple) returned by a prompt."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self._items = items
+
+    @overload
+    def __getitem__(self, index: int) -> Any: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[Any]: ...
+
+    def __getitem__(self, index: int | slice) -> Any:  # pragma: no cover
+        return self._items[index]
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __iter__(self):
+        return iter(self._items)
+
+
+class _MappingSequence(Sequence[Any], Mapping[str, Any]):
+    """Container implementing both Sequence and Mapping (like a dict-backed message)."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def __getitem__(self, key: str | int | slice) -> Any:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]
+        assert isinstance(key, str)
+        return self._data[key]
+
+    def __iter__(self):
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+
+@pytest.mark.anyio
+async def test_prompt_renders_non_list_tuple_sequences_item_by_item() -> None:
+    """Non-list/tuple Sequence returns (e.g. deque, custom Sequence) render per item (#4151)."""
+
+    def fn_deque() -> deque[Any]:
+        return deque([UserMessage("hi"), "follow-up"])
+
+    def fn_custom() -> _CustomPromptSequence:
+        return _CustomPromptSequence([UserMessage("first"), AssistantMessage("second")])
+
+    assert await Prompt.from_function(fn_deque).render(None, Context()) == [
+        UserMessage("hi"),
+        UserMessage("follow-up"),
+    ]
+    assert await Prompt.from_function(fn_custom).render(None, Context()) == [
+        UserMessage("first"),
+        AssistantMessage("second"),
+    ]
+
+
+@pytest.mark.anyio
+async def test_prompt_string_and_mapping_sequences_remain_single_items() -> None:
+    """Strings and Mappings implementing Sequence are treated as a single prompt item (#4151)."""
+
+    def fn_str() -> str:
+        return "abc"
+
+    def fn_mapping_seq() -> Any:
+        return _MappingSequence({"role": "user", "content": "single"})
+
+    assert await Prompt.from_function(fn_str).render(None, Context()) == [UserMessage("abc")]
+    # Not a dict, so falls through as a single serialized item rather than iterating keys/chars
+    rendered = await Prompt.from_function(fn_mapping_seq).render(None, Context())
+    assert isinstance(rendered, list)
+    assert len(rendered) == 1

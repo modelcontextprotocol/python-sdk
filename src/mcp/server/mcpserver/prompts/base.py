@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio.to_thread
@@ -199,7 +199,7 @@ class Prompt(BaseModel):
                 return result
 
             # Validate messages
-            if not isinstance(result, list | tuple):
+            if not isinstance(result, Sequence) or isinstance(result, str | bytes | bytearray | Mapping):
                 result = [result]
 
             # Convert result to messages
