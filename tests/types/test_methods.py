@@ -12,7 +12,7 @@ import pydantic
 import pytest
 from mcp_types import methods
 from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 # Transcribed from each schema's ClientRequest/ServerRequest/ClientNotification/
 # ServerNotification unions, minus the tasks/* family (extensions register those).
@@ -452,6 +452,15 @@ def test_elicit_result_surface_accepts_null_content_values_at_every_version_that
         surface.model_validate({"action": "accept", "content": {"name": "x", "age": None}})
     for surface in (v2025.ElicitResult, v2026.ElicitResult):
         surface.model_validate({"action": "accept", "content": {"name": "x", "age": None}})
+
+
+def test_elicit_result_bounds_multi_select_list_length() -> None:
+    """SDK-defined: `ElicitResult.content` bounds multi-select list length at the wire input layer."""
+    accepted = types.ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1000}})
+    assert accepted.content == {"tags": ["a"] * 1000}
+
+    with pytest.raises(ValidationError):
+        types.ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1001}})
 
 
 def test_discovery_capabilities_preserve_nested_json_values() -> None:
