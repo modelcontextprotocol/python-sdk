@@ -84,7 +84,8 @@ That schema is the form. `Field(description=...)` is the label; a default pre-fi
 !!! warning
     An elicitation schema is not as expressive as a tool's input schema. Flat, primitive fields
     only: `str`, `int`, `float`, `bool`, or a `Literal` or `Enum` of strings (it becomes an `enum`).
-    A `list` of that `Literal` or `Enum` lets the user pick several.
+    A `list` of that `Literal` or `Enum` lets the user pick several (up to 1,000 items per field;
+    longer lists fail `ElicitResult` validation).
 
     Put a model inside the model and `ctx.elicit` raises before anything is sent to the client.
     The tool call fails with `Error executing tool <name>`, and your server log has the reason:
