@@ -25,11 +25,12 @@ def configure_logging(
         level: the log level to use
     """
     handlers: list[logging.Handler] = []
-    try:  # pragma: no cover
+    try:
         from rich.console import Console
+        from rich.highlighter import NullHighlighter
         from rich.logging import RichHandler
 
-        handlers.append(RichHandler(console=Console(stderr=True), rich_tracebacks=True))
+        handlers.append(RichHandler(console=Console(stderr=True), highlighter=NullHighlighter(), keywords=[]))
     except ImportError:  # pragma: no cover
         pass
 
@@ -38,6 +39,6 @@ def configure_logging(
 
     logging.basicConfig(
         level=level,
-        format="%(message)s",
+        format="%(message).4096s",
         handlers=handlers,
     )
