@@ -11,7 +11,14 @@ from uuid import uuid4
 
 import anyio
 from anyio.abc import TaskStatus
-from mcp_types import DEFAULT_NEGOTIATED_VERSION, INTERNAL_ERROR, INVALID_REQUEST, ErrorData, JSONRPCError
+from mcp_types import (
+    DEFAULT_NEGOTIATED_VERSION,
+    INTERNAL_ERROR,
+    INVALID_REQUEST,
+    ErrorData,
+    JSONRPCError,
+    JSONRPCMessage,
+)
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 from starlette.requests import Request
 from starlette.responses import Response
@@ -21,7 +28,15 @@ from mcp.server._streamable_http_modern import handle_modern_request
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, AuthorizationContext, authorization_context
 from mcp.server.connection import Connection
 from mcp.server.runner import serve_connection, serve_loop
-from mcp.server.streamable_http import MCP_SESSION_ID_HEADER, EventStore, StreamableHTTPServerTransport
+from mcp.server.streamable_http import (
+    MCP_SESSION_ID_HEADER,
+    EventCallback,
+    EventId,
+    EventMessage,
+    EventStore,
+    StreamableHTTPServerTransport,
+    StreamId,
+)
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE as DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp.server.transport_security import RequestBodyLimitMiddleware as RequestBodyLimitMiddleware
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
@@ -40,6 +55,32 @@ DEFAULT_SESSION_IDLE_TIMEOUT: Final = 30 * 60
 
 DEFAULT_MAX_SESSIONS: Final = 10_000
 """Default maximum number of concurrent stateful Streamable HTTP sessions per session manager."""
+
+
+class _SessionEventStore(EventStore):
+    """Keep one session's local stream IDs separate in a shared store."""
+
+    def __init__(self, store: EventStore) -> None:
+        self._store = store
+        # Stores may expose stream IDs in cursors, so use a separate nonce from the session ID.
+        self._prefix = uuid4().hex + ":"
+
+    async def store_event(self, stream_id: StreamId, message: JSONRPCMessage | None) -> EventId:
+        return await self._store.store_event(self._prefix + stream_id, message)
+
+    async def replay_events_after(self, last_event_id: EventId, send_callback: EventCallback) -> StreamId | None:
+        # The store identifies the stream only after invoking the callbacks.
+        pending: list[EventMessage] = []
+
+        async def collect(event: EventMessage) -> None:
+            pending.append(event)
+
+        stream_id = await self._store.replay_events_after(last_event_id, collect)
+        if stream_id is None or not stream_id.startswith(self._prefix):
+            return None
+        for event in pending:
+            await send_callback(event)
+        return stream_id.removeprefix(self._prefix)
 
 
 class StreamableHTTPSessionManager:
@@ -334,7 +375,7 @@ class StreamableHTTPSessionManager:
         http_transport = StreamableHTTPServerTransport(
             mcp_session_id=uuid4().hex,
             is_json_response_enabled=self.json_response,
-            event_store=self.event_store,  # May be None (no resumability)
+            event_store=_SessionEventStore(self.event_store) if self.event_store is not None else None,
             security_settings=self.security_settings,
             retry_interval=self.retry_interval,
             idle_timeout=self.session_idle_timeout,
