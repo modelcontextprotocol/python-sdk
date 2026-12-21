@@ -55,6 +55,7 @@ from mcp.client._transport import Transport, TransportStreams
 from mcp.client.caching import CacheConfig, CacheMode, ClientResponseCache, InMemoryResponseCacheStore
 from mcp.client.extension import ClaimContext, ClientExtension, NotificationBinding, ResultClaim
 from mcp.client.session import (
+    CapabilitiesFnT,
     ClientRequestContext,
     ClientSession,
     ElicitationFnT,
@@ -402,6 +403,16 @@ class Client:
     `None` (the default) declares form and URL, and an empty `ElicitationCapability()` means form only.
     A request in an undeclared mode is refused with `INVALID_PARAMS` and never reaches the callback."""
 
+    capabilities_callback: CapabilitiesFnT | None = None
+    """Shape the declared client capabilities per protocol version.
+
+    Called with the negotiated (or proposed) version and the default capability
+    ad; return the ad to declare instead. Use it when what the client declares
+    depends on the revision or on client configuration rather than only on
+    which callbacks are installed - for example declaring elicitation and
+    sampling only on newer revisions, or omitting roots despite a roots
+    callback. `None` (the default) declares the default ad unchanged."""
+
     input_required_max_rounds: int = DEFAULT_INPUT_REQUIRED_MAX_ROUNDS
     """Cap on `InputRequiredResult` retry rounds before `call_tool` / `get_prompt` /
     `read_resource` give up. Use `client.session.<method>(..., allow_input_required=True)`
@@ -549,6 +560,7 @@ class Client:
             client_info=self.client_info,
             elicitation_callback=self.elicitation_callback,
             elicitation_capabilities=self.elicitation_capabilities,
+            capabilities_callback=self.capabilities_callback,
             extensions=self._folded_extensions.ad,
             result_claims=self._folded_extensions.claims,
             notification_bindings=self._folded_extensions.bindings,

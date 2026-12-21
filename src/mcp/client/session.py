@@ -231,6 +231,20 @@ class LoggingFnT(Protocol):
     async def __call__(self, params: types.LoggingMessageNotificationParams) -> None: ...  # pragma: no branch
 
 
+class CapabilitiesFnT(Protocol):
+    """Shape the declared client capabilities for one protocol version.
+
+    Called with the negotiated (or proposed) `version` and the default
+    capability ad the session would otherwise declare; return the ad to
+    declare instead. Synchronous: it runs inside capability construction on
+    the initialize, discover, and adopt paths.
+    """
+
+    def __call__(
+        self, version: str, capabilities: types.ClientCapabilities
+    ) -> types.ClientCapabilities: ...  # pragma: no branch
+
+
 IncomingMessage: TypeAlias = types.ServerNotification | Exception
 """What `message_handler` receives: the server notifications the session surfaces, plus transport-level exceptions.
 
@@ -426,6 +440,7 @@ class ClientSession:
         log_level: types.LoggingLevel | None = None,
         sampling_capabilities: types.SamplingCapability | None = None,
         elicitation_capabilities: types.ElicitationCapability | None = None,
+        capabilities_callback: CapabilitiesFnT | None = None,
         extensions: dict[str, dict[str, Any]] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
         notification_bindings: Sequence[NotificationBinding[Any]] | None = None,
@@ -447,6 +462,7 @@ class ClientSession:
         ] = {}
         self._elicitation_callback = elicitation_callback or _default_elicitation_callback
         self._elicitation_capabilities = elicitation_capabilities if elicitation_callback else None
+        self._capabilities_callback = capabilities_callback
         self._list_roots_callback = list_roots_callback or _default_list_roots_callback
         self._logging_callback = logging_callback or _default_logging_callback
         self._log_level: types.LoggingLevel | None = log_level
@@ -723,21 +739,37 @@ class ClientSession:
 
         await send_through(self._layers, data["method"], data.get("params"), write, is_notification=True)
 
+    def _advertised_extensions(
+        self, extensions: dict[str, dict[str, Any]] | None, version: str
+    ) -> dict[str, dict[str, Any]] | None:
+        """Drop claim-bearing identifiers whose claims are all inactive at `version`.
+
+        The client must never advertise result shapes it would reject;
+        claim-less identifiers always advertise.
+        """
+        if extensions is None or not self._result_claims:
+            return extensions
+        return {
+            identifier: settings
+            for identifier, settings in extensions.items()
+            if identifier not in self._result_claims
+            or any(_claim_active(claim, version) for claim in self._result_claims[identifier])
+        } or None
+
     def _build_capabilities(self, version: str) -> types.ClientCapabilities:
         """Build the capability ad for a wire speaking `version`.
 
-        Claim-bearing identifiers whose claims are all inactive at `version` drop, so
-        the client never advertises result shapes it would reject; claim-less
-        identifiers always advertise.
+        The default ad reflects the installed callbacks and extensions. When
+        a `capabilities_callback` is set, it receives that ad and the version
+        and returns the ad to declare instead, so a client can gate declared
+        capabilities on the negotiated revision or its own configuration
+        (for example declaring elicitation only on newer revisions, or
+        omitting roots despite a roots callback) without overriding private
+        methods. The claim-extension filter is re-applied to the returned ad,
+        so the callback cannot resurrect an extension whose result claims are
+        inactive at `version`.
         """
-        extensions = self._extensions
-        if extensions is not None and self._result_claims:
-            extensions = {
-                identifier: settings
-                for identifier, settings in extensions.items()
-                if identifier not in self._result_claims
-                or any(_claim_active(claim, version) for claim in self._result_claims[identifier])
-            } or None
+        extensions = self._advertised_extensions(self._extensions, version)
         sampling = (
             (self._sampling_capabilities or types.SamplingCapability())
             if self._sampling_callback is not _default_sampling_callback
@@ -759,9 +791,18 @@ class ClientSession:
             if self._list_roots_callback is not _default_list_roots_callback
             else None
         )
-        return types.ClientCapabilities(
+        capabilities = types.ClientCapabilities(
             sampling=sampling, elicitation=elicitation, experimental=None, extensions=extensions, roots=roots
         )
+        if self._capabilities_callback is None:
+            return capabilities
+        shaped = self._capabilities_callback(version, capabilities)
+        if not isinstance(shaped, types.ClientCapabilities):
+            raise TypeError(f"capabilities_callback must return ClientCapabilities, got {type(shaped).__name__}")
+        filtered = self._advertised_extensions(shaped.extensions, version)
+        if filtered is not shaped.extensions:
+            shaped = shaped.model_copy(update={"extensions": filtered})
+        return shaped
 
     async def initialize(self) -> types.InitializeResult:
         if self._initialize_result is not None:

@@ -2126,3 +2126,122 @@ def test_intercept_consumes_acks_for_live_routes_and_leaves_malformed_ones():
     # Events deliver but are never consumed - they still tee to message_handler.
     assert intercept("notifications/tools/list_changed", meta) is False
     assert list(route._pending) == [ToolsListChanged()]  # pyright: ignore[reportPrivateUsage]
+
+
+def _capabilities_session(**kwargs: Any) -> ClientSession:
+    """A never-entered session for driving `_build_capabilities` directly."""
+    dispatcher, _peer = create_direct_dispatcher_pair()
+    return ClientSession(dispatcher=dispatcher, **kwargs)
+
+
+async def _unused_list_roots(context: ClientRequestContext) -> types.ListRootsResult:  # pragma: no cover
+    return types.ListRootsResult(roots=[])
+
+
+def test_capabilities_callback_shapes_ad_per_version():
+    """The callback receives the version and the default ad, and its return
+    value is the ad declared: elicitation/sampling only on newer revisions,
+    roots omitted despite a roots callback."""
+    seen: list[tuple[str, types.ClientCapabilities]] = []
+
+    def shape(version: str, capabilities: types.ClientCapabilities) -> types.ClientCapabilities:
+        seen.append((version, capabilities))
+        if version < "2026-07-28":
+            return capabilities.model_copy(update={"roots": None})
+        return capabilities.model_copy(
+            update={
+                "roots": None,
+                "sampling": types.SamplingCapability(),
+                "elicitation": types.ElicitationCapability(
+                    form=types.FormElicitationCapability(), url=types.UrlElicitationCapability()
+                ),
+            }
+        )
+
+    session = _capabilities_session(list_roots_callback=_unused_list_roots, capabilities_callback=shape)
+    build = session._build_capabilities  # pyright: ignore[reportPrivateUsage]
+
+    legacy = build(LATEST_HANDSHAKE_VERSION)
+    assert legacy.roots is None
+    assert legacy.sampling is None
+    assert legacy.elicitation is None
+
+    modern = build("2026-07-28")
+    assert modern.roots is None
+    assert modern.sampling is not None
+    assert modern.elicitation is not None
+    assert modern.elicitation.form is not None
+    assert modern.elicitation.url is not None
+
+    # The callback saw the unshaped default ad (roots declared) each time.
+    assert [version for version, _ in seen] == [LATEST_HANDSHAKE_VERSION, "2026-07-28"]
+    assert all(default.roots is not None for _, default in seen)
+
+
+def test_capabilities_callback_must_return_client_capabilities():
+    session = _capabilities_session(capabilities_callback=lambda version, capabilities: {"roots": None})
+    with pytest.raises(TypeError, match="capabilities_callback must return ClientCapabilities, got dict"):
+        session._build_capabilities(LATEST_HANDSHAKE_VERSION)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_capabilities_callback_cannot_resurrect_inactive_claim_extension():
+    """The claim-extension filter is re-applied to the callback's ad, so it
+    cannot advertise an extension whose result claims are inactive."""
+    from typing import Literal
+
+    from mcp.client.extension import ResultClaim
+
+    class ClaimedResult(types.Result):
+        result_type: Literal["example/claimed"] = "example/claimed"
+
+    async def resolve(claimed: ClaimedResult, ctx: Any) -> CallToolResult:  # pragma: no cover
+        return CallToolResult(content=[])
+
+    def resurrect(version: str, capabilities: types.ClientCapabilities) -> types.ClientCapabilities:
+        return capabilities.model_copy(update={"extensions": {"example/ext": {}}})
+
+    session = _capabilities_session(
+        extensions={"example/ext": {}},
+        result_claims={
+            "example/ext": [ResultClaim(result_type="example/claimed", model=ClaimedResult, resolve=resolve)]
+        },
+        capabilities_callback=resurrect,
+    )
+    # Legacy wire: no claim is active, so the extension stays out of the ad.
+    legacy = session._build_capabilities(LATEST_HANDSHAKE_VERSION)  # pyright: ignore[reportPrivateUsage]
+    assert legacy.extensions is None
+    # Modern wire: the claim is active and the extension advertises.
+    modern = session._build_capabilities("2026-07-28")  # pyright: ignore[reportPrivateUsage]
+    assert modern.extensions == {"example/ext": {}}
+
+
+@pytest.mark.anyio
+async def test_client_capabilities_callback_reaches_the_wire():
+    """`Client(capabilities_callback=...)` is threaded into the session, so
+    the shaped ad is what the server sees at initialize."""
+    captured: list[Any] = []
+
+    async def on_call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        captured.append(ctx.session.client_capabilities)
+        return CallToolResult(content=[])
+
+    async def on_list_tools(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=[])
+
+    def shape(version: str, capabilities: types.ClientCapabilities) -> types.ClientCapabilities:
+        return capabilities.model_copy(update={"roots": None, "sampling": types.SamplingCapability()})
+
+    server = Server("test", on_call_tool=on_call_tool, on_list_tools=on_list_tools)
+    with anyio.fail_after(5):
+        async with Client(
+            server,
+            mode="legacy",
+            list_roots_callback=_unused_list_roots,
+            capabilities_callback=shape,
+        ) as client:
+            await client.call_tool("ask")
+    assert captured[0] is not None
+    assert captured[0].roots is None
+    assert captured[0].sampling is not None
