@@ -4,6 +4,7 @@ Tests for refactored OAuth client authentication implementation.
 
 import base64
 import json
+import pickle
 import time
 from collections.abc import AsyncGenerator
 from unittest import mock
@@ -2964,3 +2965,110 @@ async def test_issuer_is_stamped_when_same_origin_fallback_register_is_on_the_di
     assert stored.client_id == "embedded-client"
     assert stored.issuer == "https://api.example.com/"
     await auth_flow.aclose()
+
+
+@pytest.mark.anyio
+async def test_cimd_clears_stored_tokens_when_authorization_server_changes(mock_storage: MockTokenStorage):
+    """A CIMD client keeps its portable client_id across issuers, but drops stored tokens from another AS."""
+    cimd_url = "https://client.example.com/cimd.json"
+    captured_state: list[str] = []
+
+    async def redirect_handler(url: str) -> None:
+        captured_state.append(parse_qs(urlparse(url).query)["state"][0])
+
+    async def callback_handler() -> tuple[str, str]:
+        return "auth_code", captured_state[-1]
+
+    provider = OAuthClientProvider(
+        server_url="https://api.example.com/v1/mcp",
+        client_metadata=OAuthClientMetadata(
+            client_name="CIMD Client",
+            redirect_uris=[AnyUrl("http://localhost:3030/callback")],
+        ),
+        storage=mock_storage,
+        redirect_handler=redirect_handler,
+        callback_handler=callback_handler,
+        client_metadata_url=cimd_url,
+    )
+    provider._initialized = True
+    provider.context.client_info = OAuthClientInformationFull(
+        client_id=cimd_url,
+        redirect_uris=[AnyUrl("http://localhost:3030/callback")],
+        issuer="https://as-a.example.com",
+    )
+    provider.context.current_tokens = OAuthToken(
+        access_token="expired-a",
+        refresh_token="secret-rt-from-a",
+        bound_issuer="https://as-a.example.com",
+        bound_client_id=cimd_url,
+    )
+    provider.context.token_expiry_time = 1.0
+    provider.context.oauth_metadata = OAuthMetadata.model_validate_json(_asm("https://as-b.example.com"))
+
+    # Even before a 401, _may_refresh refuses to send AS-A's refresh token to AS-B.
+    assert provider._may_refresh() is False
+
+    auth_flow = provider.async_auth_flow(httpx.Request("GET", "https://api.example.com/v1/mcp"))
+    request = await auth_flow.__anext__()
+    assert "Authorization" not in request.headers
+
+    # Resource server returns 401 and PRM advertises AS-B.
+    prm_req = await auth_flow.asend(httpx.Response(401, request=request))
+    prm_body = b'{"resource": "https://api.example.com/v1/mcp", "authorization_servers": ["https://as-b.example.com"]}'
+    asm_req = await auth_flow.asend(httpx.Response(200, content=prm_body, request=prm_req))
+
+    # Tokens from AS-A were cleared while portable CIMD client_info was kept.
+    assert provider.context.current_tokens is None
+    assert provider.context.client_info is not None
+    assert provider.context.client_info.client_id == cimd_url
+
+    # Completing authorization against AS-B stamps bound_issuer and bound_client_id on the new token.
+    token_req = await auth_flow.asend(httpx.Response(200, content=_asm("https://as-b.example.com"), request=asm_req))
+    assert str(token_req.url) == "https://as-b.example.com/token"
+    retry_req = await auth_flow.asend(
+        httpx.Response(
+            200,
+            json={"access_token": "tok-b", "token_type": "Bearer", "refresh_token": "rt-b"},
+            request=token_req,
+        )
+    )
+    assert retry_req.headers["Authorization"] == "Bearer tok-b"
+    assert provider.context.current_tokens is not None
+    assert provider.context.current_tokens.bound_issuer == "https://as-b.example.com/"
+    assert provider.context.current_tokens.bound_client_id == cimd_url
+    assert provider._may_refresh() is True
+    await auth_flow.aclose()
+
+
+def test_may_refresh_and_oauth_token_unpickle(oauth_provider: OAuthClientProvider):
+    """_may_refresh enforces issuer/client binding and OAuthToken unpickles legacy payloads cleanly."""
+    # Unbound token only refreshes when metadata is explicitly supplied (not before discovery).
+    oauth_provider.context.client_info = OAuthClientInformationFull(
+        client_id="cid-1", redirect_uris=[AnyUrl("http://localhost:3030/callback")]
+    )
+    oauth_provider.context.current_tokens = OAuthToken(access_token="tok", refresh_token="rt")
+    assert oauth_provider._token_issuer() == "https://api.example.com/token"
+    assert oauth_provider._may_refresh() is False
+
+    oauth_provider.context.oauth_metadata = OAuthMetadata.model_validate_json(_asm("https://as.example.com"))
+    assert oauth_provider._may_refresh() is True
+
+    # Bound token matches same issuer and client_id, rejects different client_id.
+    oauth_provider.context.current_tokens = OAuthToken(
+        access_token="tok",
+        refresh_token="rt",
+        bound_issuer="https://as.example.com",
+        bound_client_id="cid-other",
+    )
+    assert oauth_provider._may_refresh() is False
+
+    # Legacy pickled token lacking bound_issuer / bound_client_id restores defaults.
+    token = OAuthToken(access_token="tok", refresh_token="rt")
+    state = token.__getstate__()
+    state["__dict__"].pop("bound_issuer", None)
+    state["__dict__"].pop("bound_client_id", None)
+    restored = OAuthToken.__new__(OAuthToken)
+    restored.__setstate__(state)
+    assert restored.bound_issuer is None
+    assert restored.bound_client_id is None
+    assert pickle.loads(pickle.dumps(token)).access_token == "tok"
