@@ -197,6 +197,8 @@ When a user signs in, the MCP server chooses the authorization server, resource 
 * **The resource**, which is where the token is valid. The MCP server can choose its origin, such as `https://mcp.example.com`. If someone else runs a server on that origin, set `resource` to the MCP server's URL.
 * **The scopes.** The MCP server can ask for more than the `scopes` in its `ServerSettings`. To set a limit, [override `select_scopes`](oauth-customising.md#changing-a-step).
 
+During OAuth discovery, the SDK checks IPv4-mapped IPv6 addresses using their underlying IPv4 address. It rejects discovered URLs with unspecified addresses such as `0.0.0.0` or `[::]`.
+
 !!! warning
     The SDK relies on the authorization server to restrict each token to its `resource`, compare redirect URIs
     exactly, and send `iss`. Otherwise, an MCP server may receive a token that is valid for other APIs.
