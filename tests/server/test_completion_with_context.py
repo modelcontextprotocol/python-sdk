@@ -7,11 +7,14 @@ from typing import Any
 import pytest
 
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import McpError
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import (
+    INVALID_PARAMS,
     Completion,
     CompletionArgument,
     CompletionContext,
+    ErrorData,
     PromptReference,
     ResourceTemplateReference,
 )
@@ -152,7 +155,12 @@ async def test_completion_error_on_missing_context():
                     # Check if database context is provided
                     if not context or not context.arguments or "database" not in context.arguments:
                         # Raise an error instead of returning error as completion
-                        raise ValueError("Please select a database first to see available tables")
+                        raise McpError(
+                            ErrorData(
+                                code=INVALID_PARAMS,
+                                message="Please select a database first to see available tables",
+                            )
+                        )
                     # Normal completion if context is provided
                     db = context.arguments.get("database")
                     if db == "test_db":  # pragma: no cover

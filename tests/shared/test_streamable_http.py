@@ -54,6 +54,7 @@ from mcp.shared.exceptions import McpError
 from mcp.shared.message import ClientMessageMetadata, ServerMessageMetadata, SessionMessage
 from mcp.shared.session import RequestResponder
 from mcp.types import (
+    INTERNAL_ERROR,
     InitializeResult,
     JSONRPCMessage,
     JSONRPCRequest,
@@ -1113,8 +1114,8 @@ async def test_streamable_http_client_error_handling(initialized_client_session:
     """Test error handling in client."""
     with pytest.raises(McpError) as exc_info:
         await initialized_client_session.read_resource(uri=AnyUrl("unknown://test-error"))
-    assert exc_info.value.error.code == 0
-    assert "Unknown resource: unknown://test-error" in exc_info.value.error.message
+    assert exc_info.value.error.code == INTERNAL_ERROR
+    assert exc_info.value.error.message == "Internal server error"
 
 
 @pytest.mark.anyio

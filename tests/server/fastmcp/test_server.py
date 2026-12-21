@@ -20,6 +20,7 @@ from mcp.shared.memory import (
     create_connected_server_and_client_session as client_session,
 )
 from mcp.types import (
+    INTERNAL_ERROR,
     AudioContent,
     BlobResourceContents,
     ContentBlock,
@@ -1487,8 +1488,10 @@ class TestServerPrompts:
         """Test error when getting unknown prompt."""
         mcp = FastMCP()
         async with client_session(mcp._mcp_server) as client:
-            with pytest.raises(McpError, match="Unknown prompt"):
+            with pytest.raises(McpError) as exc_info:
                 await client.get_prompt("unknown")
+            assert exc_info.value.error.code == INTERNAL_ERROR
+            assert exc_info.value.error.message == "Internal server error"
 
     @pytest.mark.anyio
     async def test_get_prompt_missing_args(self):
@@ -1500,8 +1503,10 @@ class TestServerPrompts:
             return f"Hello, {name}!"
 
         async with client_session(mcp._mcp_server) as client:
-            with pytest.raises(McpError, match="Missing required arguments"):
+            with pytest.raises(McpError) as exc_info:
                 await client.get_prompt("prompt_fn")
+            assert exc_info.value.error.code == INTERNAL_ERROR
+            assert exc_info.value.error.message == "Internal server error"
 
 
 def test_streamable_http_no_redirect() -> None:
