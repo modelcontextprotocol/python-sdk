@@ -10,7 +10,7 @@ from typing import Annotated, Any, Final, TypedDict
 import annotated_types
 import pytest
 from dirty_equals import IsPartialDict
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from mcp.server.fastmcp.utilities.func_metadata import func_metadata
 from mcp.types import CallToolResult
@@ -1229,3 +1229,15 @@ def test_preserves_pydantic_metadata():
 
     assert meta.output_schema is not None
     assert meta.output_schema["properties"]["result"] == {"exclusiveMinimum": 1, "title": "Result", "type": "integer"}
+
+
+def test_tool_arg_model_fails_fast_on_invalid_list_elements():
+    """Generated FastMCP argument models fail fast on invalid collection elements."""
+
+    def tool_fn(items: list[int]) -> int:  # pragma: no cover
+        return len(items)
+
+    meta = func_metadata(tool_fn)
+    with pytest.raises(ValidationError) as exc_info:
+        meta.arg_model.model_validate({"items": ["bad"] * 50})
+    assert len(exc_info.value.errors()) == 1

@@ -2,9 +2,11 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Final, Generic, Literal, TypeAlias, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, FileUrl, RootModel
+from pydantic import ConfigDict, Field, FileUrl, RootModel
 from pydantic.networks import AnyUrl, UrlConstraints
 from typing_extensions import deprecated
+
+from mcp.shared._pydantic_utils import FailFastMixin, FailFastModel
 
 """
 Model Context Protocol bindings for Python
@@ -46,7 +48,7 @@ TASK_OPTIONAL: Final[Literal["optional"]] = "optional"
 TASK_REQUIRED: Final[Literal["required"]] = "required"
 
 
-class TaskMetadata(BaseModel):
+class TaskMetadata(FailFastModel):
     """
     Metadata for augmenting a request with task execution.
     Include this in the `task` field of the request parameters.
@@ -58,8 +60,8 @@ class TaskMetadata(BaseModel):
     """Requested duration in milliseconds to retain task from creation."""
 
 
-class RequestParams(BaseModel):
-    class Meta(BaseModel):
+class RequestParams(FailFastModel):
+    class Meta(FailFastModel):
         progressToken: ProgressToken | None = None
         """
         If specified, the caller requests out-of-band progress notifications for
@@ -91,8 +93,8 @@ class PaginatedRequestParams(RequestParams):
     """
 
 
-class NotificationParams(BaseModel):
-    class Meta(BaseModel):
+class NotificationParams(FailFastModel):
+    class Meta(FailFastModel):
         model_config = ConfigDict(extra="allow")
 
     meta: Meta | None = Field(alias="_meta", default=None)
@@ -107,7 +109,7 @@ NotificationParamsT = TypeVar("NotificationParamsT", bound=NotificationParams | 
 MethodT = TypeVar("MethodT", bound=str)
 
 
-class Request(BaseModel, Generic[RequestParamsT, MethodT]):
+class Request(FailFastModel, Generic[RequestParamsT, MethodT]):
     """Base class for JSON-RPC requests."""
 
     method: MethodT
@@ -122,7 +124,7 @@ class PaginatedRequest(Request[PaginatedRequestParams | None, MethodT], Generic[
     params: PaginatedRequestParams | None = None
 
 
-class Notification(BaseModel, Generic[NotificationParamsT, MethodT]):
+class Notification(FailFastModel, Generic[NotificationParamsT, MethodT]):
     """Base class for JSON-RPC notifications."""
 
     method: MethodT
@@ -130,7 +132,7 @@ class Notification(BaseModel, Generic[NotificationParamsT, MethodT]):
     model_config = ConfigDict(extra="allow")
 
 
-class Result(BaseModel):
+class Result(FailFastModel):
     """Base class for JSON-RPC results."""
 
     meta: dict[str, Any] | None = Field(alias="_meta", default=None)
@@ -165,7 +167,7 @@ class JSONRPCNotification(Notification[dict[str, Any] | None, str]):
     params: dict[str, Any] | None = None
 
 
-class JSONRPCResponse(BaseModel):
+class JSONRPCResponse(FailFastModel):
     """A successful (non-error) response to a request."""
 
     jsonrpc: Literal["2.0"]
@@ -190,7 +192,7 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 
 
-class ErrorData(BaseModel):
+class ErrorData(FailFastModel):
     """Error information for JSON-RPC error responses."""
 
     code: int
@@ -211,7 +213,7 @@ class ErrorData(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class JSONRPCError(BaseModel):
+class JSONRPCError(FailFastModel):
     """A response to a request that indicates an error occurred."""
 
     jsonrpc: Literal["2.0"]
@@ -220,7 +222,7 @@ class JSONRPCError(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class JSONRPCMessage(RootModel[JSONRPCRequest | JSONRPCNotification | JSONRPCResponse | JSONRPCError]):
+class JSONRPCMessage(FailFastMixin, RootModel[JSONRPCRequest | JSONRPCNotification | JSONRPCResponse | JSONRPCError]):
     pass
 
 
@@ -228,7 +230,7 @@ class EmptyResult(Result):
     """A response that indicates success but carries no data."""
 
 
-class BaseMetadata(BaseModel):
+class BaseMetadata(FailFastModel):
     """Base class for entities with name and optional title fields."""
 
     name: str
@@ -245,7 +247,7 @@ class BaseMetadata(BaseModel):
     """
 
 
-class Icon(BaseModel):
+class Icon(FailFastModel):
     """An icon for display in user interfaces."""
 
     src: str
@@ -274,7 +276,7 @@ class Implementation(BaseMetadata):
     model_config = ConfigDict(extra="allow")
 
 
-class RootsCapability(BaseModel):
+class RootsCapability(FailFastModel):
     """Capability for root operations."""
 
     listChanged: bool | None = None
@@ -282,7 +284,7 @@ class RootsCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class SamplingContextCapability(BaseModel):
+class SamplingContextCapability(FailFastModel):
     """
     Capability for context inclusion during sampling.
 
@@ -293,7 +295,7 @@ class SamplingContextCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class SamplingToolsCapability(BaseModel):
+class SamplingToolsCapability(FailFastModel):
     """
     Capability indicating support for tool calling during sampling.
 
@@ -304,19 +306,19 @@ class SamplingToolsCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class FormElicitationCapability(BaseModel):
+class FormElicitationCapability(FailFastModel):
     """Capability for form mode elicitation."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class UrlElicitationCapability(BaseModel):
+class UrlElicitationCapability(FailFastModel):
     """Capability for URL mode elicitation."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class ElicitationCapability(BaseModel):
+class ElicitationCapability(FailFastModel):
     """Capability for elicitation operations.
 
     Clients must support at least one mode (form or url).
@@ -331,7 +333,7 @@ class ElicitationCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class SamplingCapability(BaseModel):
+class SamplingCapability(FailFastModel):
     """
     Sampling capability structure, allowing fine-grained capability advertisement.
     """
@@ -349,25 +351,25 @@ class SamplingCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class TasksListCapability(BaseModel):
+class TasksListCapability(FailFastModel):
     """Capability for tasks listing operations."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class TasksCancelCapability(BaseModel):
+class TasksCancelCapability(FailFastModel):
     """Capability for tasks cancel operations."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class TasksCreateMessageCapability(BaseModel):
+class TasksCreateMessageCapability(FailFastModel):
     """Capability for tasks create messages."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class TasksSamplingCapability(BaseModel):
+class TasksSamplingCapability(FailFastModel):
     """Capability for tasks sampling operations."""
 
     model_config = ConfigDict(extra="allow")
@@ -375,13 +377,13 @@ class TasksSamplingCapability(BaseModel):
     createMessage: TasksCreateMessageCapability | None = None
 
 
-class TasksCreateElicitationCapability(BaseModel):
+class TasksCreateElicitationCapability(FailFastModel):
     """Capability for tasks create elicitation operations."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class TasksElicitationCapability(BaseModel):
+class TasksElicitationCapability(FailFastModel):
     """Capability for tasks elicitation operations."""
 
     model_config = ConfigDict(extra="allow")
@@ -389,7 +391,7 @@ class TasksElicitationCapability(BaseModel):
     create: TasksCreateElicitationCapability | None = None
 
 
-class ClientTasksRequestsCapability(BaseModel):
+class ClientTasksRequestsCapability(FailFastModel):
     """Capability for tasks requests operations."""
 
     model_config = ConfigDict(extra="allow")
@@ -399,7 +401,7 @@ class ClientTasksRequestsCapability(BaseModel):
     elicitation: TasksElicitationCapability | None = None
 
 
-class ClientTasksCapability(BaseModel):
+class ClientTasksCapability(FailFastModel):
     """Capability for client tasks operations."""
 
     model_config = ConfigDict(extra="allow")
@@ -414,7 +416,7 @@ class ClientTasksCapability(BaseModel):
     """Specifies which request types can be augmented with tasks."""
 
 
-class ClientCapabilities(BaseModel):
+class ClientCapabilities(FailFastModel):
     """Capabilities a client may support."""
 
     experimental: dict[str, dict[str, Any]] | None = None
@@ -434,7 +436,7 @@ class ClientCapabilities(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class PromptsCapability(BaseModel):
+class PromptsCapability(FailFastModel):
     """Capability for prompts operations."""
 
     listChanged: bool | None = None
@@ -442,7 +444,7 @@ class PromptsCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ResourcesCapability(BaseModel):
+class ResourcesCapability(FailFastModel):
     """Capability for resources operations."""
 
     subscribe: bool | None = None
@@ -452,7 +454,7 @@ class ResourcesCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ToolsCapability(BaseModel):
+class ToolsCapability(FailFastModel):
     """Capability for tools operations."""
 
     listChanged: bool | None = None
@@ -460,32 +462,32 @@ class ToolsCapability(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class LoggingCapability(BaseModel):
+class LoggingCapability(FailFastModel):
     """Capability for logging operations."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class CompletionsCapability(BaseModel):
+class CompletionsCapability(FailFastModel):
     """Capability for completions operations."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class TasksCallCapability(BaseModel):
+class TasksCallCapability(FailFastModel):
     """Capability for tasks call operations."""
 
     model_config = ConfigDict(extra="allow")
 
 
-class TasksToolsCapability(BaseModel):
+class TasksToolsCapability(FailFastModel):
     """Capability for tasks tools operations."""
 
     model_config = ConfigDict(extra="allow")
     call: TasksCallCapability | None = None
 
 
-class ServerTasksRequestsCapability(BaseModel):
+class ServerTasksRequestsCapability(FailFastModel):
     """Capability for tasks requests operations."""
 
     model_config = ConfigDict(extra="allow")
@@ -493,7 +495,7 @@ class ServerTasksRequestsCapability(BaseModel):
     tools: TasksToolsCapability | None = None
 
 
-class ServerTasksCapability(BaseModel):
+class ServerTasksCapability(FailFastModel):
     """Capability for server tasks operations."""
 
     model_config = ConfigDict(extra="allow")
@@ -503,7 +505,7 @@ class ServerTasksCapability(BaseModel):
     requests: ServerTasksRequestsCapability | None = None
 
 
-class ServerCapabilities(BaseModel):
+class ServerCapabilities(FailFastModel):
     """Capabilities that a server may support."""
 
     experimental: dict[str, dict[str, Any]] | None = None
@@ -533,7 +535,7 @@ TASK_STATUS_FAILED: Final[Literal["failed"]] = "failed"
 TASK_STATUS_CANCELLED: Final[Literal["cancelled"]] = "cancelled"
 
 
-class RelatedTaskMetadata(BaseModel):
+class RelatedTaskMetadata(FailFastModel):
     """
     Metadata for associating messages with a task.
 
@@ -545,7 +547,7 @@ class RelatedTaskMetadata(BaseModel):
     """The task identifier this message is associated with."""
 
 
-class Task(BaseModel):
+class Task(FailFastModel):
     """Data associated with a task."""
 
     model_config = ConfigDict(extra="allow")
@@ -758,7 +760,7 @@ class ListResourcesRequest(PaginatedRequest[Literal["resources/list"]]):
     method: Literal["resources/list"] = "resources/list"
 
 
-class Annotations(BaseModel):
+class Annotations(FailFastModel):
     audience: list[Role] | None = None
     priority: Annotated[float, Field(ge=0.0, le=1.0)] | None = None
     model_config = ConfigDict(extra="allow")
@@ -853,7 +855,7 @@ class ReadResourceRequest(Request[ReadResourceRequestParams, Literal["resources/
     params: ReadResourceRequestParams
 
 
-class ResourceContents(BaseModel):
+class ResourceContents(FailFastModel):
     """The contents of a specific resource or sub-resource."""
 
     uri: Annotated[AnyUrl, UrlConstraints(host_required=False)]
@@ -971,7 +973,7 @@ class ListPromptsRequest(PaginatedRequest[Literal["prompts/list"]]):
     method: Literal["prompts/list"] = "prompts/list"
 
 
-class PromptArgument(BaseModel):
+class PromptArgument(FailFastModel):
     """An argument for a prompt template."""
 
     name: str
@@ -1023,7 +1025,7 @@ class GetPromptRequest(Request[GetPromptRequestParams, Literal["prompts/get"]]):
     params: GetPromptRequestParams
 
 
-class TextContent(BaseModel):
+class TextContent(FailFastModel):
     """Text content for a message."""
 
     type: Literal["text"]
@@ -1038,7 +1040,7 @@ class TextContent(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ImageContent(BaseModel):
+class ImageContent(FailFastModel):
     """Image content for a message."""
 
     type: Literal["image"]
@@ -1058,7 +1060,7 @@ class ImageContent(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class AudioContent(BaseModel):
+class AudioContent(FailFastModel):
     """Audio content for a message."""
 
     type: Literal["audio"]
@@ -1078,7 +1080,7 @@ class AudioContent(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ToolUseContent(BaseModel):
+class ToolUseContent(FailFastModel):
     """
     Content representing an assistant's request to invoke a tool.
 
@@ -1107,7 +1109,7 @@ class ToolUseContent(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ToolResultContent(BaseModel):
+class ToolResultContent(FailFastModel):
     """
     Content representing the result of a tool execution.
 
@@ -1151,7 +1153,7 @@ SamplingContent: TypeAlias = TextContent | ImageContent | AudioContent
 Used for backwards-compatible CreateMessageResult when tools are not used."""
 
 
-class SamplingMessage(BaseModel):
+class SamplingMessage(FailFastModel):
     """Describes a message issued to or received from an LLM API."""
 
     role: Role
@@ -1174,7 +1176,7 @@ class SamplingMessage(BaseModel):
         return self.content if isinstance(self.content, list) else [self.content]
 
 
-class EmbeddedResource(BaseModel):
+class EmbeddedResource(FailFastModel):
     """
     The contents of a resource, embedded into a prompt or tool call result.
 
@@ -1210,7 +1212,7 @@ Content: TypeAlias = ContentBlock
 # """DEPRECATED: Content is deprecated, you should use ContentBlock directly."""
 
 
-class PromptMessage(BaseModel):
+class PromptMessage(FailFastModel):
     """Describes a message returned as part of a prompt."""
 
     role: Role
@@ -1244,7 +1246,7 @@ class ListToolsRequest(PaginatedRequest[Literal["tools/list"]]):
     method: Literal["tools/list"] = "tools/list"
 
 
-class ToolAnnotations(BaseModel):
+class ToolAnnotations(FailFastModel):
     """
     Additional properties describing a Tool to clients.
 
@@ -1293,7 +1295,7 @@ class ToolAnnotations(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ToolExecution(BaseModel):
+class ToolExecution(FailFastModel):
     """Execution-related properties for a tool."""
 
     model_config = ConfigDict(extra="allow")
@@ -1422,7 +1424,7 @@ class LoggingMessageNotification(Notification[LoggingMessageNotificationParams, 
 IncludeContext = Literal["none", "thisServer", "allServers"]
 
 
-class ModelHint(BaseModel):
+class ModelHint(FailFastModel):
     """Hints to use for model selection."""
 
     name: str | None = None
@@ -1431,7 +1433,7 @@ class ModelHint(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ModelPreferences(BaseModel):
+class ModelPreferences(FailFastModel):
     """
     The server's preferences for model selection, requested by the client during
     sampling.
@@ -1482,7 +1484,7 @@ class ModelPreferences(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class ToolChoice(BaseModel):
+class ToolChoice(FailFastModel):
     """
     Controls tool usage behavior during sampling.
 
@@ -1591,7 +1593,7 @@ class CreateMessageResultWithTools(Result):
         return self.content if isinstance(self.content, list) else [self.content]
 
 
-class ResourceTemplateReference(BaseModel):
+class ResourceTemplateReference(FailFastModel):
     """A reference to a resource or resource template definition."""
 
     type: Literal["ref/resource"]
@@ -1605,7 +1607,7 @@ class ResourceReference(ResourceTemplateReference):
     pass
 
 
-class PromptReference(BaseModel):
+class PromptReference(FailFastModel):
     """Identifies a prompt."""
 
     type: Literal["ref/prompt"]
@@ -1614,7 +1616,7 @@ class PromptReference(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class CompletionArgument(BaseModel):
+class CompletionArgument(FailFastModel):
     """The argument's information for completion requests."""
 
     name: str
@@ -1624,7 +1626,7 @@ class CompletionArgument(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class CompletionContext(BaseModel):
+class CompletionContext(FailFastModel):
     """Additional, optional context for completions."""
 
     arguments: dict[str, str] | None = None
@@ -1649,7 +1651,7 @@ class CompleteRequest(Request[CompleteRequestParams, Literal["completion/complet
     params: CompleteRequestParams
 
 
-class Completion(BaseModel):
+class Completion(FailFastModel):
     """Completion information."""
 
     values: list[str]
@@ -1688,7 +1690,7 @@ class ListRootsRequest(Request[RequestParams | None, Literal["roots/list"]]):
     params: RequestParams | None = None
 
 
-class Root(BaseModel):
+class Root(FailFastModel):
     """Represents a root directory or file that the server can operate on."""
 
     uri: FileUrl
@@ -1811,7 +1813,7 @@ ClientRequestType: TypeAlias = (
 )
 
 
-class ClientRequest(RootModel[ClientRequestType]):
+class ClientRequest(FailFastMixin, RootModel[ClientRequestType]):
     pass
 
 
@@ -1824,7 +1826,7 @@ ClientNotificationType: TypeAlias = (
 )
 
 
-class ClientNotification(RootModel[ClientNotificationType]):
+class ClientNotification(FailFastMixin, RootModel[ClientNotificationType]):
     pass
 
 
@@ -1903,16 +1905,16 @@ class ElicitResult(Result):
     - "cancel": User dismissed without making an explicit choice
     """
 
-    content: dict[str, str | int | float | bool | list[str] | None] | None = None
+    content: dict[str, str | int | float | bool | Annotated[list[str], Field(max_length=1000)] | None] | None = None
     """
     The submitted form data, only present when action is "accept" in form mode.
     Contains values matching the requested schema. Values can be strings, integers,
-    booleans, or arrays of strings.
+    booleans, or arrays of up to 1,000 strings.
     For URL mode, this field is omitted.
     """
 
 
-class ElicitationRequiredErrorData(BaseModel):
+class ElicitationRequiredErrorData(FailFastModel):
     """Error data for URLElicitationRequiredError.
 
     Servers return this when a request cannot be processed until one or more
@@ -1939,7 +1941,7 @@ ClientResultType: TypeAlias = (
 )
 
 
-class ClientResult(RootModel[ClientResultType]):
+class ClientResult(FailFastMixin, RootModel[ClientResultType]):
     pass
 
 
@@ -1955,7 +1957,7 @@ ServerRequestType: TypeAlias = (
 )
 
 
-class ServerRequest(RootModel[ServerRequestType]):
+class ServerRequest(FailFastMixin, RootModel[ServerRequestType]):
     pass
 
 
@@ -1972,7 +1974,7 @@ ServerNotificationType: TypeAlias = (
 )
 
 
-class ServerNotification(RootModel[ServerNotificationType]):
+class ServerNotification(FailFastMixin, RootModel[ServerNotificationType]):
     pass
 
 
@@ -1995,5 +1997,5 @@ ServerResultType: TypeAlias = (
 )
 
 
-class ServerResult(RootModel[ServerResultType]):
+class ServerResult(FailFastMixin, RootModel[ServerResultType]):
     pass
