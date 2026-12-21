@@ -1,9 +1,9 @@
 """Tests for OAuth 2.0 shared code."""
 
 import pytest
-from pydantic import ValidationError
+from pydantic import AnyUrl, ValidationError
 
-from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata
+from mcp.shared.auth import InvalidScopeError, OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata
 
 
 class TestOAuthMetadata:
@@ -139,3 +139,16 @@ def test_invalid_non_empty_url_still_rejected():
     }
     with pytest.raises(ValidationError):
         OAuthClientMetadata.model_validate(data)
+
+
+def test_validate_scope_normalizes_whitespace_and_checks_membership():
+    client = OAuthClientInformationFull(
+        client_id="client-1",
+        redirect_uris=[AnyUrl("https://example.com/callback")],
+        scope="  read   write  ",
+    )
+    assert client.validate_scope(None) is None
+    assert client.validate_scope("   ") is None
+    assert client.validate_scope("  read   write  ") == ["read", "write"]
+    with pytest.raises(InvalidScopeError):
+        client.validate_scope("read admin")
