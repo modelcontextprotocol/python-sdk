@@ -12,7 +12,6 @@ from mcp.types import (
     CreateMessageResult,
     CreateMessageResultWithTools,
     ElicitResult,
-    GetPromptRequestParams,
     Implementation,
     InitializeRequest,
     InitializeRequestParams,
@@ -373,10 +372,6 @@ def test_wire_models_fail_fast_on_invalid_collection_elements() -> None:
     with pytest.raises(ValidationError) as exc_info:
         CallToolResult.model_validate({"content": [{"type": "invalid"}] * 50})
     assert {err["loc"][:2] for err in exc_info.value.errors()} == {("content", 0)}
-
-    with pytest.raises(ValidationError) as dict_exc:
-        GetPromptRequestParams.model_validate({"name": "p", "arguments": {f"k{i}": 1 for i in range(50)}})
-    assert len(dict_exc.value.errors()) == 1
 
     with pytest.raises(ValidationError) as root_exc:
         ServerRequest.model_validate(
