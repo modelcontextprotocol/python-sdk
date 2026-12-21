@@ -738,6 +738,29 @@ def test_2026_07_28_results_require_result_type():
         methods.parse_server_result("subscriptions/listen", "2026-07-28", {})
 
 
+@pytest.mark.parametrize(
+    ("method", "payload"),
+    [("tools/call", {"content": "bad"}), ("prompts/get", {"messages": "bad", "requestState": "s"})],
+)
+def test_2026_serialization_rejects_malformed_complete_results(method: str, payload: dict[str, str]) -> None:
+    """The SDK must reject invalid complete results even when they carry valid retry state."""
+    with pytest.raises(ValidationError):
+        methods.serialize_server_result(method, "2026-07-28", {"resultType": "complete", **payload})
+
+
+def test_2026_resource_result_requires_wire_cache_fields_before_applying_defaults() -> None:
+    """The 2026 schema requires both cache fields even though the version-free model supplies defaults."""
+    with pytest.raises(ValidationError):
+        methods.parse_server_result("resources/read", "2026-07-28", {"resultType": "complete", "contents": []})
+
+
+@pytest.mark.parametrize("extra", [{}, {"content": []}, {"inputRequests": {}}, {"content": [], "inputRequests": "bad"}])
+def test_2026_input_required_rejects_missing_or_invalid_input_even_with_tool_content(extra: dict[str, Any]) -> None:
+    """The spec requires input requests or retry state regardless of any complete-result fields."""
+    with pytest.raises(ValidationError):
+        methods.validate_server_result("tools/call", "2026-07-28", {"resultType": "input_required", **extra})
+
+
 def test_empty_result_body_parses_at_versions_that_define_it():
     parsed = methods.parse_server_result("ping", "2025-11-25", {})
     assert isinstance(parsed, types.EmptyResult)
