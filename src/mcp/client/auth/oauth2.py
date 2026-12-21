@@ -421,7 +421,7 @@ class OAuthClientProvider(RedirectAwareAuth):
     def _token_issuer(self) -> str:
         """Who token requests go to right now."""
         metadata = self.context.oauth_metadata
-        return str(metadata.issuer) if metadata is not None else self._expected_issuer()
+        return str(metadata.issuer) if metadata is not None else _origin_issuer(self.context.server_url)
 
     async def _store_tokens(self, tokens: OAuthToken) -> None:
         """Persist newly issued tokens bound to the server and client that obtained them."""
