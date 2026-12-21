@@ -13,6 +13,8 @@ The server answers `tools/call` with an **`InputRequiredResult`** instead of a `
 * **`input_requests`**: what the server still needs, as a dict keyed by names the server chose. Each value is an `ElicitRequest`, a `CreateMessageRequest`, or a `ListRootsRequest`.
 * **`request_state`**: an opaque token. The client echoes it back verbatim on the retry. Your server is the only thing that reads it.
 
+For `tools/call`, `prompts/get`, and `resources/read`, the SDK validates each core result against its `resultType`. An `input_required` result must include a nonempty `input_requests` map, a `request_state` string, or both.
+
 The client fulfils each request, then calls the **same tool again**, carrying its answers in `input_responses` and the token in `request_state`. The server now has what it was missing and returns a normal `CallToolResult`.
 
 That's the whole protocol. Every leg is an ordinary request from the client to the server. Nothing ever flows the other way.
