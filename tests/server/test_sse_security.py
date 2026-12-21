@@ -495,3 +495,17 @@ def test_sse_transport_rejects_a_non_positive_body_limit(max_request_body_size: 
     with pytest.raises(ValueError) as exc_info:
         SseServerTransport("/messages/", max_request_body_size=max_request_body_size)
     assert str(exc_info.value) == "max_request_body_size must be a positive number of bytes"
+
+
+@pytest.mark.anyio
+async def test_sse_invalid_session_id_is_truncated_in_warning_log(caplog: pytest.LogCaptureFixture):
+    """Invalid session IDs are truncated to 64 characters when logged."""
+    transport = SseServerTransport("/messages/")
+    long_id = "a" * 200
+    scope = _sse_scope("POST", "/messages/", None, query_string=f"session_id={long_id}".encode())
+
+    with caplog.at_level(logging.WARNING, logger="mcp.server.sse"):
+        sent = await _call_message_endpoint(transport, scope, b"{}")
+
+    assert _response_status(sent) == 400
+    assert any(record.getMessage() == f"Received invalid session ID: {'a' * 64}" for record in caplog.records)
