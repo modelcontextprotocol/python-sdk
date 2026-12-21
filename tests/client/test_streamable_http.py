@@ -38,6 +38,7 @@ from starlette.routing import Mount
 from starlette.types import Receive, Scope, Send
 
 from mcp import Client, MCPError
+from mcp.client.oauth import OAuthError
 from mcp.client.streamable_http import (
     MAX_RECONNECTION_ATTEMPTS,
     RequestContext,
@@ -912,18 +913,79 @@ async def test_a_finished_post_task_does_not_evict_a_reused_ids_new_registration
 
 
 class _DyingSSEStream(httpx2.AsyncByteStream):
-    """Emits one id-less comment then breaks - a non-resumable stream dropping."""
+    """Emits one chunk then breaks."""
 
-    def __init__(self) -> None:
+    def __init__(self, chunk: bytes = b": hello\n\n") -> None:
+        self.chunk = chunk
         self.opened = anyio.Event()
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         self.opened.set()
-        yield b": hello\n\n"
+        yield self.chunk
         raise httpx2.ReadError("connection reset")
 
     async def aclose(self) -> None:
         pass
+
+
+@pytest.mark.anyio
+async def test_reconnect_after_read_error_uses_latest_event_id_and_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SDK-defined: a dropped GET retains the resume position and delay it already delivered.
+
+    The mock peer can break the connection immediately after sending a new event ID.
+    """
+    delays: list[float] = []
+    tokens: list[str] = []
+    headers = {"content-type": "text/event-stream"}
+
+    async def record_delay(delay: float) -> None:
+        delays.append(delay)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            return httpx2.Response(200, headers=headers, content=b"id: first\nretry: 100\n\n")
+        tokens.append(request.headers["last-event-id"])
+        if len(tokens) == 1:
+            return httpx2.Response(200, headers=headers, stream=_DyingSSEStream(b"id: second\nretry: 5000\n\n"))
+        return httpx2.Response(200, headers=headers, content=b'data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n')
+
+    monkeypatch.setattr(anyio, "sleep", record_delay)
+    with anyio.fail_after(5):
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
+            streamable_http_client("http://test/mcp", http_client=http) as (read, write),
+        ):
+            await write.send(SessionMessage(JSONRPCRequest(jsonrpc="2.0", id=1, method="tools/call", params={})))
+            reply = await read.receive()
+
+    assert isinstance(reply, SessionMessage)
+    assert isinstance(reply.message, JSONRPCResponse)
+    assert tokens == ["first", "second"]
+    assert delays == [0.1, 5.0]
+
+
+@pytest.mark.anyio
+async def test_reconnect_oauth_error_reaches_the_caller_without_retry() -> None:
+    """SDK-defined: auth can fail on the reconnect GET alone, which the typed server cannot simulate."""
+    error = OAuthError()
+    seen: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.method)
+        if request.method == "GET":
+            raise error
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=b"id: first\nretry: 0\n\n")
+
+    with anyio.fail_after(5):
+        async with (
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http,
+            Client(streamable_http_client("http://test/mcp", http_client=http), mode="2026-07-28") as client,
+        ):
+            with pytest.raises(OAuthError) as exc_info:
+                await client.list_tools()
+
+    assert exc_info.value is error
+    assert seen == ["POST", "GET"]
 
 
 @pytest.mark.anyio
