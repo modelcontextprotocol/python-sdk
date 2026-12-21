@@ -90,7 +90,7 @@ class OAuthClientMetadata(BaseModel):
         return v
 
     def validate_scope(self, requested_scope: str | None) -> list[str] | None:
-        requested_scopes = requested_scope.split() if requested_scope else []
+        requested_scopes = requested_scope.split() if requested_scope is not None else []
         if not requested_scopes:
             return None
         allowed_scopes: set[str] = set() if self.scope is None else set(self.scope.split())
