@@ -86,6 +86,8 @@ async def sse_client(
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
 
     Raises:
+        ValueError: If the server initially announces a cross-origin endpoint or sends a nonempty message
+            before the endpoint. The error propagates inside an `ExceptionGroup`.
         httpx2.SSEError: If an event exceeds `max_sse_event_size`. This ends the session, and the
             error leaves the `async with` block inside an `ExceptionGroup`.
     """
@@ -104,6 +106,7 @@ async def sse_client(
             write_stream, write_stream_reader = create_context_streams[SessionMessage](0)
 
             async def sse_reader(task_status: TaskStatus[str] = anyio.TASK_STATUS_IGNORED):
+                started = False
                 try:
                     async for sse in event_source:  # pragma: no branch
                         logger.debug(f"Received SSE event: {sse.event}")
@@ -114,15 +117,15 @@ async def sse_client(
 
                                 url_parsed = urlparse(url)
                                 endpoint_parsed = urlparse(endpoint_url)
-                                if (  # pragma: no cover
+                                if (
                                     url_parsed.netloc != endpoint_parsed.netloc
                                     or url_parsed.scheme != endpoint_parsed.scheme
                                 ):
-                                    error_msg = (  # pragma: no cover
+                                    error_msg = (
                                         f"Endpoint origin does not match connection origin: {endpoint_url}"
                                     )
-                                    logger.error(error_msg)  # pragma: no cover
-                                    raise ValueError(error_msg)  # pragma: no cover
+                                    logger.error(error_msg)
+                                    raise ValueError(error_msg)
 
                                 if on_session_created:
                                     session_id = _extract_session_id_from_endpoint(endpoint_url)
@@ -130,11 +133,14 @@ async def sse_client(
                                         on_session_created(session_id)
 
                                 task_status.started(endpoint_url)
+                                started = True
 
                             case "message":
                                 # Skip empty data (keep-alive pings)
                                 if not sse.data:
                                     continue
+                                if not started:
+                                    raise ValueError("Received message before endpoint event")
                                 try:
                                     message = types.jsonrpc_message_adapter.validate_json(sse.data, by_name=False)
                                     logger.debug("Received server message: %s", message)
@@ -150,8 +156,10 @@ async def sse_client(
                 except SSEError as sse_exc:  # pragma: lax no cover
                     logger.exception("Encountered SSE exception")
                     raise sse_exc
-                except Exception as exc:  # pragma: lax no cover
+                except Exception as exc:
                     logger.exception("Error in sse_reader")
+                    if not started:
+                        raise
                     await read_stream_writer.send(exc)
                 finally:
                     await read_stream_writer.aclose()
