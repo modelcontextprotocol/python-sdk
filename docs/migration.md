@@ -330,6 +330,8 @@ Common renames:
 
 The models accept both spellings at construction time, so the old camelCase names still work as constructor kwargs (e.g., `Tool(inputSchema={...})` is accepted), but attribute access must use snake_case (`tool.input_schema`).
 
+**Watch out for `getattr`:** `getattr(tool, "inputSchema", None)` silently returns `None` instead of raising `AttributeError`, so the rename can go unnoticed (a schema read that way looks like an empty dict). Access `tool.input_schema` directly instead of defaulting missing attribute lookups.
+
 **If you serialize models yourself, pass `by_alias=True`.** In v1, `model_dump()` produced wire-format camelCase keys because the fields themselves were camelCase. In v2 the same call emits snake_case keys (`input_schema`, not `inputSchema`), which peers and other MCP implementations will not recognize. No error is raised; the output is silently in the wrong shape.
 
 ```python
