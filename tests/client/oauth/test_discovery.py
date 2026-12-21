@@ -452,6 +452,7 @@ async def test_without_a_challenge_the_default_endpoints_are_used_if_they_issued
         (f"{ORIGIN}/v1\\mcp", "unsafe_url"),
         (f"{ORIGIN}/%2E/mcp", "unsafe_url"),
         ("http://mcp.example.com/mcp", "insecure_server_url"),
+            ("http://0.0.0.0/mcp", "insecure_server_url"),
     ],
 )
 async def test_an_unusable_server_url_raises_before_any_request(network: Network, server_url: str, reason: str) -> None:
@@ -474,6 +475,7 @@ async def test_an_http_server_that_the_settings_allow_is_discovered_over_http(ne
     [
         (SERVER_URL, "https://1.2.3.4/token"),
         ("http://localhost:8000/mcp", "http://127.0.0.1:9000/token"),
+            ("http://localhost:8000/mcp", "http://[::ffff:127.0.0.1]:9000/token"),
         ("https://10.0.0.1/mcp", "https://192.168.0.1/token"),
     ],
 )
@@ -517,6 +519,12 @@ async def test_any_endpoint_on_the_origin_of_a_configured_issuer_is_accepted(net
         (SERVER_URL, "https://10.1"),
         ("https://10.0.0.1/mcp", "http://10.0.0.2"),
         ("https://10.0.0.1/mcp", "https://169.254.0.1"),
+            ("https://10.0.0.1/mcp", "https://[::ffff:169.254.169.254]"),
+            ("https://10.0.0.1/mcp", "https://[::ffff:127.0.0.1]"),
+            ("https://10.0.0.1/mcp", "https://0.0.0.0"),
+            ("https://10.0.0.1/mcp", "https://[::]"),
+            ("https://10.0.0.1/mcp", "https://[::ffff:0.0.0.0]"),
+            ("https://0.0.0.0/mcp", "https://0.0.0.0/token"),
     ],
 )
 async def test_an_endpoint_with_http_or_credentials_or_another_address_type_is_refused(
