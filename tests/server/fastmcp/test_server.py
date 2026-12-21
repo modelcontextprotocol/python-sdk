@@ -1,4 +1,5 @@
 import base64
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -6,12 +7,15 @@ from unittest.mock import patch
 import httpx
 import pytest
 from pydantic import AnyUrl, BaseModel
+from rich.highlighter import NullHighlighter
+from rich.logging import RichHandler
 from starlette.routing import Mount, Route
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.prompts.base import Message, UserMessage
 from mcp.server.fastmcp.resources import FileResource, FunctionResource
 from mcp.server.fastmcp.server import Settings
+from mcp.server.fastmcp.utilities.logging import configure_logging
 from mcp.server.fastmcp.utilities.types import Audio, Image
 from mcp.server.session import ServerSession
 from mcp.server.transport_security import TransportSecuritySettings
@@ -1607,3 +1611,26 @@ async def test_fastmcp_prompt_and_resource_errors_forward_mcp_error_and_hide_une
         with pytest.raises(McpError) as tmpl_exc:
             await client.read_resource(AnyUrl("data://item/42"))
         assert tmpl_exc.value.error == ErrorData(code=INVALID_PARAMS, message="bad item 42")
+
+
+def test_configure_logging_uses_null_highlighter_and_truncates_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """FastMCP logging disables Rich regex/keyword highlighting and caps formatted messages at 4096 chars."""
+    captured: dict[str, Any] = {}
+
+    def fake_basic_config(**kwargs: Any) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(logging, "basicConfig", fake_basic_config)
+    configure_logging("INFO")
+
+    handlers = captured["handlers"]
+    assert len(handlers) == 1
+    handler = handlers[0]
+    assert isinstance(handler, RichHandler)
+    assert isinstance(handler.highlighter, NullHighlighter)
+    assert handler.keywords == []
+    assert handler.rich_tracebacks is False
+    assert captured["format"] == "%(message).4096s"
+    formatter = logging.Formatter(captured["format"])
+    record = logging.LogRecord("test", logging.INFO, "", 0, "x" * 5000, (), None)
+    assert len(formatter.format(record)) == 4096
