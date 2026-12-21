@@ -187,6 +187,8 @@ The same form doubles as an embedding API: an application that constructs the se
 
 `sse_client(url)`, from `mcp.client.sse`, is the HTTP transport that Streamable HTTP superseded. Wrap it the same way, `Client(sse_client("http://localhost:8000/sse"))`, to talk to a server that still speaks it, and don't build anything new on it.
 
+The server must announce a same-origin endpoint before sending any nonempty messages. A cross-origin endpoint or an early message causes connection setup to fail with an `ExceptionGroup` containing a `ValueError`.
+
 Each message from the server arrives as one event, limited to 1 MiB by default. A larger one ends the session: the `async with` block exits with an `ExceptionGroup` holding an `httpx2.SSEError` that names the limit.
 
 If you expect bigger results, pass `max_sse_event_size` (in bytes) to `sse_client`. For a server you trust, `None` removes the limit.
