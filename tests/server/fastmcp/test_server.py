@@ -1,4 +1,5 @@
 import base64
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -6,12 +7,15 @@ from unittest.mock import patch
 import httpx
 import pytest
 from pydantic import AnyUrl, BaseModel
+from rich.highlighter import NullHighlighter
+from rich.logging import RichHandler
 from starlette.routing import Mount, Route
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.prompts.base import Message, UserMessage
 from mcp.server.fastmcp.resources import FileResource, FunctionResource
 from mcp.server.fastmcp.server import Settings
+from mcp.server.fastmcp.utilities.logging import configure_logging
 from mcp.server.fastmcp.utilities.types import Audio, Image
 from mcp.server.session import ServerSession
 from mcp.server.transport_security import TransportSecuritySettings
@@ -20,10 +24,13 @@ from mcp.shared.memory import (
     create_connected_server_and_client_session as client_session,
 )
 from mcp.types import (
+    INTERNAL_ERROR,
+    INVALID_PARAMS,
     AudioContent,
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
+    ErrorData,
     ImageContent,
     TextContent,
     TextResourceContents,
@@ -1561,3 +1568,69 @@ def test_streamable_http_app_passes_the_configured_session_limits_to_its_manager
     unbounded = FastMCP(session_idle_timeout=None, max_sessions=None)
     unbounded.streamable_http_app()
     assert (unbounded.session_manager.session_idle_timeout, unbounded.session_manager.max_sessions) == (None, None)
+
+
+@pytest.mark.anyio
+async def test_fastmcp_prompt_and_resource_errors_forward_mcp_error_and_hide_unexpected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """FastMCP forwards explicit McpError from prompts/resources and hides unexpected exception text."""
+    mcp = FastMCP()
+
+    @mcp.prompt()
+    def failing_prompt() -> str:
+        raise RuntimeError("secret prompt detail")
+
+    @mcp.prompt()
+    def invalid_prompt() -> str:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message="explicit prompt error"))
+
+    @mcp.resource("data://fail")
+    def failing_resource() -> str:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message="explicit resource error"))
+
+    @mcp.resource("data://item/{item_id}")
+    def failing_template(item_id: str) -> str:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message=f"bad item {item_id}"))
+
+    async with client_session(mcp._mcp_server) as client:
+        with caplog.at_level("ERROR", logger="mcp.server.fastmcp.server"), pytest.raises(McpError) as exc_info:
+            await client.get_prompt("failing_prompt")
+        assert exc_info.value.error.code == INTERNAL_ERROR
+        assert exc_info.value.error.message == "Internal server error"
+        assert "secret prompt detail" in caplog.text
+
+        with pytest.raises(McpError) as prompt_exc:
+            await client.get_prompt("invalid_prompt")
+        assert prompt_exc.value.error == ErrorData(code=INVALID_PARAMS, message="explicit prompt error")
+
+        with pytest.raises(McpError) as res_exc:
+            await client.read_resource(AnyUrl("data://fail"))
+        assert res_exc.value.error == ErrorData(code=INVALID_PARAMS, message="explicit resource error")
+
+        with pytest.raises(McpError) as tmpl_exc:
+            await client.read_resource(AnyUrl("data://item/42"))
+        assert tmpl_exc.value.error == ErrorData(code=INVALID_PARAMS, message="bad item 42")
+
+
+def test_configure_logging_uses_null_highlighter_and_truncates_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """FastMCP logging disables Rich regex/keyword highlighting and caps formatted messages at 4096 chars."""
+    captured: dict[str, Any] = {}
+
+    def fake_basic_config(**kwargs: Any) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(logging, "basicConfig", fake_basic_config)
+    configure_logging("INFO")
+
+    handlers = captured["handlers"]
+    assert len(handlers) == 1
+    handler = handlers[0]
+    assert isinstance(handler, RichHandler)
+    assert isinstance(handler.highlighter, NullHighlighter)
+    assert handler.keywords == []
+    assert handler.rich_tracebacks is False
+    assert captured["format"] == "%(message).4096s"
+    formatter = logging.Formatter(captured["format"])
+    record = logging.LogRecord("test", logging.INFO, "", 0, "x" * 5000, (), None)
+    assert len(formatter.format(record)) == 4096

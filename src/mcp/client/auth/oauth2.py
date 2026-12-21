@@ -36,6 +36,7 @@ from mcp.client.auth.utils import (
     handle_registration_response,
     handle_token_response_scopes,
     is_valid_client_metadata_url,
+    issuers_match,
     should_use_client_metadata_url,
     validate_metadata_issuer,
 )
@@ -417,6 +418,30 @@ class OAuthClientProvider(RedirectAwareAuth):
 
         return httpx.Request("POST", token_url, data=token_data, headers=headers)
 
+    def _token_issuer(self) -> str:
+        """Who token requests go to right now."""
+        metadata = self.context.oauth_metadata
+        return str(metadata.issuer) if metadata is not None else _origin_issuer(self.context.server_url)
+
+    async def _store_tokens(self, tokens: OAuthToken) -> None:
+        """Persist newly issued tokens bound to the server and client that obtained them."""
+        tokens.bound_issuer = self._token_issuer()
+        tokens.bound_client_id = self.context.client_info.client_id if self.context.client_info is not None else None
+        self.context.current_tokens = tokens
+        self.context.update_token_expiry(tokens)
+        await self.context.storage.set_tokens(tokens)
+
+    def _may_refresh(self) -> bool:
+        """Whether a stored refresh token may be sent to the current authorization server."""
+        tokens, client_info = self.context.current_tokens, self.context.client_info
+        if tokens is None or client_info is None or not self.context.can_refresh_token():
+            return False
+        if tokens.bound_issuer is None:
+            return self.context.oauth_metadata is not None
+        return tokens.bound_client_id == client_info.client_id and issuers_match(
+            tokens.bound_issuer, self._token_issuer()
+        )
+
     async def _handle_token_response(self, response: httpx.Response) -> None:
         """Handle token exchange response."""
         if response.status_code != 200:
@@ -429,10 +454,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         # Parse and validate response with scope validation
         token_response = await handle_token_response_scopes(response)
 
-        # Store tokens in context
-        self.context.current_tokens = token_response
-        self.context.update_token_expiry(token_response)
-        await self.context.storage.set_tokens(token_response)
+        await self._store_tokens(token_response)
 
     async def _refresh_token(self) -> httpx.Request:
         """Build token refresh request."""
@@ -475,9 +497,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             content = await response.aread()
             token_response = OAuthToken.model_validate_json(content)
 
-            self.context.current_tokens = token_response
-            self.context.update_token_expiry(token_response)
-            await self.context.storage.set_tokens(token_response)
+            await self._store_tokens(token_response)
 
             return True
         except ValidationError:
@@ -511,6 +531,28 @@ class OAuthClientProvider(RedirectAwareAuth):
         the 2025-03-26 well-known URL is built from (RFC 8414 §3.3)."""
         return self.context.auth_server_url or _origin_issuer(self.context.server_url)
 
+    def _discard_credentials_not_for(self, expected_issuer: str) -> None:
+        """Drop stored credentials, tokens, and metadata that do not belong to `expected_issuer`."""
+        if self.context.client_info is not None and not credentials_match_issuer(
+            self.context.client_info, expected_issuer, self.context.client_metadata_url
+        ):
+            logger.debug("Authorization server changed; discarding bound credentials and re-registering")
+            self.context.client_info = None
+            self.context.clear_tokens()
+            self.context.oauth_metadata = None
+        elif (tokens := self.context.current_tokens) is not None:
+            if tokens.bound_issuer is None:
+                # Nothing proves an unbound refresh token came from the server being discovered.
+                self.context.current_tokens = tokens.model_copy(update={"refresh_token": None})
+            elif not issuers_match(tokens.bound_issuer, expected_issuer):
+                logger.debug("Authorization server changed; discarding stored tokens")
+                self.context.clear_tokens()
+
+        if self.context.oauth_metadata is not None and not issuers_match(
+            str(self.context.oauth_metadata.issuer), expected_issuer
+        ):
+            self.context.oauth_metadata = None
+
     async def _auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:
         """The OAuth flow proper; `async_auth_flow` drives it (see `RedirectAwareAuth`)."""
         async with self.context.lock:
@@ -520,7 +562,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             # Capture protocol version from request headers
             self.context.protocol_version = request.headers.get(MCP_PROTOCOL_VERSION)
 
-            if not self.context.is_token_valid() and self.context.can_refresh_token():
+            if not self.context.is_token_valid() and self._may_refresh():
                 # Try to refresh token
                 refresh_request = await self._refresh_token()  # pragma: no cover
                 refresh_response = yield refresh_request  # pragma: no cover
@@ -581,22 +623,7 @@ class OAuthClientProvider(RedirectAwareAuth):
                                 )
 
                         expected_issuer = self._expected_issuer()
-
-                        # SEP-2352: stored credentials are bound to the issuer that registered them.
-                        # Decided before any metadata is fetched: if the expected issuer is a different
-                        # server, drop them (and the old tokens) so the flow re-registers instead of
-                        # presenting another server's credentials.
-                        if self.context.client_info is not None and not credentials_match_issuer(
-                            self.context.client_info, expected_issuer, self.context.client_metadata_url
-                        ):
-                            logger.debug(
-                                "Authorization server changed; discarding bound credentials and re-registering"
-                            )
-                            self.context.client_info = None
-                            self.context.clear_tokens()
-                            # Any cached AS metadata is for the old server; drop it so a failed
-                            # rediscovery cannot leak the old registration/token endpoints into Step 4.
-                            self.context.oauth_metadata = None
+                        self._discard_credentials_not_for(expected_issuer)
 
                         asm_discovery_urls = build_oauth_authorization_server_metadata_discovery_urls(
                             self.context.auth_server_url, self.context.server_url

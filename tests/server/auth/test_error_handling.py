@@ -359,3 +359,97 @@ async def test_oversized_cross_origin_request_gets_413_with_cors_headers(client:
     )
     assert response.status_code == 413
     assert response.headers["access-control-allow-origin"] == "*"
+
+
+@pytest.mark.anyio
+async def test_register_normalizes_duplicate_and_whitespace_scopes(client: httpx.AsyncClient):
+    """Dynamic client registration deduplicates repeated scopes and normalizes extra whitespace."""
+    response = await client.post(
+        "/register",
+        json={
+            "client_name": "Scope Test Client",
+            "redirect_uris": ["https://client.example.com/callback"],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "scope": "  read   write  read  ",
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["scope"] == "read write"
+
+    blank_response = await client.post(
+        "/register",
+        json={
+            "client_name": "Blank Scope Client",
+            "redirect_uris": ["https://client.example.com/callback"],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "scope": "   ",
+        },
+    )
+    assert blank_response.status_code == 201
+    assert blank_response.json().get("scope") is None
+
+
+@pytest.mark.anyio
+async def test_refresh_token_scope_handles_whitespace_and_unknown_scope(
+    client: httpx.AsyncClient,
+    registered_client: dict[str, Any],
+    pkce_challenge: dict[str, str],
+):
+    """Refresh token scope splits on whitespace, treats whitespace-only as omitted, and rejects unknown scopes."""
+    client_id = registered_client["client_id"]
+    client_secret = registered_client["client_secret"]
+    redirect_uri = registered_client["redirect_uris"][0]
+
+    auth_response = await client.get(
+        "/authorize",
+        params={
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "code_challenge": pkce_challenge["code_challenge"],
+            "code_challenge_method": "S256",
+            "state": "test_state",
+        },
+    )
+    assert auth_response.status_code == 302
+    code = parse_qs(urlparse(auth_response.headers["location"]).query)["code"][0]
+
+    token_response = await client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "code_verifier": pkce_challenge["code_verifier"],
+        },
+    )
+    refresh_token = token_response.json()["refresh_token"]
+
+    ok_response = await client.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "scope": "   ",
+        },
+    )
+    assert ok_response.status_code == 200
+
+    bad_response = await client.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": ok_response.json()["refresh_token"],
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "scope": "unknown_scope",
+        },
+    )
+    assert bad_response.status_code == 400
+    assert bad_response.json()["error"] == "invalid_scope"

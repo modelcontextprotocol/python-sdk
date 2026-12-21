@@ -4,9 +4,14 @@ from collections.abc import Iterator
 from unittest.mock import AsyncMock
 
 import pytest
+from starlette.requests import Request
 from starlette.types import Message, Receive, Scope, Send
 
-from mcp.server.transport_security import RequestBodyLimitMiddleware
+from mcp.server.transport_security import (
+    RequestBodyLimitMiddleware,
+    TransportSecurityMiddleware,
+    TransportSecuritySettings,
+)
 
 
 @pytest.mark.anyio
@@ -120,3 +125,36 @@ async def test_request_body_limit_leaves_non_http_scopes_alone() -> None:
 
     app.assert_awaited_once_with(scope, receive, send)
     receive.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_invalid_host_and_origin_headers_are_truncated_in_warning_logs(caplog: pytest.LogCaptureFixture) -> None:
+    """Rejected Host and Origin headers are truncated to 256 characters in warning logs."""
+    settings = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["localhost:*"],
+        allowed_origins=["http://localhost:*"],
+    )
+    middleware = TransportSecurityMiddleware(settings)
+    long_host = "h" * 500
+    long_origin = "http://" + "o" * 500
+
+    host_req = Request({"type": "http", "method": "GET", "path": "/mcp", "headers": [(b"host", long_host.encode())]})
+    origin_req = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/mcp",
+            "headers": [(b"host", b"localhost:8000"), (b"origin", long_origin.encode())],
+        }
+    )
+
+    with caplog.at_level("WARNING", logger="mcp.server.transport_security"):
+        host_resp = await middleware.validate_request(host_req, is_post=False)
+        origin_resp = await middleware.validate_request(origin_req, is_post=False)
+
+    assert host_resp is not None and host_resp.status_code == 421
+    assert origin_resp is not None and origin_resp.status_code == 403
+    messages = [record.getMessage() for record in caplog.records]
+    assert f"Invalid Host header: {long_host[:256]}" in messages
+    assert f"Invalid Origin header: {long_origin[:256]}" in messages

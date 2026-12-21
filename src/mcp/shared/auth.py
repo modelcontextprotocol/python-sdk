@@ -15,6 +15,10 @@ class OAuthToken(FailFastModel):
     expires_in: int | None = None
     scope: str | None = None
     refresh_token: str | None = None
+    # SEP-2352: who issued these tokens and to which client, recorded by the SDK's client (not
+    # RFC 6749 fields) so that a stored refresh token is never sent to another authorization server.
+    bound_issuer: str | None = None
+    bound_client_id: str | None = None
 
     @field_validator("token_type", mode="before")
     @classmethod
@@ -24,6 +28,11 @@ class OAuthToken(FailFastModel):
             # https://datatracker.ietf.org/doc/html/rfc6750#section-4
             return v.title()
         return v  # pragma: no cover
+
+    def __setstate__(self, state: dict[Any, Any]) -> None:
+        super().__setstate__(state)
+        self.__dict__.setdefault("bound_issuer", None)
+        self.__dict__.setdefault("bound_client_id", None)
 
 
 class InvalidScopeError(Exception):
@@ -92,14 +101,14 @@ class OAuthClientMetadata(FailFastModel):
         return v
 
     def validate_scope(self, requested_scope: str | None) -> list[str] | None:
-        if requested_scope is None:
+        requested_scopes = requested_scope.split() if requested_scope is not None else []
+        if not requested_scopes:
             return None
-        requested_scopes = requested_scope.split(" ")
-        allowed_scopes = [] if self.scope is None else self.scope.split(" ")
+        allowed_scopes: set[str] = set() if self.scope is None else set(self.scope.split())
         for scope in requested_scopes:
-            if scope not in allowed_scopes:  # pragma: no branch
+            if scope not in allowed_scopes:
                 raise InvalidScopeError(f"Client was not registered with scope {scope}")
-        return requested_scopes  # pragma: no cover
+        return requested_scopes
 
     def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
         if redirect_uri is not None:
