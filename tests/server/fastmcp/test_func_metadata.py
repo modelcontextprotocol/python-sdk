@@ -10,7 +10,7 @@ from typing import Annotated, Any, Final, TypedDict
 import annotated_types
 import pytest
 from dirty_equals import IsPartialDict
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, Tag, ValidationError
 
 from mcp.server.fastmcp.utilities.func_metadata import func_metadata
 from mcp.types import CallToolResult
@@ -1231,13 +1231,19 @@ def test_preserves_pydantic_metadata():
     assert meta.output_schema["properties"]["result"] == {"exclusiveMinimum": 1, "title": "Result", "type": "integer"}
 
 
-def test_tool_arg_model_fails_fast_on_invalid_list_elements():
-    """Generated FastMCP argument models fail fast on invalid collection elements."""
+def test_tool_arg_model_fails_fast_on_invalid_list_elements() -> None:
+    """Generated FastMCP argument models fail fast on invalid collection elements and preserve labeled unions."""
 
-    def tool_fn(items: list[int]) -> int:  # pragma: no cover
-        return len(items)
+    def tool_fn(
+        items: list[int],
+        tagged: Annotated[list[int], Tag("ints")] | Annotated[str, Tag("text")] = "ok",
+    ) -> int:  # pragma: no cover
+        return len(items) + len(tagged)
 
     meta = func_metadata(tool_fn)
     with pytest.raises(ValidationError) as exc_info:
         meta.arg_model.model_validate({"items": ["bad"] * 50})
     assert len(exc_info.value.errors()) == 1
+
+    validated = meta.arg_model.model_validate({"items": [1], "tagged": [2, 3]})
+    assert validated.model_dump() == {"items": [1], "tagged": [2, 3]}
