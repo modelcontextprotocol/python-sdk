@@ -416,6 +416,8 @@ class FastMCP(Generic[LifespanResultT]):
         try:
             content = await resource.read()
             return [ReadResourceContents(content=content, mime_type=resource.mime_type, meta=resource.meta)]
+        except McpError:
+            raise
         except Exception as e:  # pragma: no cover
             logger.exception(f"Error reading resource {uri}")
             raise ResourceError(str(e))
@@ -1124,7 +1126,9 @@ class FastMCP(Generic[LifespanResultT]):
                 description=prompt.description,
                 messages=pydantic_core.to_jsonable_python(messages),
             )
-        except Exception as e:  # pragma: no cover
+        except McpError:
+            raise
+        except Exception as e:
             logger.exception(f"Error getting prompt {name}")
             raise ValueError(str(e))
 

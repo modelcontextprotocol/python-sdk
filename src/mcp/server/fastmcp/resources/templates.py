@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, validate_call
 from mcp.server.fastmcp.resources.types import FunctionResource, Resource
 from mcp.server.fastmcp.utilities.context_injection import find_context_parameter, inject_context
 from mcp.server.fastmcp.utilities.func_metadata import func_metadata
+from mcp.shared.exceptions import McpError
 from mcp.types import Annotations, Icon
 
 if TYPE_CHECKING:
@@ -118,5 +119,7 @@ class ResourceTemplate(BaseModel):
                 meta=self.meta,
                 fn=lambda: result,  # Capture result in closure
             )
+        except McpError:
+            raise
         except Exception as e:
             raise ValueError(f"Error creating resource from template: {e}")
