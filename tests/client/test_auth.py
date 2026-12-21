@@ -3047,7 +3047,9 @@ def test_may_refresh_and_oauth_token_unpickle(oauth_provider: OAuthClientProvide
         client_id="cid-1", redirect_uris=[AnyUrl("http://localhost:3030/callback")]
     )
     oauth_provider.context.current_tokens = OAuthToken(access_token="tok", refresh_token="rt")
+    oauth_provider.context.auth_server_url = "https://advertised.example.com"
     assert oauth_provider._token_issuer() == "https://api.example.com/"
+    oauth_provider.context.auth_server_url = None
     assert oauth_provider._may_refresh() is False
 
     # Discovery on an unbound token strips refresh_token while preserving the access token.
