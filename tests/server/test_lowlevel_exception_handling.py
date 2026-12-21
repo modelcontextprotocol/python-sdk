@@ -78,7 +78,7 @@ async def test_normal_message_handling_not_affected():
 
 
 @pytest.mark.anyio
-async def test_handler_exception_returns_generic_internal_error(caplog: pytest.LogCaptureFixture):
+async def test_handler_exception_returns_generic_internal_error(caplog: pytest.LogCaptureFixture) -> None:
     """Unexpected handler exceptions return INTERNAL_ERROR with a generic message instead of str(exc)."""
     server = Server("test-server")
 
@@ -94,10 +94,11 @@ async def test_handler_exception_returns_generic_internal_error(caplog: pytest.L
     assert exc_info.value.error.message == "Internal server error"
     assert "secret db password" not in exc_info.value.error.message
     assert "Unhandled error in request handler" in caplog.text
+    assert "RuntimeError: secret db password" in caplog.text
 
 
 @pytest.mark.anyio
-async def test_handler_exception_reraises_when_raise_exceptions_true():
+async def test_handler_exception_reraises_when_raise_exceptions_true() -> None:
     """With raise_exceptions=True, unexpected handler exceptions propagate out of the server."""
     server = Server("test-server")
 
