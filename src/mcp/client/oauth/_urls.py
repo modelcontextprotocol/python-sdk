@@ -74,14 +74,17 @@ def is_https_or_loopback(url: str) -> bool:
 def check_discovered_url(url: str, configured_urls: Sequence[str]) -> None:
     """Check a URL that a server supplied.
 
-    Unless it has the origin of a configured URL, it must be HTTPS or loopback, and its address must be public or of
-    the same type as a configured URL's.
+    Unspecified addresses are always refused. Unless the URL has a configured origin, it must be HTTPS or loopback,
+    and its address must be public or of the same type as a configured URL's.
     """
     if parse_url(url).userinfo:
         raise OAuthError("Refusing an OAuth URL that contains credentials", reason="unsafe_url")
+        address_type = _address_type(url)
+    if address_type == "unspecified":
+        raise OAuthError(f"Refusing the unspecified address {origin(url)}", reason="unsafe_url")
     if origin(url) in map(origin, configured_urls):
         return
-    if _address_type(url) not in ("public", *map(_address_type, configured_urls)):
+    if address_type not in ("public", *map(_address_type, configured_urls)):
         raise OAuthError(f"Refusing the private address {origin(url)}", reason="unsafe_url")
     if not is_https_or_loopback(url):
         raise OAuthError(f"Refusing {origin(url)} because it is not HTTPS", reason="unsafe_url")
@@ -92,7 +95,7 @@ def _path_and_query(url: httpx2.URL) -> tuple[list[str], list[tuple[str, str]]]:
     return [unquote(segment) for segment in segments], url.params.multi_items()
 
 
-def _address_type(url: str) -> Literal["public", "loopback", "link_local", "private"]:
+def _address_type(url: str) -> Literal["public", "loopback", "link_local", "private", "unspecified"]:
     """Classify the host of `url`. Names are not resolved, so all but `localhost` count as public."""
     host = parse_url(url).raw_host.decode("ascii").rstrip(".")
     if host == "localhost" or host.endswith(".localhost"):
@@ -102,6 +105,10 @@ def _address_type(url: str) -> Literal["public", "loopback", "link_local", "priv
         address = ipaddress.ip_address(host if ":" in host else socket.inet_aton(host))
     except (OSError, ValueError):
         return "public"
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.is_unspecified:
+        return "unspecified"
     if address.is_loopback:
         return "loopback"
     if address.is_link_local:
