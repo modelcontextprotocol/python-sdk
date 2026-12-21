@@ -262,6 +262,29 @@ async def test_a_pre_2025_11_25_reconnect_replays_without_minting_a_priming_even
     assert len(store._events) == 6
 
 
+async def test_replay_is_isolated_between_sessions_reusing_a_request_id() -> None:
+    """The SDK scopes replay to the session even when clients reuse request IDs or submit another session's cursor."""
+    async with mounted_app(_counting_server(), event_store=SequencedEventStore(), retry_interval=0) as (http, _):
+        alice = base_headers(session_id=await initialize_via_http(http))
+        bob = base_headers(session_id=await initialize_via_http(http))
+        call = _tools_call(2, "count", {"n": 0})
+        with anyio.fail_after(5):
+            async with http.sse("/mcp", method="POST", content=call, headers=alice) as source:
+                priming, result = [event async for event in source]
+            response = await http.post("/mcp", content=_tools_call(2, "count", {"n": 1}), headers=bob)
+            assert "counted to 1" in response.text
+
+            cursor = {"last-event-id": priming.id}
+            async with http.sse("/mcp", method="GET", headers=alice | cursor) as source:
+                replay = aiter(source)
+                missed = await anext(replay)
+                assert (missed.id, missed.data) == (result.id, result.data)
+                assert (await anext(replay)).data == ""  # Re-primed without Bob's response.
+
+            async with http.sse("/mcp", method="GET", headers=bob | cursor) as source:
+                assert await anext(aiter(source), None) is None
+
+
 @requirement("hosting:resume:bad-event-id")
 async def test_an_unknown_last_event_id_yields_an_empty_replay_stream() -> None:
     """A Last-Event-ID the event store cannot map produces an empty SSE stream rather than an error.
