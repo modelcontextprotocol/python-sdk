@@ -42,6 +42,7 @@ from mcp_types import (
 )
 from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 from pydantic import Field
+from sse_starlette import EventSourceResponse
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from trio.testing import MockClock
@@ -1450,6 +1451,31 @@ async def test_json_response_mode_still_streams_subscriptions_listen() -> None:
         "io.modelcontextprotocol/subscriptionId": 9,
         SERVER_INFO_META_KEY: {"name": "test", "version": "1.2.3"},
     }
+
+
+async def test_subscriptions_listen_ends_when_the_server_is_asked_to_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """uvicorn waits for open connections before it shuts the app down, so a listen stream that only
+    ends with its client holds the server up on Ctrl+C (#1272). The stream must end when the server
+    is told to exit."""
+    exit_signal = anyio.Event()
+
+    async def listen_for_exit_signal() -> None:
+        await exit_signal.wait()
+
+    monkeypatch.setattr(EventSourceResponse, "_listen_for_exit_signal", staticmethod(listen_for_exit_signal))
+    bus = _OpenSignalBus()
+    server = Server("test", on_subscriptions_listen=ListenHandler(bus))
+
+    async with _asgi_client(server) as http:
+        with anyio.fail_after(5):
+            async with http.stream(
+                "POST", "/mcp", json=_listen_body(), headers={MCP_METHOD_HEADER: "subscriptions/listen"}
+            ) as response:
+                # The stream is open (committed to SSE) once its headers arrive.
+                assert response.status_code == 200
+                exit_signal.set()
+                # It ends instead of staying open until the client goes away.
+                await response.aread()
 
 
 # --- Cancellation on disconnect --------------------------------------------------

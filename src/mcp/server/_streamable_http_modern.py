@@ -51,6 +51,7 @@ from mcp_types import (
 )
 from mcp_types import methods as _methods
 from pydantic import ValidationError
+from sse_starlette import EventSourceResponse
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -514,8 +515,16 @@ async def _run_until_disconnect(serve: ASGIApp, scope: Scope, receive: Receive, 
             pass  # pragma: no cover
         cancel_scope.cancel()
 
+    async def watch_server_exit(cancel_scope: anyio.CancelScope) -> None:
+        # uvicorn waits for open connections before it runs the app's shutdown, so a stream that
+        # only ends when its client does would hold the server up. sse-starlette already watches
+        # uvicorn's exit flag for its own streams; end this one when it fires too.
+        await EventSourceResponse._listen_for_exit_signal()  # pyright: ignore[reportPrivateUsage]
+        cancel_scope.cancel()
+
     async with anyio.create_task_group() as tg:
         tg.start_soon(watch_disconnect, tg.cancel_scope)
+        tg.start_soon(watch_server_exit, tg.cancel_scope)
         await serve(scope, receive, send_unless_cancelled)
         tg.cancel_scope.cancel()
     await resync_tracer()
