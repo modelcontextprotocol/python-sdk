@@ -3047,13 +3047,20 @@ def test_may_refresh_and_oauth_token_unpickle(oauth_provider: OAuthClientProvide
         client_id="cid-1", redirect_uris=[AnyUrl("http://localhost:3030/callback")]
     )
     oauth_provider.context.current_tokens = OAuthToken(access_token="tok", refresh_token="rt")
-    assert oauth_provider._token_issuer() == "https://api.example.com/token"
+    assert oauth_provider._token_issuer() == "https://api.example.com/"
     assert oauth_provider._may_refresh() is False
 
+    # Discovery on an unbound token strips refresh_token while preserving the access token.
+    oauth_provider._discard_credentials_not_for("https://api.example.com/")
+    assert oauth_provider.context.current_tokens is not None
+    assert oauth_provider.context.current_tokens.access_token == "tok"
+    assert oauth_provider.context.current_tokens.refresh_token is None
+
     oauth_provider.context.oauth_metadata = OAuthMetadata.model_validate_json(_asm("https://as.example.com"))
+    oauth_provider.context.current_tokens = OAuthToken(access_token="tok", refresh_token="rt")
     assert oauth_provider._may_refresh() is True
 
-    # Bound token matches same issuer and client_id, rejects different client_id.
+    # Bound token for the same issuer is kept across discovery; mismatched metadata is dropped even without tokens.
     oauth_provider.context.current_tokens = OAuthToken(
         access_token="tok",
         refresh_token="rt",
@@ -3061,6 +3068,13 @@ def test_may_refresh_and_oauth_token_unpickle(oauth_provider: OAuthClientProvide
         bound_client_id="cid-other",
     )
     assert oauth_provider._may_refresh() is False
+    oauth_provider._discard_credentials_not_for("https://as.example.com")
+    assert oauth_provider.context.current_tokens is not None
+    assert oauth_provider.context.oauth_metadata is not None
+
+    oauth_provider.context.clear_tokens()
+    oauth_provider._discard_credentials_not_for("https://other-as.example.com")
+    assert oauth_provider.context.oauth_metadata is None
 
     # Legacy pickled token lacking bound_issuer / bound_client_id restores defaults.
     token = OAuthToken(access_token="tok", refresh_token="rt")
