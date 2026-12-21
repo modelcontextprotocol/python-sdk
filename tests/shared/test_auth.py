@@ -141,7 +141,7 @@ def test_invalid_non_empty_url_still_rejected():
         OAuthClientMetadata.model_validate(data)
 
 
-def test_oauth_client_metadata_fails_fast_on_invalid_redirect_uris():
+def test_oauth_client_metadata_fails_fast_on_invalid_redirect_uris() -> None:
     """Invalid elements in OAuthClientMetadata.redirect_uris stop at the first error."""
     with pytest.raises(ValidationError) as exc_info:
         OAuthClientMetadata.model_validate({"redirect_uris": ["not-a-url"] * 50})

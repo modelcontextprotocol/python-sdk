@@ -37,6 +37,8 @@ def enable_collection_fail_fast(schema: CoreSchema) -> CoreSchema:
             return [rewrite(item) for item in node]
         if node.__class__ is tuple:
             return (rewrite(node[0]), *node[1:])
+        if node.__class__ is not dict:
+            return node
         copied: dict[Any, Any] = dict(node)
         for key, value in node.items():
             if key in _CHILD_SCHEMA_KEYS:

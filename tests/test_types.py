@@ -12,6 +12,7 @@ from mcp.types import (
     CreateMessageResult,
     CreateMessageResultWithTools,
     ElicitResult,
+    GetPromptRequestParams,
     Implementation,
     InitializeRequest,
     InitializeRequestParams,
@@ -367,11 +368,15 @@ def test_list_tools_result_preserves_json_schema_2020_12_fields():
     assert tool.inputSchema["additionalProperties"] is False
 
 
-def test_wire_models_fail_fast_on_invalid_collection_elements():
+def test_wire_models_fail_fast_on_invalid_collection_elements() -> None:
     """Wire models and RootModels stop on the first invalid element in a collection."""
     with pytest.raises(ValidationError) as exc_info:
         CallToolResult.model_validate({"content": [{"type": "invalid"}] * 50})
     assert {err["loc"][:2] for err in exc_info.value.errors()} == {("content", 0)}
+
+    with pytest.raises(ValidationError) as dict_exc:
+        GetPromptRequestParams.model_validate({"name": "p", "arguments": {f"k{i}": 1 for i in range(50)}})
+    assert len(dict_exc.value.errors()) == 1
 
     with pytest.raises(ValidationError) as root_exc:
         ServerRequest.model_validate(
@@ -383,7 +388,7 @@ def test_wire_models_fail_fast_on_invalid_collection_elements():
     assert message_indices == {0}
 
 
-def test_elicit_result_bounds_multi_select_list_length():
+def test_elicit_result_bounds_multi_select_list_length() -> None:
     """ElicitResult.content bounds multi-select list length at 1,000 items."""
     accepted = ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1000}})
     assert accepted.content == {"tags": ["a"] * 1000}
