@@ -1246,11 +1246,16 @@ class MCPServer(Generic[LifespanResultT]):
 
         async def handle_sse(scope: Scope, receive: Receive, send: Send):
             # Add client ID from auth context into request context if available
+            from mcp.server.sse import _RequestValidationError
 
-            async with sse.connect_sse(scope, receive, send) as streams:
-                await self._lowlevel_server.run(
-                    streams[0], streams[1], self._lowlevel_server.create_initialization_options()
-                )
+            try:
+                async with sse.connect_sse(scope, receive, send) as streams:
+                    await self._lowlevel_server.run(
+                        streams[0], streams[1], self._lowlevel_server.create_initialization_options()
+                    )
+            except _RequestValidationError:
+                # connect_sse already sent the 421/403 HTTP error response.
+                return Response()
             return Response()
 
         # Create routes

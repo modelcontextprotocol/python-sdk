@@ -64,6 +64,10 @@ from mcp.shared.message import ServerMessageMetadata, SessionMessage
 logger = logging.getLogger(__name__)
 
 
+class _RequestValidationError(ValueError):
+    """Raised by connect_sse after an HTTP error response (421/403) has already been sent."""
+
+
 class SseServerTransport:
     """SSE server transport for MCP. This class provides two ASGI applications,
     suitable for use with a framework like Starlette and a server like Hypercorn:
@@ -146,7 +150,7 @@ class SseServerTransport:
         error_response = await self._security.validate_request(request, is_post=False)
         if error_response:
             await error_response(scope, receive, send)
-            raise ValueError("Request validation failed")
+            raise _RequestValidationError("Request validation failed")
 
         logger.debug("Setting up SSE connection")
 
