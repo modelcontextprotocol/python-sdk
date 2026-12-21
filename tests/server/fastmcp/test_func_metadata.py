@@ -10,7 +10,7 @@ from typing import Annotated, Any, Final, TypedDict
 import annotated_types
 import pytest
 from dirty_equals import IsPartialDict
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, Tag, ValidationError, create_model
 
 from mcp.server.fastmcp.utilities.func_metadata import func_metadata
 from mcp.types import CallToolResult
@@ -1229,3 +1229,30 @@ def test_preserves_pydantic_metadata():
 
     assert meta.output_schema is not None
     assert meta.output_schema["properties"]["result"] == {"exclusiveMinimum": 1, "title": "Result", "type": "integer"}
+
+
+@dataclass
+class _FailFastPayload:
+    label: str
+
+
+def test_tool_arg_model_fails_fast_on_invalid_list_elements() -> None:
+    """Generated FastMCP argument models fail fast on collections and preserve labeled unions and dataclasses."""
+
+    def tool_fn(
+        items: list[int],
+        payload: _FailFastPayload,
+        tagged: Annotated[list[int], Tag("ints")] | Annotated[str, Tag("text")] = "ok",
+    ) -> int:  # pragma: no cover
+        return len(items) + len(tagged) + len(payload.label)
+
+    meta = func_metadata(tool_fn)
+    with pytest.raises(ValidationError) as exc_info:
+        meta.arg_model.model_validate({"items": ["bad"] * 50, "payload": {"label": "x"}})
+    assert len(exc_info.value.errors()) == 1
+
+    wrapper_cls = create_model("Wrapper", args=(meta.arg_model, ...))
+    validated = meta.arg_model.model_validate({"items": [1], "tagged": [2, 3], "payload": {"label": "x"}})
+    assert validated.model_dump() == {"items": [1], "tagged": [2, 3], "payload": {"label": "x"}}
+    wrapped = wrapper_cls.model_validate({"args": {"items": [1], "tagged": [2, 3], "payload": {"label": "x"}}})
+    assert wrapped.model_dump() == {"args": {"items": [1], "tagged": [2, 3], "payload": {"label": "x"}}}

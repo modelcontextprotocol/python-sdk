@@ -1,14 +1,17 @@
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from mcp.types import (
     LATEST_PROTOCOL_VERSION,
+    CallToolResult,
     ClientCapabilities,
     ClientRequest,
     CreateMessageRequestParams,
     CreateMessageResult,
     CreateMessageResultWithTools,
+    ElicitResult,
     Implementation,
     InitializeRequest,
     InitializeRequestParams,
@@ -17,6 +20,7 @@ from mcp.types import (
     ListToolsResult,
     SamplingCapability,
     SamplingMessage,
+    ServerRequest,
     TextContent,
     Tool,
     ToolChoice,
@@ -361,3 +365,28 @@ def test_list_tools_result_preserves_json_schema_2020_12_fields():
     assert tool.inputSchema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert "$defs" in tool.inputSchema
     assert tool.inputSchema["additionalProperties"] is False
+
+
+def test_wire_models_fail_fast_on_invalid_collection_elements() -> None:
+    """Wire models and RootModels stop on the first invalid element in a collection."""
+    with pytest.raises(ValidationError) as exc_info:
+        CallToolResult.model_validate({"content": [{"type": "invalid"}] * 50})
+    assert {err["loc"][:2] for err in exc_info.value.errors()} == {("content", 0)}
+
+    with pytest.raises(ValidationError) as root_exc:
+        ServerRequest.model_validate(
+            {"method": "sampling/createMessage", "params": {"messages": [{"role": "bad"}] * 50, "maxTokens": 1}}
+        )
+    message_indices = {
+        err["loc"][3] for err in root_exc.value.errors() if len(err["loc"]) > 3 and err["loc"][2] == "messages"
+    }
+    assert message_indices == {0}
+
+
+def test_elicit_result_bounds_multi_select_list_length() -> None:
+    """ElicitResult.content bounds multi-select list length at 1,000 items."""
+    accepted = ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1000}})
+    assert accepted.content == {"tags": ["a"] * 1000}
+
+    with pytest.raises(ValidationError):
+        ElicitResult.model_validate({"action": "accept", "content": {"tags": ["a"] * 1001}})

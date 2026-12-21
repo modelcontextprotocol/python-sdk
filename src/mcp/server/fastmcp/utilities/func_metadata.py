@@ -29,6 +29,7 @@ from typing_inspection.introspection import (
 from mcp.server.fastmcp.exceptions import InvalidSignature
 from mcp.server.fastmcp.utilities.logging import get_logger
 from mcp.server.fastmcp.utilities.types import Audio, Image
+from mcp.shared._pydantic_utils import FailFastModel
 from mcp.types import CallToolResult, ContentBlock, TextContent
 
 logger = get_logger(__name__)
@@ -64,7 +65,7 @@ def _inline_root_ref(schema: dict[str, Any]) -> dict[str, Any]:
     return {**definition, **siblings}
 
 
-class ArgModelBase(BaseModel):
+class ArgModelBase(FailFastModel):
     """A model representing the arguments to a function."""
 
     def model_dump_one_level(self) -> dict[str, Any]:
