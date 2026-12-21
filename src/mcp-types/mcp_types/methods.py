@@ -13,9 +13,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from functools import cache
 from types import MappingProxyType, UnionType
-from typing import Any, Final, Literal, TypeGuard, TypeVar, cast, get_args
+from typing import Any, Final, Literal, Self, TypeGuard, TypeVar, cast, get_args
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, model_validator
 
 import mcp_types as types
 import mcp_types._v2025_11_25 as v2025
@@ -631,6 +631,21 @@ def parse_server_notification(
     return _monolith_row(monolith, method).model_validate(_body(method, params), by_name=False)
 
 
+_COMPLETE_RESULTS: Final[dict[UnionType, type[BaseModel]]] = {
+    v2026.AnyCallToolResult: v2026.CallToolResult,
+    v2026.AnyGetPromptResult: v2026.GetPromptResult,
+    v2026.AnyReadResourceResult: v2026.ReadResourceResult,
+}
+
+
+class _InputRequiredResult(v2026.InputRequiredResult):
+    @model_validator(mode="after")
+    def _require_one_field(self) -> Self:
+        if not self.input_requests and self.request_state is None:
+            raise ValueError("InputRequiredResult requires at least one of inputRequests or requestState")
+        return self
+
+
 def serialize_server_result(
     method: str,
     version: str,
@@ -649,7 +664,14 @@ def serialize_server_result(
         pydantic.ValidationError: result fails surface validation.
     """
     _check_known_version(version)
-    adapter = _adapter(surface[(method, version)])
+    target = surface[(method, version)]
+    # Both generated arms accept arbitrary tags. Only extension tags may use union fallback.
+    if isinstance(target, UnionType) and target in _COMPLETE_RESULTS:
+        if data.get("resultType") == "complete":
+            target = _COMPLETE_RESULTS[target]
+        elif is_input_required(data):
+            target = _InputRequiredResult
+    adapter = _adapter(target)
     return adapter.dump_python(
         adapter.validate_python(data, by_name=False), by_alias=True, mode="json", exclude_none=True
     )
