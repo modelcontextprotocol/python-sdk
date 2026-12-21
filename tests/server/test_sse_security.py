@@ -498,7 +498,7 @@ def test_sse_transport_rejects_a_non_positive_body_limit(max_request_body_size: 
 
 
 @pytest.mark.anyio
-async def test_sse_invalid_session_id_is_truncated_in_warning_log(caplog: pytest.LogCaptureFixture):
+async def test_sse_invalid_session_id_is_truncated_in_warning_log(caplog: pytest.LogCaptureFixture) -> None:
     """Invalid session IDs are truncated to 64 characters when logged."""
     transport = SseServerTransport("/messages/")
     long_id = "a" * 200
