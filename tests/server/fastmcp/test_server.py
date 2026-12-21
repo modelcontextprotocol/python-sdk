@@ -24,10 +24,13 @@ from mcp.shared.memory import (
     create_connected_server_and_client_session as client_session,
 )
 from mcp.types import (
+    INTERNAL_ERROR,
+    INVALID_PARAMS,
     AudioContent,
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
+    ErrorData,
     ImageContent,
     TextContent,
     TextResourceContents,
@@ -1565,6 +1568,49 @@ def test_streamable_http_app_passes_the_configured_session_limits_to_its_manager
     unbounded = FastMCP(session_idle_timeout=None, max_sessions=None)
     unbounded.streamable_http_app()
     assert (unbounded.session_manager.session_idle_timeout, unbounded.session_manager.max_sessions) == (None, None)
+
+
+@pytest.mark.anyio
+async def test_fastmcp_prompt_and_resource_errors_forward_mcp_error_and_hide_unexpected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """FastMCP forwards explicit McpError from prompts/resources and hides unexpected exception text."""
+    mcp = FastMCP()
+
+    @mcp.prompt()
+    def failing_prompt() -> str:
+        raise RuntimeError("secret prompt detail")
+
+    @mcp.prompt()
+    def invalid_prompt() -> str:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message="explicit prompt error"))
+
+    @mcp.resource("data://fail")
+    def failing_resource() -> str:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message="explicit resource error"))
+
+    @mcp.resource("data://item/{item_id}")
+    def failing_template(item_id: str) -> str:
+        raise McpError(ErrorData(code=INVALID_PARAMS, message=f"bad item {item_id}"))
+
+    async with client_session(mcp._mcp_server) as client:
+        with caplog.at_level("ERROR", logger="mcp.server.fastmcp.server"), pytest.raises(McpError) as exc_info:
+            await client.get_prompt("failing_prompt")
+        assert exc_info.value.error.code == INTERNAL_ERROR
+        assert exc_info.value.error.message == "Internal server error"
+        assert "secret prompt detail" in caplog.text
+
+        with pytest.raises(McpError) as prompt_exc:
+            await client.get_prompt("invalid_prompt")
+        assert prompt_exc.value.error == ErrorData(code=INVALID_PARAMS, message="explicit prompt error")
+
+        with pytest.raises(McpError) as res_exc:
+            await client.read_resource(AnyUrl("data://fail"))
+        assert res_exc.value.error == ErrorData(code=INVALID_PARAMS, message="explicit resource error")
+
+        with pytest.raises(McpError) as tmpl_exc:
+            await client.read_resource(AnyUrl("data://item/42"))
+        assert tmpl_exc.value.error == ErrorData(code=INVALID_PARAMS, message="bad item 42")
 
 
 def test_configure_logging_uses_null_highlighter_and_truncates_messages(monkeypatch: pytest.MonkeyPatch) -> None:

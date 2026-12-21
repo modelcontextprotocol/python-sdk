@@ -69,7 +69,17 @@ from mcp.server.streamable_http_manager import (
 )
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
 from mcp.shared.context import LifespanContextT, RequestContext, RequestT
-from mcp.types import Annotations, AnyFunction, ContentBlock, GetPromptResult, Icon, ToolAnnotations
+from mcp.shared.exceptions import McpError
+from mcp.types import (
+    INVALID_PARAMS,
+    Annotations,
+    AnyFunction,
+    ContentBlock,
+    ErrorData,
+    GetPromptResult,
+    Icon,
+    ToolAnnotations,
+)
 from mcp.types import Prompt as MCPPrompt
 from mcp.types import PromptArgument as MCPPromptArgument
 from mcp.types import Resource as MCPResource
@@ -406,6 +416,8 @@ class FastMCP(Generic[LifespanResultT]):
         try:
             content = await resource.read()
             return [ReadResourceContents(content=content, mime_type=resource.mime_type, meta=resource.meta)]
+        except McpError:
+            raise
         except Exception as e:  # pragma: no cover
             logger.exception(f"Error reading resource {uri}")
             raise ResourceError(str(e))
@@ -1097,17 +1109,25 @@ class FastMCP(Generic[LifespanResultT]):
 
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> GetPromptResult:
         """Get a prompt by name with arguments."""
-        try:
-            prompt = self._prompt_manager.get_prompt(name)
-            if not prompt:
-                raise ValueError(f"Unknown prompt: {name}")
+        prompt = self._prompt_manager.get_prompt(name)
+        if not prompt:
+            raise McpError(ErrorData(code=INVALID_PARAMS, message=f"Unknown prompt: {name}"))
 
+        if prompt.arguments:
+            required = {arg.name for arg in prompt.arguments if arg.required}
+            missing = required - set(arguments or {})
+            if missing:
+                raise McpError(ErrorData(code=INVALID_PARAMS, message=f"Missing required arguments: {missing}"))
+
+        try:
             messages = await prompt.render(arguments, context=self.get_context())
 
             return GetPromptResult(
                 description=prompt.description,
                 messages=pydantic_core.to_jsonable_python(messages),
             )
+        except McpError:
+            raise
         except Exception as e:
             logger.exception(f"Error getting prompt {name}")
             raise ValueError(str(e))

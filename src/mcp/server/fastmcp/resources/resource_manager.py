@@ -10,6 +10,7 @@ from pydantic import AnyUrl
 from mcp.server.fastmcp.resources.base import Resource
 from mcp.server.fastmcp.resources.templates import ResourceTemplate
 from mcp.server.fastmcp.utilities.logging import get_logger
+from mcp.shared.exceptions import McpError
 from mcp.types import Annotations, Icon
 
 if TYPE_CHECKING:
@@ -99,6 +100,8 @@ class ResourceManager:
             if params := template.matches(uri_str):
                 try:
                     return await template.create_resource(uri_str, params, context=context)
+                except McpError:
+                    raise
                 except Exception as e:  # pragma: no cover
                     raise ValueError(f"Error creating resource from template: {e}")
 
