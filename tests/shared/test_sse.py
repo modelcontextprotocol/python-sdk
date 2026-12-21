@@ -392,6 +392,21 @@ def test_sse_server_transport_endpoint_validation(endpoint: str, expected_result
         assert sse._endpoint.startswith("/")
 
 
+def _sse_event_factory(event_stream: str) -> McpHttpClientFactory:
+    def serve(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/sse"
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=event_stream)
+
+    def factory(
+        headers: dict[str, str] | None = None,
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
+    ) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(serve))
+
+    return factory
+
+
 @pytest.mark.anyio
 async def test_sse_client_handles_empty_keepalive_pings() -> None:
     """Test that SSE client properly handles empty data lines (keep-alive pings).
@@ -400,9 +415,7 @@ async def test_sse_client_handles_empty_keepalive_pings() -> None:
     send an SSE event consisting of an event ID and an empty data field in order
     to prime the client to reconnect."
 
-    The event stream served here carries an endpoint event, an empty "message"
-    event (the case under test), then a real response; the client must skip the
-    empty one and deliver the response.
+    The client must skip empty messages both before and after the endpoint.
     """
     init_result = InitializeResult(
         protocol_version="2024-11-05",
@@ -416,21 +429,13 @@ async def test_sse_client_handles_empty_keepalive_pings() -> None:
     )
     response_json = response.model_dump_json(by_alias=True, exclude_none=True)
     event_stream = (
+        "event: message\ndata: \n\n"
         "event: endpoint\ndata: /messages/?session_id=abc123\n\n"
         "event: message\ndata: \n\n"
         f"event: message\ndata: {response_json}\n\n"
     )
 
-    def serve(request: httpx2.Request) -> httpx2.Response:
-        assert request.url.path == "/sse"
-        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=event_stream)
-
-    def factory(
-        headers: dict[str, str] | None = None,
-        timeout: httpx2.Timeout | None = None,
-        auth: httpx2.Auth | None = None,
-    ) -> httpx2.AsyncClient:
-        return httpx2.AsyncClient(transport=httpx2.MockTransport(serve))
+    factory = _sse_event_factory(event_stream)
 
     with anyio.fail_after(5):
         async with sse_client("http://test/sse", httpx_client_factory=factory) as (read_stream, _):
@@ -439,6 +444,42 @@ async def test_sse_client_handles_empty_keepalive_pings() -> None:
     assert isinstance(msg, SessionMessage)
     assert isinstance(msg.message, types.JSONRPCResponse)
     assert msg.message.id == 1
+
+
+@pytest.mark.anyio
+async def test_sse_client_rejects_cross_origin_endpoint_on_connect() -> None:
+    """The SDK server only emits relative endpoints, so simulate a peer advertising another origin."""
+    factory = _sse_event_factory("event: endpoint\ndata: https://other.example/messages\n\n")
+    with anyio.fail_after(5), pytest.RaisesGroup(ValueError) as exc_info:
+        async with sse_client("http://test/sse", httpx_client_factory=factory):
+            raise NotImplementedError
+
+    assert str(exc_info.value.exceptions[0]) == snapshot(
+        "Endpoint origin does not match connection origin: https://other.example/messages"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("data", ['{"jsonrpc":"2.0","method":"ping","id":1}', "invalid"])
+async def test_sse_client_rejects_messages_before_the_endpoint(data: str) -> None:
+    """The SDK server sends the endpoint first, so simulate an early message to verify rejection before parsing."""
+    factory = _sse_event_factory(f"event: message\ndata: {data}\n\n")
+    with anyio.fail_after(5), pytest.RaisesGroup(ValueError) as exc_info:
+        async with sse_client("http://test/sse", httpx_client_factory=factory):
+            raise NotImplementedError
+
+    assert str(exc_info.value.exceptions[0]) == snapshot("Received message before endpoint event")
+
+
+@pytest.mark.anyio
+async def test_sse_client_delivers_reader_errors_on_the_stream_after_connecting() -> None:
+    """Simulate a second endpoint the SDK server never sends to exercise post-start error delivery."""
+    factory = _sse_event_factory("event: endpoint\ndata: /messages\n\nevent: endpoint\ndata: https://other/\n\n")
+    with anyio.fail_after(5):
+        async with sse_client("http://test/sse", httpx_client_factory=factory) as (read_stream, _):
+            error = await read_stream.receive()
+
+    assert isinstance(error, ValueError)
 
 
 @pytest.mark.anyio
