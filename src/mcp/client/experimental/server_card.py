@@ -32,12 +32,37 @@ from mcp.shared.experimental.server_card.types import ServerCard
 __all__ = ["fetch_server_card", "load_server_card", "discover_server_cards"]
 
 
+def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
+    return url.scheme, url.host, url.port
+
+
+def _filter_extension_info(card: ServerCard, origin: tuple[str, str, int | None] | None = None) -> ServerCard:
+    for remote in card.remotes or ():
+        if remote.extensions_info is None:
+            continue
+        # A template's origin cannot be verified before substitution.
+        if origin is not None and "{" not in remote.url and "}" not in remote.url:
+            try:
+                remote_url = httpx2.URL(remote.url)
+            except httpx2.InvalidURL:
+                pass
+            else:
+                if _origin(remote_url) == origin:
+                    continue
+        remote.extensions_info = None
+    return card
+
+
 async def fetch_server_card(url: str, *, http_client: httpx2.AsyncClient | None = None) -> ServerCard:
     """Fetch and validate the Server Card at ``url``.
 
     ``url`` is the card's location, typically taken from an AI Catalog
     entry's ``url``. Pass an existing ``http_client`` to reuse connection
     pooling / auth, otherwise a short-lived client with MCP defaults is used.
+
+    Per-remote extension information is retained only for an HTTPS remote on
+    the card's origin when no redirect crossed origins. Other card fields are
+    advisory; prefer the live connection if its behavior differs.
 
     Raises:
         httpx2.HTTPError: If the request fails or returns a non-2xx status.
@@ -48,7 +73,11 @@ async def fetch_server_card(url: str, *, http_client: httpx2.AsyncClient | None 
             return await fetch_server_card(url, http_client=client)
     response = await http_client.get(url, headers={"Accept": f"{MCP_SERVER_CARD_MEDIA_TYPE}, application/json"})
     response.raise_for_status()
-    return ServerCard.model_validate(response.json())
+    card = ServerCard.model_validate(response.json())
+    origin = _origin(response.url)
+    if origin[0] != "https" or any(_origin(hop.url) != origin for hop in response.history):
+        return _filter_extension_info(card)
+    return _filter_extension_info(card, origin)
 
 
 async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | None = None) -> list[ServerCard]:
@@ -57,7 +86,7 @@ async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | N
     Fetches the host's AI Catalog from ``/.well-known/ai-catalog.json``, then
     validates the Server Card of every MCP server entry — fetched from the
     entry's ``url`` or read from its inline ``data``. Entries with other types
-    are ignored.
+    are ignored. Inline cards never retain per-remote extension information.
 
     Card URLs are taken from the fetched catalog and may point anywhere,
     including other domains. Non-http(s) card URLs are rejected; beyond that,
@@ -92,12 +121,12 @@ async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | N
                 raise ValueError(f"catalog entry {entry.identifier!r} has a non-http(s) card URL: {card_url!r}")
             cards.append(await fetch_server_card(card_url, http_client=http_client))
         else:
-            cards.append(ServerCard.model_validate(entry.data))
+            cards.append(_filter_extension_info(ServerCard.model_validate(entry.data)))
     return cards
 
 
 def load_server_card(path: str | Path) -> ServerCard:
-    """Load and validate a Server Card from a JSON file.
+    """Load and validate a Server Card from a JSON file without trusting extension information.
 
     Raises:
         OSError: If the file cannot be read.
@@ -105,4 +134,4 @@ def load_server_card(path: str | Path) -> ServerCard:
         pydantic.ValidationError: If the document is not a valid Server Card.
     """
     text = Path(path).read_text(encoding="utf-8")
-    return ServerCard.model_validate(json.loads(text))
+    return _filter_extension_info(ServerCard.model_validate(json.loads(text)))

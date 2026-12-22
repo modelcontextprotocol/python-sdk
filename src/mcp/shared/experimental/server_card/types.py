@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 
 from mcp_types import Icon
 from mcp_types._types import MCPModel
-from pydantic import Field, field_validator
+from pydantic import Field, JsonValue, field_validator
 
 #: Canonical ``$schema`` value for a Server Card document.
 SERVER_CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
@@ -29,6 +29,8 @@ SERVER_CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/serv
 _SCHEMA_URL_PATTERN = r"^https://static\.modelcontextprotocol\.io/schemas/v1/server-card\.schema\.json$"
 _NAME_PATTERN = r"^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$"
 _URL_TEMPLATE_PATTERN = r"^(https?://[^\s]+|\{[a-zA-Z_][a-zA-Z0-9_]*\}[^\s]*)$"
+_META_LABEL = r"[a-zA-Z](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
+_EXTENSION_ID_PATTERN = rf"^{_META_LABEL}(?:\.{_META_LABEL})*/[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$"
 
 # Reject version ranges/wildcards. Range operators (incl. ``||`` unions and the
 # whitespace of hyphen ranges like ``1.0.0 - 2.0.0``) match anywhere; wildcard
@@ -109,6 +111,9 @@ class Remote(MCPModel):
 
     supported_protocol_versions: list[str] | None = None
     """MCP protocol versions actively supported by this endpoint."""
+
+    extensions_info: dict[Annotated[str, Field(pattern=_EXTENSION_ID_PATTERN)], dict[str, JsonValue]] | None = None
+    """Pre-connection information keyed by extension ID, not negotiated extension support."""
 
 
 class ServerCard(MCPModel):

@@ -27,7 +27,7 @@ catalog_json = catalog.model_dump_json(by_alias=True, exclude_none=True)
 def write_static_site(directory: Path) -> None:
     """Write the card and the well-known catalog under `directory`."""
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "server-card.json").write_text(card_json)
+    (directory / "server-card.json").write_text(card_json, encoding="utf-8")
     well_known = directory / ".well-known"
     well_known.mkdir(parents=True, exist_ok=True)
-    (well_known / "ai-catalog.json").write_text(catalog_json)
+    (well_known / "ai-catalog.json").write_text(catalog_json, encoding="utf-8")

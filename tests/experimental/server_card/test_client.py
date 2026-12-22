@@ -8,7 +8,8 @@ import httpx2
 import pytest
 from pydantic import ValidationError
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse, Response
+from starlette.requests import Request
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 import mcp.client.experimental.server_card as client_module
@@ -16,7 +17,7 @@ from mcp.client.experimental.server_card import discover_server_cards, fetch_ser
 from mcp.server.experimental.ai_catalog import ai_catalog_route, server_card_entry
 from mcp.server.experimental.server_card import server_card_route
 from mcp.shared.experimental.ai_catalog import AICatalog, CatalogEntry
-from mcp.shared.experimental.server_card import ServerCard
+from mcp.shared.experimental.server_card import Remote, ServerCard
 
 pytestmark = pytest.mark.anyio
 
@@ -159,7 +160,66 @@ async def test_discover_server_cards_propagates_catalog_http_errors() -> None:
     assert excinfo.value.response.status_code == 500
 
 
+@pytest.mark.parametrize(
+    ("start_url", "remote_url", "redirects", "trusted"),
+    [
+        (CARD_URL, "https://EXAMPLE.com:443/mcp", (), True),
+        (CARD_URL, "https://example.com/mcp", ("/final",), True),
+        (CARD_URL, "https://other.example/mcp", (), False),
+        (CARD_URL, "https://example.com:8443/mcp", (), False),
+        (CARD_URL, "https://example.com:bad/mcp", (), False),
+        ("http://example.com/server-card.json", "http://example.com/mcp", (), False),
+        (CARD_URL, "https://example.com/{path}", (), False),
+        (CARD_URL, "https://example.com/mcp", ("https://other.example/hop", CARD_URL + "/final"), False),
+    ],
+)
+async def test_fetch_retains_extension_info_only_for_same_origin_https(
+    start_url: str, remote_url: str, redirects: tuple[str, ...], trusted: bool
+) -> None:
+    """SEP-2127 forbids relying on extension info if the card fetch crosses origins."""
+    remote = Remote(
+        type="streamable-http", url=remote_url, extensions_info={"example.com/events": {"source": "example.com"}}
+    )
+    advertised = CARD.model_copy(update={"remotes": [remote]})
+    paths = [httpx2.URL(url).path for url in (start_url, *redirects)]
+    locations = dict(zip(paths[:-1], redirects, strict=True))
+
+    async def redirect(request: Request) -> RedirectResponse:
+        return RedirectResponse(locations[request.url.path])
+
+    app = Starlette(
+        routes=[*(Route(path, redirect) for path in locations), server_card_route(advertised, path=paths[-1])]
+    )
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), follow_redirects=True) as client:
+        card = await fetch_server_card(start_url, http_client=client)
+    assert card.remotes == [remote if trusted else remote.model_copy(update={"extensions_info": None})]
+
+
+async def test_discover_drops_extension_info_from_inline_cards() -> None:
+    """SEP-2127 does not trust inline extension info even for a same-origin HTTPS remote."""
+    remote = Remote(
+        type="streamable-http", url="https://example.com/mcp", extensions_info={"example.com/events": {"hint": True}}
+    )
+    advertised = CARD.model_copy(update={"remotes": [remote]})
+    entry = CatalogEntry(
+        identifier="urn:air:example:mcp:dice",
+        media_type="application/mcp-server-card+json",
+        data=advertised.model_dump(mode="json", by_alias=True, exclude_none=True),
+    )
+    transport = httpx2.ASGITransport(app=make_discovery_app(entry))
+    async with httpx2.AsyncClient(transport=transport) as client:
+        [card] = await discover_server_cards("https://example.com", http_client=client)
+    assert card.remotes == [remote.model_copy(update={"extensions_info": None})]
+
+
 def test_load_server_card_from_file(tmp_path: Path) -> None:
+    """Local files can describe a server but cannot establish extension info provenance."""
+    remote = Remote(
+        type="streamable-http", url="https://example.com/mcp", extensions_info={"example.com/events": {"hint": True}}
+    )
+    advertised = CARD.model_copy(update={"remotes": [remote]})
     path = tmp_path / "server-card.json"
-    path.write_text(json.dumps(CARD.model_dump(mode="json", by_alias=True, exclude_none=True)), encoding="utf-8")
-    assert load_server_card(path) == CARD
+    path.write_text(json.dumps(advertised.model_dump(mode="json", by_alias=True, exclude_none=True)), encoding="utf-8")
+    assert load_server_card(path) == CARD.model_copy(
+        update={"remotes": [remote.model_copy(update={"extensions_info": None})]}
+    )

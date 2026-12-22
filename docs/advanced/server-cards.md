@@ -147,6 +147,15 @@ validates each referenced card. Malformed documents raise
 `pydantic.ValidationError`; a card that omits `$schema` is tolerated and
 defaulted to the current v1 schema URL.
 
+Server Cards are advisory. Verify advertised identity, protocol versions and
+other runtime information against the live connection, which takes precedence.
+`Remote.extensions_info` carries pre-connection metadata; it does not indicate
+extension support, which is negotiated through `server/discover`. The client
+helpers retain this metadata only for concrete remote URLs on the same HTTPS
+origin as the fetched card and only if no redirect crossed origins. They omit
+it for inline cards, local files and templated remotes whose origin has not been
+verified after substitution.
+
 If you want to inspect the catalog before fetching cards, compose the lower-level
 helpers — `well_known_ai_catalog_url`, `fetch_ai_catalog`, and
 `fetch_server_card`:
