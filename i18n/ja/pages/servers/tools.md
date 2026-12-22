@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [e4cc390d56573409, f30cf8103a6e918c, 2c97b9f888398951, 048e5471dfa71aea, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, f6c0e02e6ea5a363]
+  sections: [e4cc390d56573409, 3fb34eb6fbce3498, 5f8d88741a00eb87, 242375a4fc78c87c, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, 188ad90c428ffdbf, 0207f9fc58feb7e3]
   tool: 1
 ---
 # ツール {#tools}
@@ -29,15 +29,14 @@ SDK はこれらの型ヒントから JSON Schema を生成し、`tools/list` �
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"type": "integer"}
   },
-  "required": ["query", "limit"],
-  "title": "search_booksArguments"
+  "required": ["query", "limit"]
 }
 ```
 
-どちらの引数にもデフォルト値がないため、両方とも `required` に入っています。これはすぐ後で直します。（`title` キーは Pydantic が生成した付随物です。契約にあたるのは、プロパティとその型、そして `required` です。）
+どちらの引数にもデフォルト値がないため、両方とも `required` に入っています。これはすぐ後で直します。`title` キーはありません。Pydantic が生成するタイトルはクラス名やフィールド名の繰り返しにすぎないため、SDK が削除します。`Field(title=...)` で自分で設定したタイトルは残ります。
 
 `$schema` キーもありません。MCP はこのキーのないスキーマを **JSON Schema 2020-12** として扱い、Pydantic が生成するのもまさにこの形式です。そのため、**[低レベル Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)** でスキーマを手書きするようになるまで、選ぶべきものは何もありません。
 
@@ -83,11 +82,10 @@ Inspector は、必須の `query` テキストフィールドと必須の `limit
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -120,6 +118,18 @@ Inspector は、必須の `query` テキストフィールドと必須の `limit
 
 !!! info
     FastAPI や Pydantic を使ったことがあれば、これはすべて既知の内容です。同じ `Field`、同じ `Annotated`、同じバリデーションです。MCP 固有の学ぶべきことはここにはありません。
+
+### 引数の名前を変更する {#renaming-an-argument}
+
+`from` のように、引数に付けたい名前が Python では使えないこともあります。その場合は、パラメーターに `alias` を指定してください。
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+スキーマ上の名前は `from` で、モデルも `from` を送ります。関数はそれを `from_` として受け取ります。
+
+`**kwargs` をそのまま渡すデコレーターで関数を包む場合は、代わりに `Field(validation_alias="from")` と書いてください。`alias` を使うとデコレーターに `from` が渡されますが、関数はこれを受け取れません。
 
 ## パラメーターとしてのモデル {#a-model-as-a-parameter}
 
@@ -160,6 +170,21 @@ SDK が推論するものはすべて、デコレーターで上書きできま�
 !!! tip
     関数名と docstring から導きたくない場合は、`@mcp.tool()` に `name=` と `description=` を渡すこともできます。たいていは導くほうで十分です。
 
+## サーバーの指示 {#server-instructions}
+
+docstring が説明するのは 1 つのツールです。ツール同士がどう**連携する**かをモデルに伝えるには、サーバーに `instructions` を指定してください。
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+クライアントは接続時に、この文字列を `client.instructions` として受け取ります。すると、**ホスト**（ユーザーが対話しているアプリケーション）がそれをモデルに渡せます。通常はシステムプロンプトに含めて渡します。
+
+`instructions` は、複数のツールにまたがる案内に使ってください。どれを最初に呼び出すか、どう使い分けるか、すべてに共通する制限は何か、といった内容です。短くまとめ、docstring の内容は繰り返さないでください。
+
+!!! warning
+    指示はあくまで助言です。ホストが省くことも、モデルが無視することもあります。クライアントが `reserve_book` を最初に呼び出すのを止める仕組みもありません。ルールを強制するには、ツールの中でチェックしてください。
+
 ## まとめ {#recap}
 
 * 関数に `@mcp.tool()` を付けるとツールになります。名前は関数から、説明は docstring から取られます。
@@ -168,5 +193,6 @@ SDK が推論するものはすべて、デコレーターで上書きできま�
 * 構造化された「ボディ」を受け取るには、Pydantic モデルのパラメーターを使います。
 * 不正な引数は自動的に拒否され、モデルが読んで立て直せるエラーが返ります。
 * I/O には `async def` を、それ以外には普通の `def` を使います。
+* サーバーの `instructions=` で、ツール同士がどう連携するかをモデルに伝えます。
 
 `return` した値がその後どうなるかは、**[構造化出力](structured-output.md)** で扱います。

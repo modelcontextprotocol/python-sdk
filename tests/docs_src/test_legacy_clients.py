@@ -56,6 +56,7 @@ def test_streamable_http_app_has_no_era_knob() -> None:
     assert parameters == {
         "streamable_http_path",
         "json_response",
+        "json_cancel_on_disconnect",
         "stateless_http",
         "event_store",
         "retry_interval",

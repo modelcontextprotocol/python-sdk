@@ -24,10 +24,11 @@ from typing import Any
 
 import anyio
 import anyio.abc
-from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, INVALID_PARAMS, REQUEST_TIMEOUT, RequestId
+from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, INVALID_PARAMS, REQUEST_TIMEOUT, JSONRPCNotification, RequestId
 from pydantic import ValidationError
 
 from mcp.shared._compat import resync_tracer
+from mcp.shared._middleware import NotifyFilter, progress_params
 from mcp.shared.dispatcher import (
     CallOptions,
     OnNotify,
@@ -37,7 +38,13 @@ from mcp.shared.dispatcher import (
     coerce_request_id,
     run_notify_intercept,
 )
-from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.exceptions import (
+    ConnectionClosedError,
+    MCPError,
+    NoBackChannelError,
+    RequestTimeoutError,
+    SessionNotFoundError,
+)
 from mcp.shared.message import MessageMetadata
 from mcp.shared.transport_context import TransportContext
 
@@ -49,7 +56,7 @@ DIRECT_TRANSPORT_KIND = "direct"
 
 
 _Request = Callable[[str, Mapping[str, Any] | None, CallOptions | None], Awaitable[dict[str, Any]]]
-_Notify = Callable[[str, Mapping[str, Any] | None], Awaitable[None]]
+_Notify = Callable[[str, Mapping[str, Any] | None, ProgressFnT | None], Awaitable[None]]
 
 
 @dataclass
@@ -75,8 +82,14 @@ class _DirectDispatchContext:
     def can_send_request(self) -> bool:
         return self.transport.can_send_request
 
+    @property
+    def progress_token(self) -> str | None:
+        """A generated token for the progress notifications that middleware sees. A direct request has none."""
+        return None if self._on_progress is None else f"direct-{self.request_id}"
+
     async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
-        await self._back_notify(method, params)
+        is_progress = method == "notifications/progress" and (params or {}).get("progressToken") == self.progress_token
+        await self._back_notify(method, params, self._on_progress if is_progress else None)
 
     async def send_raw_request(
         self,
@@ -89,11 +102,8 @@ class _DirectDispatchContext:
         return await self._back_request(method, params, opts)
 
     async def progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
-        if self._on_progress is not None:
-            try:
-                await self._on_progress(progress, total, message)
-            except Exception:
-                logger.exception("progress callback raised")
+        if self.progress_token is not None:
+            await self.notify("notifications/progress", progress_params(self.progress_token, progress, total, message))
 
 
 class DirectDispatcher:
@@ -105,7 +115,7 @@ class DirectDispatcher:
 
     Lifecycle mirrors `JSONRPCDispatcher`: `send_raw_request` requires `run()`
     to have started, and once a side has closed - via `close()` or `run()`
-    ending - `send_raw_request` raises `MCPError` (`CONNECTION_CLOSED`) and
+    ending - `send_raw_request` raises `ConnectionClosedError` and
     inbound requests fail the peer's call the same way instead of invoking the
     handler. Notifications are fire-and-forget in both directions: after close
     they are silently dropped.
@@ -118,6 +128,7 @@ class DirectDispatcher:
         self._on_request: OnRequest | None = None
         self._on_notify: OnNotify | None = None
         self._on_notify_intercept: OnNotifyIntercept | None = None
+        self.notify_filter: NotifyFilter = lambda notification: notification
         self._next_id = 0
         self._in_flight_ids: set[RequestId] = set()
         self._ready = anyio.Event()
@@ -137,16 +148,16 @@ class DirectDispatcher:
         """Send a request by invoking the peer's `on_request` directly.
 
         Raises:
-            MCPError: The peer's handler raised; `REQUEST_TIMEOUT` if
-                `opts["timeout"]` elapsed; `CONNECTION_CLOSED` if either
-                side has closed.
+            MCPError: The peer's handler raised.
+            RequestTimeoutError: `opts["timeout"]` elapsed.
+            ConnectionClosedError: Either side has closed.
             RuntimeError: Called before `run()`.
         """
         if self._peer is None:
             raise RuntimeError("DirectDispatcher has no peer; use create_direct_dispatcher_pair()")
         # Post-close sends get the same CONNECTION_CLOSED contract as JSONRPCDispatcher.
         if self._closed:
-            raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+            raise ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
         if not self._running:
             raise RuntimeError("DirectDispatcher.send_raw_request called before run()")
         return await self._peer._dispatch_request(method, params, opts)
@@ -207,7 +218,7 @@ class DirectDispatcher:
         return _DirectDispatchContext(
             transport=self._transport_ctx,
             _back_request=lambda m, p, o: peer._dispatch_request(m, p, o),
-            _back_notify=lambda m, p: peer._dispatch_notify(m, p),
+            _back_notify=peer._dispatch_notify,
             request_id=request_id,
             _on_progress=on_progress,
         )
@@ -216,7 +227,7 @@ class DirectDispatcher:
         """Park until `run()` has started, waking early if this side closes.
 
         Raises:
-            MCPError: `CONNECTION_CLOSED` if this side has closed.
+            ConnectionClosedError: This side has closed.
         """
         if not self._ready.is_set() and not self._close_event.is_set():
             async with anyio.create_task_group() as tg:
@@ -228,7 +239,7 @@ class DirectDispatcher:
                 tg.start_soon(wake_on, self._ready)
                 tg.start_soon(wake_on, self._close_event)
         if self._closed:
-            raise MCPError(code=CONNECTION_CLOSED, message="Connection closed")
+            raise ConnectionClosedError(code=CONNECTION_CLOSED, message="Connection closed")
 
     async def _dispatch_request(
         self,
@@ -267,6 +278,10 @@ class DirectDispatcher:
                 dctx = self._make_context(on_progress=opts.get("on_progress"), request_id=request_id)
                 try:
                     return await self._on_request(dctx, method, params)
+                except (ConnectionClosedError, RequestTimeoutError, SessionNotFoundError) as e:
+                    # These come from a request the handler made, not from our caller's request,
+                    # so the caller gets a plain `MCPError`, as it would over a transport.
+                    raise MCPError.from_error_data(e.error) from e
                 except MCPError:
                     raise
                 except ValidationError as e:
@@ -285,14 +300,26 @@ class DirectDispatcher:
                 finally:
                     self._in_flight_ids.discard(in_flight_key)
         except TimeoutError:
-            raise MCPError(
+            raise RequestTimeoutError(
                 code=REQUEST_TIMEOUT,
                 message=f"Timed out after {opts.get('timeout')}s waiting for {method!r}",
             ) from None
         finally:
             await resync_tracer()
 
-    async def _dispatch_notify(self, method: str, params: Mapping[str, Any] | None) -> None:
+    async def _dispatch_notify(
+        self, method: str, params: Mapping[str, Any] | None, on_progress: ProgressFnT | None = None
+    ) -> None:
+        received = JSONRPCNotification.model_construct(jsonrpc="2.0", method=method, params=params)
+        if (notification := self.notify_filter(received)) is None:
+            return
+        params = notification.params
+        if on_progress is not None and params is not None:
+            try:
+                await on_progress(params["progress"], params.get("total"), params.get("message"))
+            except Exception:
+                logger.exception("progress callback raised")
+            return
         try:
             await self._wait_ready()
         except MCPError:

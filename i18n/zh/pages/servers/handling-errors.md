@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 1a436007f5f54779, c6b2078ed1e63ba5]
+  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 98f0434d0b39cef8, c6b2078ed1e63ba5]
   tool: 1
 ---
 # 错误处理 {#handling-errors}
@@ -134,6 +134,8 @@ result.content   # [TextContent(text="Error executing tool get_author")]
 给 `get_author` 传一个不是字符串的 `title`，SDK 会在调用你**之前**就对照输入模式把它拒掉，得到的同样是模型能读懂并改正的那种 `is_error=True` 工具错误。**[工具](tools.md)** 用一个 `Field(le=50)` 约束演示了同样的拒绝。
 
 这意味着有一整类 `raise` 语句不用你写：不要重复校验自己的类型注解。
+
+错误会指明是哪个参数、违反了哪条规则，但不带传入的值。这并不是彻底脱敏：字典的键仍可能出现；如果校验器（你写的或 Pydantic 自带的）在自己的消息里引用了某个值，这个值也可能出现。
 
 !!! info
     这一页上**客户端**看到的一切，你写测试时用的内存中的 `Client` 看到的也一模一样。就连 `raise_exceptions=True` 也不会把失败工具的异常交还给调用方：等那个标志能起作用的时候，你的异常早已是 `is_error=True` 的结果了。对结果做断言。如果需要崩溃的 traceback，它在服务器的日志里，pytest 的 `caplog` 能捕获到。这个模式详见 **[测试](../get-started/testing.md)**。

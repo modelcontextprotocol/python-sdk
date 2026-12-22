@@ -9,7 +9,10 @@ single-feature example servers over an in-memory transport.
 # pyright: reportUnknownVariableType=false
 # pyright: reportUnknownArgumentType=false
 
+import base64
+import io
 import json
+from pathlib import Path
 
 import pytest
 from inline_snapshot import snapshot
@@ -19,6 +22,7 @@ from mcp_types import (
     ElicitRequestParams,
     ElicitResult,
     GetPromptResult,
+    ImageContent,
     LoggingMessageNotification,
     LoggingMessageNotificationParams,
     NotificationParams,
@@ -33,6 +37,7 @@ from mcp_types import (
     TextResourceContents,
     ToolListChangedNotification,
 )
+from PIL import Image as PILImage
 
 from examples.snippets.servers import (
     basic_prompt,
@@ -40,6 +45,7 @@ from examples.snippets.servers import (
     basic_tool,
     completion,
     elicitation,
+    images,
     mcpserver_quickstart,
     notifications,
     sampling,
@@ -342,3 +348,22 @@ async def test_structured_output() -> None:
         assert "sunny" in result_text  # condition
         assert "45" in result_text  # humidity
         assert "5.2" in result_text  # wind_speed
+
+
+@pytest.mark.parametrize(("mode", "keeps_profile"), [("RGB", True), ("CMYK", False)])
+async def test_images_thumbnail_is_a_decodable_png(tmp_path: Path, mode: str, keeps_profile: bool) -> None:
+    """The images example returns a real PNG file under `image/png`, so a client can decode it."""
+    source = tmp_path / "photo.jpg"
+    PILImage.new(mode, (400, 300)).save(source, icc_profile=b"profile")
+
+    async with Client(images.mcp) as client:
+        result = await client.call_tool("create_thumbnail", {"image_path": str(source)})
+
+    assert result.is_error is False
+    [content] = result.content
+    assert isinstance(content, ImageContent)
+    assert content.mime_type == "image/png"
+    thumbnail = PILImage.open(io.BytesIO(base64.b64decode(content.data)))
+    thumbnail.load()  # `open` reads only the header.
+    assert (thumbnail.format, thumbnail.size) == ("PNG", (100, 75))
+    assert ("icc_profile" in thumbnail.info) is keeps_profile

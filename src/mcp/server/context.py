@@ -1,14 +1,17 @@
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
-from typing import Any, Generic, Protocol
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field, replace
+from typing import Any, Generic, Protocol, Self
 
 from mcp_types import LoggingLevel, RequestId, RequestParamsMeta
 from pydantic import BaseModel
 from typing_extensions import TypeVar, deprecated
 
+from mcp.server._lifespan import ExtensionStates
 from mcp.server.connection import Connection, allowed_log_levels
 from mcp.server.session import ServerSession
+from mcp.shared._middleware import merge_entries, meta_of
 from mcp.shared.context import BaseContext
 from mcp.shared.dispatcher import DispatchContext
 from mcp.shared.exceptions import MCPDeprecationWarning
@@ -25,6 +28,11 @@ _logger = logger
 # Invariant: parametrizes a mutable dataclass field; dict default matches the default lifespan.
 LifespanContextT = TypeVar("LifespanContextT", default=dict[str, Any])
 RequestT = TypeVar("RequestT", default=Any)
+_StateT_co = TypeVar("_StateT_co", covariant=True)
+
+
+class _HasLifespan(Protocol[_StateT_co]):
+    def extension_lifespan(self) -> AbstractAsyncContextManager[_StateT_co]: ...
 
 
 @dataclass(kw_only=True)
@@ -47,6 +55,34 @@ class ServerRequestContext(Generic[LifespanContextT, RequestT]):
     request: RequestT | None = None
     close_sse_stream: CloseSSEStreamCallback | None = None
     close_standalone_sse_stream: CloseSSEStreamCallback | None = None
+    _extension_states: ExtensionStates = field(default=(), repr=False)
+
+    def extension_state(self, extension: type[_HasLifespan[_StateT_co]] | _HasLifespan[_StateT_co]) -> _StateT_co:
+        """Return what the `extension_lifespan` of an extension yielded. Pass the extension or its class.
+
+        Provisional: may change in a 2.x minor release.
+
+        Raises:
+            ValueError: The server is not running a lifespan for this extension.
+        """
+        for running, state in self._extension_states:
+            if running is extension or (isinstance(extension, type) and isinstance(running, extension)):
+                return state
+        name = extension.__name__ if isinstance(extension, type) else type(extension).__name__
+        raise ValueError(f"The server is not running a lifespan for the extension {name!r}")
+
+    def with_meta(self, entries: Mapping[str, Any]) -> Self:
+        """Return a copy with `entries` set in both `meta` and `params["_meta"]`, to pass to `call_next`.
+
+        A value of `None` removes the entry.
+        """
+        params = self.params or {}
+        fields = {"progress_token" if key == "progressToken" else key: value for key, value in entries.items()}
+        return replace(
+            self,
+            params={**params, "_meta": merge_entries(meta_of(params), entries)},
+            meta=merge_entries(self.meta or {}, fields),
+        )
 
 
 # Covariant: `lifespan` is exposed read-only, so a `Context[AppState]` passes as `Context[object]`.
@@ -160,6 +196,7 @@ class ServerMiddleware(Protocol[_MwLifespanT]):
     The method and the raw inbound params are `ctx.method` and `ctx.params` (no
     model validation has happened yet). To rewrite either before the handler
     runs, pass an adjusted context: `await call_next(replace(ctx, params=...))`.
+    In `Server.middleware` that leaves `ctx.meta` as it is, so use `ctx.with_meta(...)` to change `_meta`.
     `ctx.request_id is None` distinguishes a notification from a request. For
     notifications `call_next(ctx)` returns `None` (a dropped or unhandled
     notification also returns `None`) and the middleware's own return value is

@@ -16,6 +16,7 @@ from mcp_types import JSONRPCRequest, JSONRPCResponse, TextContent
 
 from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.os.win32 import utilities
 from mcp.os.win32.utilities import FallbackProcess
 from mcp.shared.message import SessionMessage
 from tests.transports.stdio._liveness import (
@@ -109,6 +110,121 @@ async def test_a_gracefully_exited_servers_child_is_reaped_when_the_job_handle_c
             leader = spawned_processes[0]
             assert leader.returncode == 0, server_stderr()
             assert terminate_calls == [], server_stderr()
+
+
+both_spawn_paths = pytest.mark.parametrize(
+    "anyio_backend",
+    ["asyncio", ("asyncio", {"loop_factory": asyncio.SelectorEventLoop})],
+    ids=["anyio-process", "fallback-process"],
+)
+
+
+@both_spawn_paths
+async def test_a_server_stays_suspended_until_it_is_in_its_job_object(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server cannot start a child outside its Job Object, because it only runs once assigned (SDK-defined).
+
+    The spawn and the assignment are wrapped because nothing public exposes the server between them.
+    """
+    winapi = pytest.importorskip("_winapi")
+    win32api = pytest.importorskip("win32api")
+    win32con = pytest.importorskip("win32con")
+    win32process = pytest.importorskip("win32process")
+    create_process = winapi.CreateProcess
+    assign = utilities._maybe_assign_process_to_job
+    main_thread_ids: dict[int, int] = {}
+    suspended_when_assigned: list[bool] = []
+
+    def recording_create_process(*args: object) -> tuple[int, int, int, int]:
+        process_handle, thread_handle, pid, thread_id = create_process(*args)
+        main_thread_ids[pid] = thread_id
+        return process_handle, thread_handle, pid, thread_id
+
+    def probing_assign(process: anyio.abc.Process | FallbackProcess, job: object | None) -> None:
+        assign(process, job)
+        assert process in utilities._process_jobs
+        thread = win32api.OpenThread(win32con.THREAD_SUSPEND_RESUME, False, main_thread_ids[process.pid])
+        # SuspendThread returns the previous suspend count, which ResumeThread then restores.
+        suspended_when_assigned.append(win32process.SuspendThread(thread) > 0)
+        win32process.ResumeThread(thread)
+        thread.Close()
+
+    monkeypatch.setattr(winapi, "CreateProcess", recording_create_process)
+    monkeypatch.setattr(utilities, "_maybe_assign_process_to_job", probing_assign)
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+    server = f"import sys\nprint({ping.model_dump_json()!r}, flush=True)\nsys.stdin.read()\n"
+
+    # Allow one cold interpreter start on loaded CI.
+    with anyio.fail_after(10.0):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", server])) as (read, _):
+            assert await read.receive() == SessionMessage(ping)
+
+    assert suspended_when_assigned == [True]
+
+
+async def test_a_server_still_runs_when_no_job_object_can_be_created(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Job Object is best-effort (SDK-defined): a server without one is not left suspended."""
+    monkeypatch.setattr(utilities, "_create_job_object", lambda: None)
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+    server = f"import sys\nprint({ping.model_dump_json()!r}, flush=True)\nsys.stdin.read()\n"
+
+    # Allow one cold interpreter start on loaded CI.
+    with anyio.fail_after(10.0):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", server])) as (read, _):
+            assert await read.receive() == SessionMessage(ping)
+
+
+@both_spawn_paths
+async def test_a_server_that_cannot_be_resumed_is_replaced_by_one_that_runs(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+    spawned_processes: list[anyio.abc.Process | FallbackProcess],
+) -> None:
+    """A refused resume neither fails the spawn nor leaves the suspended process behind (SDK-defined)."""
+    spawned: list[anyio.abc.Process | FallbackProcess] = []
+    resume = utilities._resume_process
+
+    def recording_resume(process: anyio.abc.Process | FallbackProcess) -> None:
+        spawned.append(process)
+        resume(process)
+
+    monkeypatch.setattr(utilities, "_resume_process", recording_resume)
+    # Ask for the wrong access right (PROCESS_TERMINATE) so that Windows itself refuses the resume.
+    monkeypatch.setattr(utilities, "_PROCESS_SUSPEND_RESUME", 0x0001)
+    ping = JSONRPCRequest(jsonrpc="2.0", id=1, method="ping")
+    server = f"import sys\nprint({ping.model_dump_json()!r}, flush=True)\nsys.stdin.read()\n"
+
+    # Allow one cold interpreter start on loaded CI.
+    with anyio.fail_after(10.0):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", server])) as (read, _):
+            assert await read.receive() == SessionMessage(ping)
+            [refused] = spawned
+            assert refused.returncode is not None
+            [replacement] = spawned_processes
+            assert replacement in utilities._process_jobs
+
+
+@both_spawn_paths
+async def test_a_spawn_interrupted_before_the_resume_leaves_no_suspended_server(  # pragma: no cover
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A suspended server never notices its stdin closing, so an interrupted spawn kills it (SDK-defined)."""
+    spawned: list[anyio.abc.Process | FallbackProcess] = []
+
+    def interrupted_assign(process: anyio.abc.Process | FallbackProcess, job: object | None) -> None:
+        spawned.append(process)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(utilities, "_maybe_assign_process_to_job", interrupted_assign)
+
+    with anyio.fail_after(5.0), pytest.raises(KeyboardInterrupt):
+        async with stdio_client(StdioServerParameters(command=sys.executable, args=["-c", "input()"])):
+            raise NotImplementedError
+
+    [process] = spawned
+    assert process.returncode is not None
 
 
 # A selector loop forces `stdio_client` to use `FallbackProcess`.

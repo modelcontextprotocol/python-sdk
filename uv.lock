@@ -1001,6 +1001,9 @@ cli = [
 rich = [
     { name = "rich" },
 ]
+skills = [
+    { name = "pyyaml" },
+]
 
 [package.dev-dependencies]
 codegen = [
@@ -1013,7 +1016,7 @@ dev = [
     { name = "dirty-equals" },
     { name = "inline-snapshot" },
     { name = "logfire" },
-    { name = "mcp", extra = ["cli"] },
+    { name = "mcp", extra = ["cli", "skills"] },
     { name = "mcp-example-stories" },
     { name = "opentelemetry-sdk" },
     { name = "pillow" },
@@ -1054,6 +1057,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.9" },
     { name = "pywin32", marker = "python_full_version < '3.15' and sys_platform == 'win32'", specifier = ">=311" },
     { name = "pywin32", marker = "python_full_version >= '3.15' and sys_platform == 'win32'", specifier = ">=312" },
+    { name = "pyyaml", marker = "extra == 'skills'", specifier = ">=6.0.2" },
     { name = "rich", marker = "extra == 'rich'", specifier = ">=13.9.4" },
     { name = "sse-starlette", specifier = ">=3.0.0" },
     { name = "starlette", marker = "python_full_version < '3.14'", specifier = ">=0.27" },
@@ -1063,7 +1067,7 @@ requires-dist = [
     { name = "typing-inspection", specifier = ">=0.4.1" },
     { name = "uvicorn", marker = "sys_platform != 'emscripten'", specifier = ">=0.31.1" },
 ]
-provides-extras = ["cli", "rich"]
+provides-extras = ["cli", "rich", "skills"]
 
 [package.metadata.requires-dev]
 codegen = [{ name = "datamodel-code-generator", specifier = "==0.81.0" }]
@@ -1074,7 +1078,7 @@ dev = [
     { name = "dirty-equals", specifier = ">=0.9.0" },
     { name = "inline-snapshot", specifier = ">=0.23.0" },
     { name = "logfire", specifier = ">=3.0.0" },
-    { name = "mcp", extras = ["cli"], editable = "." },
+    { name = "mcp", extras = ["cli", "skills"], editable = "." },
     { name = "mcp-example-stories", editable = "examples" },
     { name = "opentelemetry-sdk", specifier = ">=1.39.1" },
     { name = "pillow", marker = "python_full_version < '3.15'", specifier = ">=12.0" },

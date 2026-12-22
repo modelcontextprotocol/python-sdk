@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 1a436007f5f54779, c6b2078ed1e63ba5]
+  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 98f0434d0b39cef8, c6b2078ed1e63ba5]
   tool: 1
 ---
 # Hataları ele alma {#handling-errors}
@@ -139,6 +139,8 @@ Hatalı bir argüman fonksiyonunuza asla ulaşmaz.
 `get_author`'a dize olmayan bir `title` gönderin; SDK sizi çağırmadan **önce** onu girdi şemasına göre reddeder. Bu da modelin okuyup düzeltebileceği türden, aynı `is_error=True` araç hatasıdır. **[Araçlar](tools.md)** sayfası aynı reddi bir `Field(le=50)` kısıtıyla gösterir.
 
 Bu, yazmadığınız koca bir `raise` ifadesi sınıfı demektir: kendi tür ipuçlarınızı yeniden doğrulamayın.
+
+Hata, argümanın adını ve ihlal ettiği kuralı belirtir; gönderilen değere ise yer vermez. Bu tam bir maskeleme değildir: sözlük anahtarları da, bir doğrulayıcının (sizinki ya da Pydantic'inki) kendi mesajında alıntıladığı bir değer de hâlâ görünebilir.
 
 !!! info
     Bu sayfada bir **istemcinin** gördüğü her şeyi, testleri yazarken kullanacağınız bellek içi

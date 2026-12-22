@@ -25,6 +25,7 @@ from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStre
 from httpx2 import ServerSentEvent
 from mcp_types import (
     DEFAULT_NEGOTIATED_VERSION,
+    INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
     CallToolRequestParams,
@@ -39,12 +40,13 @@ from mcp_types import (
     TextResourceContents,
     Tool,
 )
+from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.routing import Mount
 from starlette.types import Message, Scope
 
-from mcp import MCPError
+from mcp import MCPError, SessionNotFoundError
 from mcp.client import ClientRequestContext, IncomingMessage
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import StreamableHTTPTransport, streamable_http_client
@@ -498,7 +500,7 @@ async def test_json_validation(basic_app: Starlette) -> None:
 
 @pytest.mark.anyio
 async def test_json_parsing(basic_app: Starlette) -> None:
-    """Valid JSON that is not a JSON-RPC message is rejected with a validation error."""
+    """Valid JSON that is not a JSON-RPC message is rejected as an invalid request."""
     async with make_client(basic_app) as client:
         response = await client.post(
             "/mcp",
@@ -509,7 +511,28 @@ async def test_json_parsing(basic_app: Starlette) -> None:
             json={"foo": "bar"},
         )
         assert response.status_code == 400
-        assert "Validation error" in response.text
+        assert response.json()["error"]["code"] == INVALID_REQUEST
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("body", "cause"), [("this is not json", ValueError), ('{"foo": "bar"}', ValidationError)])
+async def test_reason_for_rejecting_a_malformed_body_is_logged_at_debug(
+    basic_app: Starlette, caplog: pytest.LogCaptureFixture, body: str, cause: type[Exception]
+) -> None:
+    """SDK-defined: the detail left out of the response is in the server's debug log.
+
+    Posted raw because `Client` cannot send a malformed body.
+    """
+    caplog.set_level(logging.DEBUG, logger="mcp.server.streamable_http")
+    async with make_client(basic_app) as client:
+        await client.post(
+            "/mcp",
+            headers={"Accept": "application/json, text/event-stream", "Content-Type": "application/json"},
+            content=body,
+        )
+
+    records = [record for record in caplog.records if record.name == "mcp.server.streamable_http"]
+    assert [(record.levelno, record.exc_info[0]) for record in records if record.exc_info] == [(logging.DEBUG, cause)]
 
 
 @pytest.mark.anyio
@@ -1000,11 +1023,11 @@ async def test_streamable_http_client_tool_invocation(initialized_client_session
 
 @pytest.mark.anyio
 async def test_streamable_http_client_error_handling(initialized_client_session: ClientSession) -> None:
-    """A server-side error reaches the client as an MCPError with the handler's message."""
+    """An unexpected server-side exception reaches the client as an MCPError with a generic message."""
     with pytest.raises(MCPError) as exc_info:
         await initialized_client_session.read_resource(uri="unknown://test-error")
-    assert exc_info.value.error.code == 0
-    assert "Unknown resource: unknown://test-error" in exc_info.value.error.message
+    assert exc_info.value.error.code == INTERNAL_ERROR
+    assert exc_info.value.error.message == "Internal server error"
 
 
 @pytest.mark.anyio
@@ -1140,7 +1163,7 @@ async def test_streamable_http_client_session_termination(basic_app: Starlette) 
         ):
             async with ClientSession(read_stream, write_stream) as session:  # pragma: no branch
                 # Attempt to make a request after termination
-                with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                with pytest.raises(SessionNotFoundError) as exc_info:  # pragma: no branch
                     await session.list_tools()
                 assert exc_info.value.error.code == INVALID_REQUEST
                 assert exc_info.value.error.message == "Session not found"

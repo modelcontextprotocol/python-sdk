@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [a838d57f003aed44, 857d03886a0137ed, 42d9efcb9f542867, 2290ff08435b5573, 91be9b73602abcf1, 6cdbad079f7b47f0, d4b607372fb28b51, 7608fc5ebc31d6ea, c7eff2a5698225fa, c851964bb3301907, 8f296f1f09e4c400, d715db6f8dccc9cc, a0c344a48450dbe4]
+  sections: [a838d57f003aed44, 4cbb50dd093bab6d, 42d9efcb9f542867, 7dea0ab08c0bf6ec, 91be9b73602abcf1, 6cdbad079f7b47f0, 5655ce552c12f75d, a2acf69ee0a51f7b, 1e3200649d4d888b, 35e0c9af6f89c40f, c851964bb3301907, 67affcf4d4f33626, d715db6f8dccc9cc, bbe63f3b131c72ae]
   tool: 1
 ---
 # Yapılandırılmış çıktı {#structured-output}
@@ -24,10 +24,9 @@ Bu sayede SDK'nın `tools/list` sırasında gönderdiği araç, parametreleriniz
 ```json
 {
   "properties": {
-    "result": {"title": "Result", "type": "integer"}
+    "result": {"type": "integer"}
   },
   "required": ["result"],
-  "title": "get_temperatureOutput",
   "type": "object"
 }
 ```
@@ -40,6 +39,8 @@ result.structured_content  # {"result": 17}
 ```
 
 Her skaler aynı sarmalayıcıyı alır: `str`, `int`, `float`, `bool`, `bytes`, `None`.
+
+`bytes` değeri base64 olarak değil, metin olarak gönderilir; bu yüzden geçerli UTF-8 olmalıdır, yoksa çağrı başarısız olur. İkili veri için bunun yerine `Image`, `Audio` veya `EmbeddedResource` döndürün (**[Görseller, ses ve simgeler](media.md)** sayfasına bakın).
 
 ## İki kanal {#two-channels}
 
@@ -64,9 +65,9 @@ Artık şema `WeatherData`'nın **kendisi**. Sarmalayıcı yok, `result` anahtar
 ```json
 {
   "properties": {
-    "temperature": {"description": "Degrees Celsius.", "title": "Temperature", "type": "number"},
-    "humidity": {"description": "Relative humidity, 0 to 1.", "title": "Humidity", "type": "number"},
-    "conditions": {"title": "Conditions", "type": "string"}
+    "temperature": {"description": "Degrees Celsius.", "type": "number"},
+    "humidity": {"description": "Relative humidity, 0 to 1.", "type": "number"},
+    "conditions": {"type": "string"}
   },
   "required": ["temperature", "humidity", "conditions"],
   "title": "WeatherData",
@@ -130,9 +131,9 @@ Bir `list[...]` de JSON nesnesi değildir, bu yüzden `{"result": ...}` sarmalay
   "$defs": {
     "WeatherData": {
       "properties": {
-        "temperature": {"title": "Temperature", "type": "number"},
-        "humidity": {"title": "Humidity", "type": "number"},
-        "conditions": {"title": "Conditions", "type": "string"}
+        "temperature": {"type": "number"},
+        "humidity": {"type": "number"},
+        "conditions": {"type": "string"}
       },
       "required": ["temperature", "humidity", "conditions"],
       "title": "WeatherData",
@@ -140,21 +141,20 @@ Bir `list[...]` de JSON nesnesi değildir, bu yüzden `{"result": ...}` sarmalay
     }
   },
   "properties": {
-    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "title": "Result", "type": "array"}
+    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "type": "array"}
   },
   "required": ["result"],
-  "title": "get_forecastOutput",
   "type": "object"
 }
 ```
 
-İki günlük bir tahmin istediğinizde `structured_content`, `{"result": [{...}, {...}]}` olur. `content` ise öğe başına bir tane olmak üzere **iki** `TextContent` bloğuna dönüşür: liste, model için tek bir dizge olarak dökülmek yerine düzleştirilir.
+İki günlük bir tahmin istediğinizde `structured_content`, `{"result": [{...}, {...}]}` olur. `content` ise öğe başına bir tane olmak üzere **iki** `TextContent` bloğuna dönüşür: liste, model için tek bir dizge olarak dökülmek yerine düzleştirilir. Boş liste tek bir `[]` bloğuna dönüşür; böylece model yine de bir yanıt alır.
 
-`tuple[...]`, union'lar ve `Optional[...]` aynı şekilde sarılır.
+`tuple[...]`, `set[...]`, `frozenset[...]`, union'lar ve `Optional[...]` aynı şekilde sarılır. Yalın bir `list`, `tuple`, `set` veya `frozenset` için, `structured_output=True` geçirmediğiniz sürece yapılandırılmış çıktı üretilmez. `list` veya `tuple` için önce **[İçerik blokları ve medya](#content-blocks-and-media)** bölümünü okuyun.
 
 ## Sözlükler {#dictionaries}
 
-`dict[str, ...]` zaten bir JSON nesnesi *olan* tek generic türdür, bu yüzden sarılmaz:
+`dict[str, ...]` (veya `typing.Dict[str, ...]`) zaten bir JSON nesnesi *olan* tek generic türdür, bu yüzden sarılmaz:
 
 ```python title="server.py" hl_lines="9"
 --8<-- "docs_src/structured_output/tutorial006.py"
@@ -163,7 +163,6 @@ Bir `list[...]` de JSON nesnesi değildir, bu yüzden `{"result": ...}` sarmalay
 ```json
 {
   "additionalProperties": {"type": "number"},
-  "title": "get_temperaturesDictOutput",
   "type": "object"
 }
 ```
@@ -172,9 +171,15 @@ Bir `list[...]` de JSON nesnesi değildir, bu yüzden `{"result": ...}` sarmalay
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-Anahtarlar `str` olmalıdır. Bir `dict[int, float]` JSON nesnesi olamaz, bu yüzden `{"result": ...}` sarmalayıcısına geri düşer.
+Anahtarlar `str` olmalıdır. Bir `dict[int, float]` JSON nesnesi olamaz, bu yüzden `{"result": ...}` sarmalayıcısına geri düşer. Yalın bir `dict`, anahtarları veya değerleri hakkında hiçbir şey söylemez; bu yüzden onun için yapılandırılmış çıktı üretilmez. Şema elde etmek için `dict[str, Any]` yazın ya da `structured_output=True` geçirin; bu seçenek `dict`'i `dict[str, Any]` olarak ele alır.
 
-Sözlük sonuçları, doğrulama ve serileştirme için Pydantic'in `TypeAdapter` sınıfını kullanır. Bir aracın `FuncMetadata.output_model` değerini incelerseniz, bu değer şema başlığıyla birlikte sözlük türü açıklamasını tutar.
+Sözlük sonuçları, doğrulama ve serileştirme için Pydantic'in `TypeAdapter` sınıfını kullanır. Bir aracın `FuncMetadata.output_model` değerini incelerseniz, sözlük türü açıklamasının kendisini tuttuğunu görürsünüz.
+
+## Bir `RootModel` {#a-rootmodel}
+
+Pydantic `RootModel` da bir modeldir; bu yüzden kökü liste, skaler veya union olsa bile sarılmaz. Bir `RootModel[list[str]]` döndürdüğünüzde `structured_content` listenin kendisi olur: `["rain", "wind"]`.
+
+**[Eski nesil istemciler](../run/legacy-clients.md)** bu alanda yalnızca nesne kabul eder, bu yüzden SDK onlar için şemayı ve değeri sarar: `{"result": ["rain", "wind"]}`.
 
 ## Doğrulama {#validation}
 
@@ -204,6 +209,24 @@ Açıklama `WeatherData` vaat ediyor. Üst servisin yanıtı `humidity` gönderm
 
 Bu arada, `-> WeatherData` bir araçtan düz bir `dict` döndürmek sorun değil. `json.loads`'un ürettiği tam olarak buydu. Doğrulama Python türüne değil, değere uygulanır.
 
+### NaN ve sonsuzluk {#nan-and-infinity}
+
+JSON'da `nan` veya `inf` yazmanın bir yolu yoktur, bu yüzden bunlar `structured_content` içinde `null` olarak gönderilir.
+
+Sunucu bunu yakalamaz, çünkü ikisi de geçerli birer Python float değeridir. Ancak düz bir `float` için üretilen şema `null` değerine izin vermez; bu yüzden sonucu denetleyen bir istemci onu reddeder. Bu SDK'nın `Client`'ı `RuntimeError` fırlatır.
+
+Bir sayı tanımsız olabiliyorsa onu `float | None` olarak bildirin:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+Reykjavik'i sorduğunuzda çağrı başarılı olur:
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## Devre dışı bırakma {#opting-out}
 
 Bazen dönüş açıklaması protokol için değil, tür denetleyiciniz içindir. `structured_output=False` geçirin; araç yalnızca metin üretir:
@@ -219,6 +242,8 @@ Tersi olan `structured_output=True`, otomatik algılamayı bir zorunluluğa çev
 ## İçerik blokları ve medya {#content-blocks-and-media}
 
 İçerik blokları ve medya (`TextContent`, `EmbeddedResource`, `Image`, `Audio` ve benzerleri; tek başlarına, bir `list`, `tuple` ya da `Sequence`'in öğeleri olarak veya bir union'ın kolları olarak) sizin yerinize devre dışı bırakılır: bunlar modelin okuması içindir, bu yüzden otomatik algılama onlardan şema türetmez (`Image` ve `Audio`'yu **[Görseller, ses ve simgeler](media.md)** sayfası anlatır). `structured_output=True`, içerik bloğu sınıfları için yine de bir şemayı zorunlu kılar.
+
+Yalın bir `list` veya `tuple` için de yapılandırılmış çıktı devre dışıdır, çünkü öğeleri içerik bloğu olabilir. Çıktı şeması olsaydı SDK her görseli iki kez gönderirdi: bir kez model için blok olarak, bir kez de `structured_content` içinde base64 olarak. Şema elde etmek için öğe türünü yazın (`list[str]`, `tuple[int, ...]`) ya da her türden öğeye izin vermek için `structured_output=True` geçirin. Bu durumda SDK her öğeyi JSON olarak serileştirmek zorundadır; dolayısıyla bir `Image` veya `Audio` öğesi çağrının başarısız olmasına yol açar. Devre dışı bırakma yalnızca açıklamanın tamamı yalın bir `list` veya `tuple` olduğunda geçerlidir: `list | None`, diğer union'lar gibi sarılır.
 
 ## Tür ipucu olmayan bir sınıf {#a-class-without-type-hints}
 
@@ -249,9 +274,9 @@ Tersi olan `structured_output=True`, otomatik algılamayı bir zorunluluğa çev
 ## Özet {#recap}
 
 * **Dönüş türü açıklaması** çıktı şemasıdır. `tools/list` içinde `output_schema` olarak yayımlanır.
-* Skalerler, listeler, tuple'lar ve union'lar `{"result": ...}` içine sarılır. Modeller, `TypedDict`'ler, dataclass'lar, açıklamalı sınıflar ve `dict[str, ...]` zaten nesnedir ve oldukları gibi kalırlar.
+* Skalerler, `list[...]`, `tuple[...]`, `set[...]` ve union'lar `{"result": ...}` içine sarılır. Modeller, `TypedDict`'ler, dataclass'lar, açıklamalı sınıflar ve `dict[str, ...]` zaten nesnedir ve oldukları gibi kalırlar.
 * Her sonuç hem `content` (metin, model için) **hem de** `structured_content` (veri, uygulama için) taşır.
 * Döndürdüğünüz şey şemaya göre doğrulanır. Uyuşmazlık bozuk bir sonuç değil, bir araç hatasıdır.
-* `structured_output=False` bir aracı devre dışı bırakır. İçerik blokları, `Image` ve `Audio` varsayılan olarak devre dışıdır; tür ipucu olmayan bir sınıf sessizce devre dışı kalır, buna dikkat edin.
+* `structured_output=False`, bir araçta yapılandırılmış çıktıyı devre dışı bırakır. İçerik blokları, `Image`, `Audio` ve yalın bir `dict`, `list`, `tuple`, `set` veya `frozenset` için bu çıktı varsayılan olarak devre dışıdır; tür ipucu olmayan bir sınıfta ise sessizce devre dışı kalır, buna dikkat edin.
 
 Artık bir aracın geri söyleyebileceği her şeye hâkimsiniz. Sırada ikinci ilkel yapı var: **[Kaynaklar](resources.md)**.

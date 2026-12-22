@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, 18392e805dde6717, c30d50df43f9b55c]
+  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, c6d338e9b9509bef, 19f961d60f3f6840]
   tool: 1
 ---
 # Annulation {#cancellation}
@@ -50,11 +50,17 @@ Cela fonctionne de la même façon avec stdio et Streamable HTTP. Avec la classe
     connexion `2026-07-28`, et `stateless_http=True` sur une connexion historique. Dans ces cas, le gestionnaire s’exécute
     jusqu’au bout, quoi qu’ait fait le client.
 
+Pour conserver les réponses JSON sans renoncer à l’annulation, ajoutez `json_cancel_on_disconnect=True` :
+
+```python
+mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconnect=True)
+```
+
 ## Récapitulatif {#recap}
 
 * Quand le client abandonne un appel, le SDK annule le gestionnaire : outil, prompt ou ressource.
 * `async def` : nettoyez dans un `finally`, et placez tout nettoyage qui comporte une attente asynchrone dans `anyio.move_on_after(seconds, shield=True)`.
 * `def` simple : appelez `anyio.from_thread.check_cancelled()` entre deux unités de travail, sinon l’outil s’exécute jusqu’au bout. Un simple `finally` se charge du nettoyage.
-* `json_response=True` (connexions modernes) et `stateless_http=True` (connexions historiques) désactivent l’annulation.
+* `json_response=True` (connexions modernes) et `stateless_http=True` (connexions historiques) désactivent l’annulation. Sur les connexions modernes, `json_cancel_on_disconnect=True` la réactive.
 
 La progression et l’annulation se jouent entre un outil en cours d’exécution et son *appelant*. Les lignes qu’il journalise pour *vous*, la personne qui exploite le serveur, passent par un autre canal : **[Journalisation](logging.md)**.

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, c3d1099701156881, e185a1b8e53669f6]
+  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, 55bf58577cc512cc, d1337ebb3de71db1, c7e581242422e076]
   tool: 1
 ---
 # 已弃用的功能 {#deprecated-features}
@@ -130,8 +130,15 @@ warnings.filterwarnings("ignore", category=MCPDeprecationWarning)
 | 已弃用 | 替代做法 |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | 先调用 `FuncMetadata.validate_arguments()`，再调用 `FuncMetadata.call_fn()`。只有直接驱动 `FuncMetadata` 的代码（比如自定义的 `Tool` 子类）才调用过它。 |
+| 在工具、提示词或资源模板上使用 `*args` 或仅限位置参数，或者在工具或提示词上使用 `**kwargs` | 把每个参数都声明为普通的具名参数，因为 SDK 按名称传参。如果 `*args, **kwargs` 来自装饰器，就让装饰器使用 `functools.wraps`；如果工具函数是在运行时生成的，就设置它的 `__signature__`。3.0 会在注册时抛出 `InvalidSignature`。 |
 | 不带 `validate_token_resource=` 的 `AuthSettings(resource_server_url=...)` | 设置它：`True` 让服务器拒绝你的验证器未报告为针对 `resource_server_url` 签发的 bearer 令牌，`False` 表示你的验证器自己检查令牌的受众（见 **[授权](run/authorization.md#a-token-verifier)**）。不设置时行为等同于 `False`；3.0 起，只要设置了 `resource_server_url`，默认值就是 `True`。 |
-| 不带 `issuer=` 的 `ClientCredentialsOAuthProvider(...)` 或 `PrivateKeyJWTOAuthProvider(...)` | 传入 `issuer=`，指明签发这些凭据的授权服务器（见 **[编写 OAuth 客户端](client/oauth-clients.md#machine-to-machine)**）。不传的话，由 MCP 服务器决定哪个授权服务器收到这些凭据；3.0 起这个关键字参数必填。 |
+| 不带 `issuer=` 的 `ClientCredentialsOAuthProvider(...)` 或 `PrivateKeyJWTOAuthProvider(...)` | 传入 `issuer=`，指明签发这些凭据的授权服务器（见 **[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)**）。不传的话，由 MCP 服务器决定哪个授权服务器收到这些凭据；3.0 起这个关键字参数必填。 |
+| `MCPServer(dependencies=...)` | 只有 `mcp dev` 和 `mcp install` 会读取它。改为给这两个命令传入 `--with pandas`，或者传入 `--with-editable .` 来安装你的项目及其依赖。要分享服务器，就把它打包（见 **[发布到 PyPI](get-started/real-host.md#publish-to-pypi)**）。 |
+| MCP 服务器未指定任何作用域时，OAuth 客户端回退到授权服务器列出的全部作用域 | 传入一个 `select_scopes=` 回调，按名称返回所需的作用域（见 **[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)**）；3.0 起，这个回调也不会收到授权服务器的列表。如果 MCP 服务器是你自己的，就改为在该服务器上设置 `scopes_supported` 和 `resource_server_url`（见 **[授权](run/authorization.md#optional-scopes)**）。 |
+
+## 已弃用的 OAuth 提供者 {#deprecated-oauth-providers}
+
+`OAuthClientProvider` 和 `mcp.client.auth` 中的其他提供者已弃用，由 `mcp.client.oauth` 取代。它们仍然可用，这项弃用也不会发出警告。见 **[从 OAuthClientProvider 迁移](client/oauth-migration.md)**。
 
 ## 回顾 {#recap}
 
@@ -140,7 +147,7 @@ warnings.filterwarnings("ignore", category=MCPDeprecationWarning)
 * 弃用只是建议性的：线路上没有变化，在 2026 之前的会话上一切照常工作，你会看到一条醒目的 `MCPDeprecationWarning`（它是 `UserWarning`，所以默认开启）。
 * 采样和根目录还需要一条反向通道，而 2026-07-28 会话没有。在现代连接上，它们先警告，然后抛出异常。
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` 让整个类别静音；pytest 中的 `"error::mcp.MCPDeprecationWarning"` 把它变成测试失败。
-* [SDK 层面的弃用](#deprecated-sdk-helpers)遵循同样的规则：现在发出警告，3.0 移除旧形式。
+* [已弃用的 SDK 辅助函数](#deprecated-sdk-helpers)遵循同样的规则：现在发出警告，3.0 移除旧形式。
 * 新代码不应建立在其中任何一项之上。
 
-本文档的其他每一页讲的都是当前的 API。
+除非另有说明，本文档的其他每一页讲的都是当前的 API。

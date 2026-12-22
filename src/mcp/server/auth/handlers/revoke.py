@@ -6,6 +6,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
 from starlette.responses import Response
 
+from mcp.server.auth._challenge import basic_challenge_headers
 from mcp.server.auth.errors import (
     stringify_pydantic_error,
 )
@@ -20,7 +21,7 @@ class RevocationRequest(BaseModel):
     token: str
     token_type_hint: Literal["access_token", "refresh_token"] | None = None
     client_id: str
-    client_secret: str | None
+    client_secret: str | None = None
 
 
 class RevocationErrorResponse(BaseModel):
@@ -37,18 +38,20 @@ class RevocationHandler:
         """Handler for the OAuth 2.0 Token Revocation endpoint."""
         try:
             client = await self.client_authenticator.authenticate_request(request)
-        except AuthenticationError as e:  # pragma: no cover
+        except AuthenticationError as e:
             return PydanticJSONResponse(
                 status_code=401,
                 content=RevocationErrorResponse(
                     error="unauthorized_client",
                     error_description=e.message,
                 ),
+                headers=basic_challenge_headers(request),
             )
 
         try:
             form_data = await request.form()
-            revocation_request = RevocationRequest.model_validate(dict(form_data))
+            # The client may have sent its id only in the Basic header.
+            revocation_request = RevocationRequest.model_validate({**form_data, "client_id": client.client_id})
         except ValidationError as e:
             return PydanticJSONResponse(
                 status_code=400,
@@ -62,7 +65,7 @@ class RevocationHandler:
             self.provider.load_access_token,
             partial(self.provider.load_refresh_token, client),
         ]
-        if revocation_request.token_type_hint == "refresh_token":  # pragma: no cover
+        if revocation_request.token_type_hint == "refresh_token":
             loaders = reversed(loaders)
 
         token: None | AccessToken | RefreshToken = None

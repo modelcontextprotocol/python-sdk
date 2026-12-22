@@ -208,7 +208,9 @@ async def test_runner_gates_requests_before_initialize(server: SrvT):
     async with connected_runner(server, initialized=False) as (client, _):
         with pytest.raises(MCPError) as exc:
             await client.send_raw_request("tools/list", None)
-        assert exc.value.error == ErrorData(code=INVALID_PARAMS, message="Invalid request parameters", data="")
+        assert exc.value.error == ErrorData(
+            code=INVALID_PARAMS, message="Received request before initialization was complete", data=""
+        )
         # ping is exempt from the gate
         assert await client.send_raw_request("ping", None) == {}
 
@@ -249,7 +251,9 @@ async def test_runner_custom_method_with_handler_is_still_gated_before_initializ
     async with connected_runner(server, initialized=False) as (client, _):
         with pytest.raises(MCPError) as exc:
             await client.send_raw_request("custom/greet", None)
-        assert exc.value.error == ErrorData(code=INVALID_PARAMS, message="Invalid request parameters", data="")
+        assert exc.value.error == ErrorData(
+            code=INVALID_PARAMS, message="Received request before initialization was complete", data=""
+        )
 
 
 @pytest.mark.anyio
@@ -632,7 +636,9 @@ async def test_runner_middleware_raise_after_call_next_on_initialize_leaves_conn
         assert exc.value.error.message == "rejected by middleware"
         with pytest.raises(MCPError) as gate_exc:
             await client.send_raw_request("tools/list", None)
-        assert gate_exc.value.error == ErrorData(code=INVALID_PARAMS, message="Invalid request parameters", data="")
+        assert gate_exc.value.error == ErrorData(
+            code=INVALID_PARAMS, message="Received request before initialization was complete", data=""
+        )
         # ping passes through the middleware untouched
         assert await client.send_raw_request("ping", None) == {}
     assert runner.connection.initialize_accepted is False
@@ -794,7 +800,9 @@ async def test_runner_middleware_returning_error_data_produces_jsonrpc_error(ser
 
 
 @pytest.mark.anyio
-async def test_runner_handler_returning_unsupported_type_surfaces_as_error(server: SrvT):
+async def test_runner_handler_returning_unsupported_type_surfaces_as_error(
+    server: SrvT, caplog: pytest.LogCaptureFixture
+):
     async def bad_return(ctx: Ctx, params: PaginatedRequestParams | None) -> int:
         return 42
 
@@ -804,8 +812,8 @@ async def test_runner_handler_returning_unsupported_type_surfaces_as_error(serve
     async with connected_runner(server) as (client, _):
         with pytest.raises(MCPError) as exc:
             await client.send_raw_request("tools/list", None)
-    assert exc.value.error.code == 0
-    assert "int" in exc.value.error.message
+    assert exc.value.error == ErrorData(code=INTERNAL_ERROR, message="Internal server error")
+    assert "handler or middleware returned int" in caplog.text
 
 
 @pytest.mark.anyio
@@ -1858,8 +1866,7 @@ async def test_dual_era_loop_initialize_during_an_in_flight_modern_request_is_re
 async def test_dual_era_loop_maps_unmapped_handler_exceptions_like_the_modern_http_entry():
     """An unmapped handler exception on a modern request surfaces as the
     generic INTERNAL_ERROR - the same boundary as the modern HTTP entry - so
-    handler internals never reach the wire. (The dispatcher's code-0
-    catch-all is a handshake-era compat pin and stays legacy-only.)"""
+    handler internals never reach the wire."""
 
     async def list_tools(ctx: Ctx, params: PaginatedRequestParams | None) -> ListToolsResult:
         raise RuntimeError("handler internals")

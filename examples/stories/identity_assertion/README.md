@@ -28,7 +28,7 @@ SERVER_PID=$!
 uv run python -m stories.identity_assertion.client --http http://127.0.0.1:8000/mcp
 ```
 
-`Client(url)` has no `auth=` passthrough, so both runners thread the module's
+Both runners thread the module's
 `build_auth` export (an `IdentityAssertionOAuthProvider`) onto the
 `httpx2.AsyncClient` underneath the transport and hand `main` a target that is
 already routed through it.

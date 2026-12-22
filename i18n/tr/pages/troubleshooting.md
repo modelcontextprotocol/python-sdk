@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, 170514ce901c4139, 17d61fad0a50d62b, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, 6392596bd6df54f0, 41126fa9c4fe432f, 480b6d7897e30ab4, d83bb682e708dde0, ebbed3449c499db4, 525cdf1755e29d4c, 30fd31be74169d9a, d2e88333d4f7841f, c2dc3b1007d2e987, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cdc6d86a4dae8a34]
+  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
   tool: 1
 ---
 # Sorun giderme {#troubleshooting}
@@ -25,7 +25,7 @@ Bu sayfanın alıntıladığı hatalar gerçektir: SDK'nın kendi test paketi he
 
 Bu bir MCP hatası değil. anyio gürültüsüdür ve asıl hatanız yapıştırdığınız metnin **son satırıdır**.
 
-`Client.__aenter__` bir görev grubu başlatır. anyio, görev grubundan çıkan her şeyi bir `ExceptionGroup` içine sarar; bu yüzden bir `async with Client(...)` bloğundan kaçan *her* istisna, ne olursa olsun, böyle bir grubun içinde gelir:
+`Client.__aenter__` bir görev grubu başlatır. anyio, görev grubundan çıkan her şeyi bir `ExceptionGroup` içine sarar; bu yüzden bir `async with Client(...)` bloğundan kaçan *her* istisna, [`OAuthError`](client/oauth.md#handling-errors) hariç, böyle bir grubun içinde gelir:
 
 ```python
 async def main() -> None:
@@ -86,6 +86,47 @@ async def main() -> None:
 ```
 
 `__aexit__` ise bağlantının kesilmesidir; unutulacak bir `client.close()` olmamasının nedeni de budur. **[Test etme](get-started/testing.md)** tam olarak bu kalıp üzerine kuruludur.
+
+## `RuntimeError: Attempted to exit cancel scope in a different task than it was entered in` {#runtimeerror-attempted-to-exit-cancel-scope-in-a-different-task-than-it-was-entered-in}
+
+`Client`'ı bir görev açtı, başka bir görev kapattı. Ya da onu hiç kapatmadınız ve Python sizin yerinize temizlemeye çalıştı.
+
+Açık bir `Client`, bir anyio görev grubu tutar; bu da beraberinde iki kural getirir. İstemciyi her görev *çağırabilir*, ancak **onu açan görev kapatmak zorundadır**. Birden fazla istemci açan bir görev de bunları **ters sırayla** kapatır. Bu ikinci kuralı çiğnerseniz şu hatayı alırsınız:
+
+```text
+RuntimeError: Attempted to exit a cancel scope that isn't the current tasks's current cancel scope
+```
+
+Aynı kurallar `ClientSession` için ve `stdio_client` gibi aktarımlar için de geçerlidir.
+
+Olağan neden, `AsyncExitStack` veya `__aenter__()` üzerine kurduğunuz kendi `connect()` ve `close()` çiftinizdir. `connect()`'i `asyncio.gather()` üzerinden çalıştırırsanız ya da onu bir web isteğinde, `close()`'u başka birinde çalıştırırsanız ortada iki görev olur.
+
+Bu çiftin yerine, istemcileri kullanan kodu saran tek bir `async with` koyun. Web uygulamasında bunun yeri lifespan'dir.
+
+```python
+async def main() -> None:
+    url = "http://localhost:8000/mcp"
+    async with Client(url) as first, Client(url) as second:
+        await first.call_tool("forecast", {"city": "London"})
+        await second.call_tool("forecast", {"city": "Cairo"})
+```
+
+İstemcileri birbirinden bağımsız açıp kapatmanız gerekiyorsa her birine ayrı bir görev verin:
+
+```python title="client.py" hl_lines="14-17 31-32 35"
+--8<-- "docs_src/troubleshooting/tutorial009.py"
+```
+
+* `tg.start()`, istemci bağlandığında döner; istemci bağlanamazsa istisna fırlatır.
+* Olayı ayarlamak, `keep_open`'a istemcisini kapatmasını söyler. Bunu herhangi bir görevden, istediğiniz sırayla yapabilirsiniz.
+* `except`, kopan bir bağlantının diğer istemcileri iptal etmesini engeller.
+* Görev grubu tüm istemcilerin kapanmasını bekler; bu yüzden gruptan çıkmadan önce tüm olayları ayarlayın.
+
+!!! warning
+    Uzun ömürlü bir istemci, sunucu geri gelse bile `MCPError: Connection closed` hatasından sonra
+    toparlanmaz. Hatayı çağrıyı yaptığınız yerde yakalayın ve yeni bir `Client` açın.
+
+    Bunun yerine istemciyi açık tutmak için **[Ağ hataları](client/index.md#network-errors)** bölümüne bakın.
 
 ## `Error executing tool <name>: <message>`, `Error executing tool <name>` ve `Unknown tool: <name>` {#error-executing-tool-name-message-error-executing-tool-name-and-unknown-tool-name}
 
@@ -151,6 +192,8 @@ WARNING mcp.server.mcpserver.tools.tool_manager: Tool already exists: forecast
 
 `tools/list` tek bir `forecast` bildirir ve o da `forecast_today`'dir. Birinin adını değiştirin. `MCPServer(..., warn_on_duplicate_tools=False)` sonucu değiştirmeden uyarıyı susturur; bu yüzden açık bırakın. Kaynaklar ve prompt'lar için de aynı kural ve aynı log satırı geçerlidir (`Resource already exists:`, `Prompt already exists:`).
 
+Kaynak şablonları bu kuralın dışındadır: **sonuncusu** kazanır ve log satırı `Resource template already exists, replacing it:` olur.
+
 ## Host'um sıfır araç listeliyor {#my-host-lists-zero-tools}
 
 Bunun bir hata metni yoktur; aranmasının zor olmasının nedeni de tam olarak budur. SDK kayıtlı bir aracı `tools/list`'ten asla düşürmez; bu yüzden içeriden dışarıya doğru ilerleyin:
@@ -187,7 +230,7 @@ mcp.shared.exceptions.MCPError: Server returned an error response
 Sunucunun gerçekte gönderdiği sözcükler, `421` ve `Invalid Host header`, size asla ulaşmaz: 421 gövdesinde `Content-Type: application/json` yoktur, bu yüzden istemci onu ayrıştıramaz. Bunlar **sunucunun log'undadır**; bir sonraki bakılacak yer de orasıdır:
 
 ```text
-WARNING mcp.server.transport_security: Invalid Host header: mcp.example.com
+WARNING mcp.server.transport_security: Invalid Host header: 'mcp.example.com'
 ```
 
 Çözüm `transport_security=`. Gerçekte hizmet verdiğiniz ana bilgisayar adını izin listesine ekleyin:
@@ -223,7 +266,7 @@ Invalid Host header
 
 Çözüm, `Server returned an error response` altında gösterilen aynı `transport_security=TransportSecuritySettings(allowed_hosts=[...], allowed_origins=[...])`. İki ince noktasını adlandırmaya değer:
 
-* Bir `allowed_hosts` girdisi birebir bir dizedir. `"mcp.example.com"` yalın bir `Host` başlığıyla, `"mcp.example.com:*"` ise açıkça belirtilmiş herhangi bir portla eşleşir. İkisini de listeleyin.
+* Bir `allowed_hosts` girdisi, büyük/küçük harf farkı dışında birebir eşleşmek zorundadır. `"mcp.example.com"` yalın bir `Host` başlığıyla, `"mcp.example.com:*"` ise açıkça belirtilmiş herhangi bir portla eşleşir. İkisini de listeleyin.
 * Gövdesi `Invalid Origin header` olan bir `403`, `Origin` başlığı üzerindeki kardeş denetimdir. Yalnızca tarayıcılar için tetiklenir (başka hiçbir şey `Origin` göndermez) ve onun izin listesi de `allowed_origins=` parametresidir.
 
 Denetimi kapatmanın dürüst yapılandırma olduğu durumlar dahil, konunun tamamı **[Dağıtım ve ölçekleme](run/deploy.md)** sayfasında.
@@ -264,7 +307,7 @@ Bunun sayfası, tek uygulamada birden fazla sunucu ve FastAPI dahil, **[Mevcut b
 * `StreamableHTTPSessionManager .run() can only be called once per instance. Create a new instance if you need to run again.` Yönetici tek kullanımlıktır; aynı uygulamanın lifespan'ine iki kez girmek buna çarpar.
 * `mcp.session_manager` yalnızca `streamable_http_app()` çağrıldıktan **sonra** var olur; bu yüzden önce rotaları kurun ve yöneticiye yalnızca lifespan'in içinde dokunun.
 
-## `MCPError: Session not found` {#mcperror-session-not-found}
+## `SessionNotFoundError: Session not found` {#sessionnotfounderror-session-not-found}
 
 Sunucu, istemcinizin gönderdiği `Mcp-Session-Id`'yi tanımıyor. Ya sunucu **yeniden başladı** (ya da farklı bir örneğe yönlendirildiniz) ya da `session_idle_timeout` süresi boyunca (varsayılan olarak 30 dakika) hiçbir şey işlemde olmadığı için oturumun **süresi doldu**. [Oturum ömrü ve sınırları](run/legacy-clients.md#session-lifetime-and-limits) bölümüne bakın. Oturumlar o tek sürecin belleğinde yaşar.
 
@@ -274,11 +317,21 @@ Bulunacak bir sunucu hatası yok. HTTP yanıtı, gövdesi JSON-RPC *olan* bir `4
 {"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Session not found"}}
 ```
 
-Çözüm yeniden bağlanmaktır: `async with Client(...)` bloğundan çıkın ve yeni bir oturum üzerinde anlaşan yeni bir bloğa girin. Uzun ömürlü bir istemci için bu, çağrılarınızın etrafında `MCPError`'ı yakalamak ve ölü bir oturumun içinde yeniden denemek yerine bu mesajda yeniden bağlanmak demektir.
+Çözüm yeniden bağlanmaktır: `async with Client(...)` bloğundan çıkın ve yeni bir oturum üzerinde anlaşan yeni bir bloğa girin. Uzun ömürlü bir istemci için bu, çağrılarınızın etrafında `SessionNotFoundError`'ı (`mcp` paketinden içe aktarılır) yakalamak ve ölü bir oturumun içinde yeniden denemek yerine yeniden bağlanmak demektir.
+
+Mesaj, sunucunun `404` yanıtının gövdesine bağlıdır; bu yüzden `SessionNotFoundError: Session terminated` hatasını da görebilirsiniz.
 
 Bu, yeniden başlatma *olmadan* ve istemci o kadar uzun süre sessiz kalmadan oluyorsa, yapışkan oturumlar olmadan birden fazla worker çalıştırıyorsunuz demektir: her worker kendi oturum tablosunu tutar, bu yüzden yanlış olana yönlendirilen bir istek buraya düşer. Bu konu ve iki çözümü (yapışkan yönlendirme veya `stateless_http=True`) **[Dağıtım ve ölçekleme](run/deploy.md)** ile **[Eski nesil istemcilere hizmet verme](run/legacy-clients.md)** sayfalarında.
 
 Sunucu operatörü için eşleşen log satırı `Rejected request with unknown or expired session ID: <id>`'dir. `INFO` düzeyinde log'a yazılır; bu yüzden olağan `WARNING` eşiğinde görünmez. Bir dağıtımın hemen ardından bunu öbekler halinde görmek normaldir; bağlı her istemci yeniden bağlanıyordur. Oturumun süresi dolduğunda ise bu satırdan önce, yine `INFO` düzeyinde, `Session <id> idle timeout` gelir.
+
+## `MCPError: Received request before initialization was complete` {#mcperror-received-request-before-initialization-was-complete}
+
+İstemci, `initialize` el sıkışmasından önce bir istek gönderdi.
+
+`ClientSession`'ı doğrudan kullanıyorsanız önce `await session.initialize()` çağrısını yapın. Ya da bağlantıyı sizin yerinize kuran `Client`'ı kullanın.
+
+Hata, sunucu **yeniden başladıktan** sonra ortaya çıktıysa büyük olasılıkla bir SSE istemcisi, el sıkışmayı tekrarlamadan akışını yeniden açmıştır. Her SSE akışı yeni bir oturumdur; bu yüzden istemcinin bağlantısını kesip yeniden kurun.
 
 ## `MCPError: Method not found` {#mcperror-method-not-found}
 
@@ -306,7 +359,7 @@ Bunu Weather sunucusunun yerine sunun ve `book_table`'ı hiçbir `elicitation_ca
 }
 ```
 
-`Client(...)`'a `elicitation_callback=` geçirin. Callback'i kaydetmek yetenek bildiriminin *ta kendisidir*; ikinci bir anahtar yoktur:
+`Client(...)`'a `elicitation_callback=` geçirin. Callback'i kaydetmek yetenek bildiriminin *ta kendisidir* ve `elicitation_capabilities=` ile yalnızca URL modunu bildirmediğiniz sürece form modunu da kapsar:
 
 ```python
 async def main() -> None:
@@ -330,6 +383,12 @@ async def main() -> None:
 `Client did not declare the form elicitation capability ...` ile aynı boşluk; bu kez baştan denetim yapmayan yolların ifadesiyle: sunucunun bir elicitation'ın yanıtlanmasına ihtiyacı vardı ve bağlı istemci hiçbir `elicitation_callback` kaydetmemişti.
 
 Bunu eski nesil bir bağlantıda `ctx.elicit()`'ten görürsünüz; herhangi bir bağlantıda ise onu yanıtlayacak callback'i olmayan bir istemciye ulaşan, döndürülmüş bir çok turlu (multi-round-trip) sorudan (**[Çok turlu istekler](handlers/multi-round-trip.md)**). Çözüm aynıdır: `Client(...)`'a `elicitation_callback=` geçirin. "Kullanıcıya sorulmadı" durumunun, aracınıza `decline` olarak ulaşan bir hâli yoktur; soru sorulamayan bir istemci başarısız bir çağrı demektir, araçlarınızı buna göre tasarlayın.
+
+## `MCPError: Elicitation mode 'url' not supported` {#mcperror-elicitation-mode-url-not-supported}
+
+Sunucu, istemcinin `elicitation_capabilities=` içinde bildirmediği bir modda elicitation isteği gönderdi. Form modu için mesaj `MCPError: Elicitation mode 'form' not supported` olur.
+
+Callback'iniz iki modu da işleyebiliyorsa bu argümanı kaldırın. Argümanın neyi bildirdiğini **[İstemci callback'leri](client/callbacks.md#declare-only-one-elicitation-mode)** sayfası gösterir.
 
 ## `MCPError: Cannot send 'elicitation/create': this transport context has no back-channel for server-initiated requests.` {#mcperror-cannot-send-elicitationcreate-this-transport-context-has-no-back-channel-for-server-initiated-requests}
 
@@ -434,9 +493,10 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 * `ExceptionGroup: unhandled errors in a TaskGroup` hiçbir zaman asıl hata değildir. **Son satırı** okuyun; `MCPError`'ı `async with Client(...)` bloğunun *içinde* yakalamak sarmalamayı tamamen atlar.
 * `call_tool` başarısız olan bir araç için istisna fırlatmaz. `Error executing tool ...` ve `Unknown tool: ...` birer sonuçtur: `result.is_error`'ı kontrol edin. Araç adından sonra mesaj yoksa araç çökmüş demektir ve traceback sunucu log'undadır.
 * `Client must be used within an async context manager` -> `async with` kullanın. `Use @tool() instead of @tool` -> parantezleri ekleyin.
+* `Attempted to exit cancel scope in a different task` -> her `Client`'ı, onu açan görevde ve ters sırayla kapatın.
 * `has an invalid x-mcp-header annotation` -> yalnızca `str`, `int` ve `bool` argümanlar işaretlenebilir.
 * Sunucu log'undaki `Tool already exists:`, aynı adlı iki aracın teke indiğinin tek işaretidir.
-* Tek 421, üç yazım: `Server returned an error response` (python `Client`), `421 Misdirected Request` / `Invalid Host header` (geri kalan her şey), `Invalid Host header: <host>` (sunucu log'u). Çözüm: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.
+* Tek 421, üç yazım: `Server returned an error response` (python `Client`), `421 Misdirected Request` / `Invalid Host header` (geri kalan her şey), `Invalid Host header: '<host>'` (sunucu log'u). Çözüm: `transport_security=TransportSecuritySettings(allowed_hosts=[...])`.
 * `Task group is not initialized` -> ana uygulamanın lifespan'i `mcp.session_manager.run()`'a hiç girmemiş, bağlanmış bir uygulama.
 * `Session not found` -> sunucu yeniden başladı ya da oturumun süresi doldu (`session_idle_timeout`); yeniden bağlanın.
 * `Cannot send 'elicitation/create': ... no back-channel ...` -> `ctx.elicit()` sunucudan istemciye bir kanala ihtiyaç duyar: bir `2026-07-28` bağlantısında hiç yoktur, `stateless_http=True` eski nesil olanı, `json_response=True` ise istek kapsamlı olanı ortadan kaldırır. Bir çözümleyici kullanın (eski nesil bir istemci için ayrıca kanalı koruyan bir sunucu gerekir). Komşusu `Method not found`, karşı tarafın protokol sürümünde olmayan bir yöntem için yapılmış bir istektir.

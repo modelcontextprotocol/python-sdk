@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [ebef1e7a0df854f4, 7e16449f66e7dfd6, eeb0682f7d2a1079, 5713f0196a34e6e7, 0e844597859e4248, 3a97d9195ddcc92e, 1da08c483e59c141, 84702cc6e0a1fd42, 8dee7a31c86ffc5c, 83a5bce168ef23d7]
+  sections: [ebef1e7a0df854f4, b1aa415b6f2db4b9, f8038e1a3b88c92a, c997859861234b17, 0e844597859e4248, 3a97d9195ddcc92e, 1da08c483e59c141, 84702cc6e0a1fd42, 7f12d8f0741608dd, e93eb763aa5b74ef, 8dee7a31c86ffc5c, fbe03c12d8dab140]
   tool: 1
 ---
 # İstemci {#the-client}
@@ -35,21 +35,21 @@ Bu, sunucuyu `http://localhost:8000/mcp` adresinde sunar. İstemci ayrı bir pro
 
 `Client` tek bir konumsal argüman alır ve aktarımı onun türünden çözümler:
 
-* Bir URL dizesi (`Client("http://localhost:8000/mcp")`): Streamable HTTP, dağıtımda kullandığınız aktarım.
+* Bir URL dizesi (`Client("http://localhost:8000/mcp")`): Streamable HTTP, dağıtımda kullandığınız aktarım. Sunucu token gerektiriyorsa `auth=` ekleyin (**[OAuth](oauth.md)** sayfasına bakın).
 * Bir `StdioServerParameters`: yerel bir **alt süreç** olarak başlatılacak komut; onunla stdin ve stdout'u üzerinden konuşulur.
 * Bir **aktarım**: `async with ... as (read, write)` ile kullanabileceğiniz herhangi bir şey; örneğin kendi HTTP istemcinizi saran `streamable_http_client(url, http_client=...)`.
 * Bir `MCPServer` (veya düşük seviyeli `Server`) örneği: **süreç içinde** bağlanır; alt süreç yok, port yok. Bu seçenek testler içindir ve **[Test etme](../get-started/testing.md)** sayfası onun üzerine kurulur.
 
-Bu sayfadaki geri kalan her şey dördünde de aynıdır. Başlıklar, alt süreçler, zaman aşımları ve `Transport` protokolünün kendi sayfası var: **[İstemci aktarımları](transports.md)**.
+Bu sayfadaki geri kalan her şey dördünde de aynıdır. Başlıklar, alt süreçler, HTTP zaman aşımları ve `Transport` protokolünün kendi sayfası var: **[İstemci aktarımları](transports.md)**.
 
 ### Bağlı bir istemcide bulunanlar {#whats-on-a-connected-client}
 
 Bloğa girdiğiniz anda doldurulan dört salt okunur özellik:
 
 * `client.server_info`: sunucunun kimliği; kimlik bildirmeyen 2026 neslinden bir sunucu için `None` (python-sdk sunucuları varsayılan olarak bildirir). Burada `server_info.name` `"Bookshop"`, `server_info.version` ise sunucu ne bildiriyorsa odur.
-* `client.server_capabilities`: sunucunun neler yapabildiği (`tools`, `resources`, `prompts`, `completions`, ...). Sunucuda olmayan bir yetenek `None` olur.
+* `client.server_capabilities`: sunucunun neler yapabildiği (`tools`, `resources`, `prompts`, `completions`, ...). Sunucuda olmayan bir yetenek `None` olur. `ServerCapabilities` sınıfında alanı olmayan yetenekler (örneğin MCP Events'ten gelen `events`) `client.server_capabilities.model_extra` içindedir.
 * `client.protocol_version`: iki tarafın üzerinde anlaştığı protokol sürümü. Burada `"2026-07-28"`.
-* `client.instructions`: sunucunun `instructions=` dizesi; sunucu bir tane ayarlamadıysa `None`.
+* `client.instructions`: sunucunun `instructions=` dizesi; sunucu bir tane ayarlamadıysa `None` (**[Sunucu talimatları](../servers/tools.md#server-instructions)** bölümüne bakın).
 
 Hiç protokol sürümü seçmediniz. Varsayılan olarak `Client` sunucuyu yoklar ve eski sunucularda klasik el sıkışmaya geri döner; böylece tek bir istemci her nesilden sunucuyla çalışır. Bunu denetlemeniz gerektiğinde ayrıntıların tamamı **[Protokol sürümleri](../protocol-versions.md)** sayfasında.
 
@@ -77,11 +77,10 @@ tool.description   # 'Search the catalog by title or author.'
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -105,7 +104,7 @@ Bu şema, bir arayüzün argüman formu oluşturması için gereken her şeydir;
 Sunucunun `lookup_book` aracı bir Pydantic `Book` döndürür. İstemcinin gördüğü şudur:
 
 ```python
-result.content             # [TextContent(type='text', text='{\n  "title": "Dune",\n  "author": "Frank Herbert",\n  "year": 1965\n}')]
+result.content             # [TextContent(type='text', text='{"title":"Dune","author":"Frank Herbert","year":1965}')]
 result.structured_content  # {'title': 'Dune', 'author': 'Frank Herbert', 'year': 1965}
 result.is_error            # False
 ```
@@ -123,6 +122,10 @@ Tek dönüş değeri, okunacak üç şey. Her birinin tüketicisi farklı.
 `structured_content`, aracın JSON olarak dönüş değeridir ve aracın bildirdiği `output_schema` ile eşleşir. Dize ayrıştırma yok, tahmin yürütme yok.
 
 İkisi de varsa aynı şeyi bilerek iki kez söylerler: `content` model için, `structured_content` kod içindir. Yapılandırılmış yarının nereden geldiği ve nasıl denetleneceği **[Yapılandırılmış çıktı](../servers/structured-output.md)** sayfasında.
+
+`call_tool`, `structured_content`'i `output_schema`'ya göre denetler ve eşleşmezse `RuntimeError` fırlatır. Aracı henüz listelemediyseniz şemayı almak için bir `tools/list` isteği gönderir.
+
+Denetimi ve bu isteği atlamak için `Client(url, validate_tool_results=False)` kullanın. Bu, sunucunun şeması güncel olmadığında veya sonuçları yalnızca başka bir yere ilettiğinizde işe yarar.
 
 ### `is_error`: aracın başarısız olup olmadığı {#is_error-whether-the-tool-failed}
 
@@ -146,8 +149,8 @@ Tek dönüş değeri, okunacak üç şey. Her birinin tüketicisi farklı.
 !!! warning
     `is_error=True`, kendi `raise`'inizden fazlasını kapsar. Sunucuda hiç olmayan bir araç isteyin
     (`call_tool("does_not_exist", {})`); hiçbir şey fırlatılmaz. Aynı şekil geri gelir:
-    `content`'te `Unknown tool: does_not_exist` ile birlikte `is_error=True`. Bir `Client` yöntemi
-    yalnızca sunucu sonuç yerine bir JSON-RPC **hatası** ile yanıt verdiğinde `MCPError` fırlatır;
+    `content`'te `Unknown tool: does_not_exist` ile birlikte `is_error=True`. Bir `Client` yöntemi,
+    sunucu sonuç yerine bir JSON-RPC **hatası** ile yanıt verdiğinde `MCPError` fırlatır;
     sunucunun hangisini ne zaman ürettiği **[Hataları ele alma](../servers/handling-errors.md)** sayfasında.
 
 ## Kaynaklar {#resources}
@@ -212,6 +215,61 @@ Her `list_*` yöntemi bir `cursor=` anahtar sözcüğü alır ve her sonuç bir 
 
 `list_all_tools` her sunucuya karşı doğrudur. `MCPServer` her şeyi tek sayfada döndürür; bu yüzden `next_cursor` `None` olur ve döngü bir kez çalışır. Çoğu kodun bunu hiç yazmamasının nedeni budur. Gerçekten sayfalayan sunucular ve imleçlerin uyduğu kurallar **[Sayfalama](../advanced/pagination.md)** sayfasında.
 
+## Zaman aşımları {#timeouts}
+
+Varsayılan olarak bir çağrının **süre sınırı yoktur**. Araç takılırsa `call_tool` beklemeye devam eder.
+
+`read_timeout_seconds` ile bir sınır belirleyin:
+
+```python title="client.py" hl_lines="8 10 15"
+--8<-- "docs_src/client/tutorial008.py"
+```
+
+* `Client`'a verildiğinde, her isteğin yanıtını ne kadar bekleyeceğini belirler. Burada `30` saniye.
+* `call_tool`'a verildiğinde, tek bir çağrı için bu sınırın yerini alır. Aramaya `120` saniye tanınır.
+* Süre dolduğunda çağrı, `Request 'tools/call' timed out` gibi bir mesajla `RequestTimeoutError` fırlatır. İstemci hâlâ kullanılabilir.
+
+İlerleme bildirimleri zaman aşımını sıfırlamaz; bu yüzden süreyi çağrının tamamına yetecek kadar uzun tutun.
+
+Zaman aşımında istemci isteği de iptal eder, ancak araç yine de işini bitirebilir. Bu yüzden değişiklik yapan bir aracı yeniden denerken dikkatli olun. Sunucuda neler olduğunu **[İptal](../handlers/cancellation.md)** sayfası açıklar.
+
+!!! info
+    HTTP istemcisinin kendi okuma zaman aşımı vardır; URL geçirdiğinizde bu süre 300 saniyedir. Sunucu,
+    keep-alive mesajları dahil, her veri gönderdiğinde süre sıfırlanır. Sunucu hiçbir şey göndermeden daha uzun süre kalabiliyorsa
+    **[kendi `httpx2.AsyncClient`'ınızda](transports.md#bring-your-own-httpx2asyncclient)** `timeout=` değerini de artırın.
+
+## Zaman aşımı, bağlantı ve oturum hataları {#timeout-connection-and-session-errors}
+
+`RequestTimeoutError`, isteğe ne olduğunu söyleyen üç istisnadan biridir; üçü de `mcp` paketinden içe aktarılır:
+
+* `RequestTimeoutError`: `read_timeout_seconds` süresi doldu. İstemciyi kullanmaya devam edebilirsiniz.
+* `ConnectionClosedError`: yanıt gelmeden önce stdio sunucusu kapandı veya açık bir SSE akışı sona erdi. İsterseniz diğer [ağ hatalarında](#network-errors) da bu istisnayı almayı seçebilirsiniz.
+* `SessionNotFoundError`: oturumunuz artık sunucuda yok (oturum yalnızca 2025 neslinden HTTP bağlantılarında vardır); nedeni genellikle sunucunun yeniden başlaması veya oturumun süresinin dolmasıdır. `async with` bloğundan çıkın ve yeni bir `Client` ile bağlanın.
+
+Üçü de `MCPError`'ın alt sınıfıdır; bu yüzden önce bunları yakalayın.
+
+`error.code` değerine değil, istisnanın **sınıfına** bakın. Sunucu aynı kodları kendi hataları için de kullanabilir; bu hatalar düz bir `MCPError` olarak gelir.
+
+!!! warning
+    Yanıt almamış olsanız bile araç çalışmış olabilir. Yalnızca tekrarlanması güvenli olan çağrıları yeniden deneyin.
+
+### Ağ hataları {#network-errors}
+
+Streamable HTTP'de, sunucu yanıtını akış olarak göndermeye başlamadıysa, kopan veya reddedilen bir bağlantı **istemcinin tamamını** kapatır. `httpx2` kütüphanesinin kendi hatası, `async with` bloğundan bir `ExceptionGroup` içinde çıkar; bu yüzden hatayı bloğun dışında `except* httpx2.TransportError` ile yakalayın.
+
+Bir ağ hatasında yalnızca etkilenen çağrının başarısız olması için `keep_open_on_network_error=True` geçirin:
+
+```python title="client.py" hl_lines="10 15"
+--8<-- "docs_src/client/tutorial009.py"
+```
+
+* Çağrı `ConnectionClosedError` fırlatır; bu istisnanın `__cause__` değeri `httpx2` hatasıdır.
+* İstemci açık kalır. Diğer çağrılar devam eder, yeni çağrılar da yapabilirsiniz.
+* Hiçbir şey yeniden denenmez. İstemci bir [callback](callbacks.md) sonucunu gönderemezse sunucu bu sonucu beklemeye devam eder; bu yüzden bir [zaman aşımı](#timeouts) da belirleyin.
+* Bağlantı kurulamazsa istisna yine `async with` ifadesinden fırlatılır. Bunu `except* ConnectionClosedError` ile yakalayın.
+
+[Aktarımı kendiniz oluşturuyorsanız](transports.md#bring-your-own-httpx2asyncclient) anahtar sözcüğü bunun yerine `streamable_http_client`'a geçirin.
+
 ## Testlerde {#in-tests}
 
 Bu sayfadaki her `client.py`, `server.py` dosyasına HTTP üzerinden ulaştı. Bir testte ağı atlar ve `Client`'a sunucu nesnesinin kendisini verirsiniz: `from server import mcp`, ardından `Client(mcp)`. Süreç yok, port yok; yukarıdaki her yöntem aynı şekilde çalışır.
@@ -227,5 +285,8 @@ Bunun için yapılmış tek bir kurucu bayrağı var: `Client(mcp, raise_excepti
 * `content` blok türlerinin bir birleşimidir; okumadan önce `isinstance` ile daraltın.
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt` ve `complete` fiilleri tamamlar.
 * Her `list_*` `cursor=` alır; `next_cursor` `None` olana kadar döngüye devam edin.
+* `Client`'ta veya tek bir `call_tool` çağrısında `read_timeout_seconds` ayarlamadığınız sürece çağrının süre sınırı yoktur.
+* `RequestTimeoutError`, `ConnectionClosedError` ve `SessionNotFoundError`, `MCPError`'ın alt sınıflarıdır; bu yüzden bunları `MCPError`'dan önce yakalayın.
+* `keep_open_on_network_error=True` ile bir ağ hatası, istemciyi kapatmak yerine tek bir çağrının başarısız olmasına yol açar.
 
 Bir sunucunun *istemciden* isteyebilecekleri ve bunları nasıl yanıtlayacağınız **[İstemci callback'leri](callbacks.md)** sayfasında.

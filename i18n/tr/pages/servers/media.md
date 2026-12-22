@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # Medya {#media}
@@ -78,13 +78,15 @@ Her iki yardımcı da `path=` yerine `data=` (ham baytlar) kabul eder. Bu, hiçb
 * `Image`: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`.
 * `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`.
 
-Tanımadığı bir uzantı `application/octet-stream`'e geri düşer.
+Tanınmayan bir uzantı için `application/octet-stream` kullanılır.
+
+`format=` aynı uzantıları noktasız olarak kabul eder: `format="jpg"` için tür `image/jpeg`, `format="mp3"` için ise `audio/mpeg` olur. Tanınmayan bir biçim, `image/<format>` veya `audio/<format>` türüne dönüşür.
 
 !!! check
     `data=` ile bir dosya adı yoktur, dolayısıyla tahmin yapılacak bir şey de yoktur. `format=`
-    argümanını unutursanız SDK bir varsayılana geri düşer: görseller için `image/png`, ses için `audio/wav`.
+    argümanını unutursanız SDK varsayılan değeri kullanır: görseller için `image/png`, ses için `audio/wav`.
     MP3 baytlarından bu şekilde bir `Audio` oluşturursanız istemciye `mime_type="audio/wav"`
-    söylenir ve o da sadakatle çözmeyi başaramaz. `data=` geçirdiğinizde `format=` da geçirin.
+    bildirilir; istemci de buna güvenir ve sesi çözemez. `data=` geçirdiğinizde `format=` da geçirin.
 
 ## Bir kaynağı gömme {#embedding-a-resource}
 

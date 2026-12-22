@@ -24,7 +24,7 @@ from mcp.server.runner import serve_connection, serve_loop
 from mcp.server.streamable_http import MCP_SESSION_ID_HEADER, EventStore, StreamableHTTPServerTransport
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE as DEFAULT_MAX_REQUEST_BODY_SIZE
 from mcp.server.transport_security import RequestBodyLimitMiddleware as RequestBodyLimitMiddleware
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
 from mcp.shared._compat import resync_tracer
 from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
@@ -65,7 +65,7 @@ class StreamableHTTPSessionManager:
             resumable.
         json_response: Whether to use JSON responses instead of SSE streams
         stateless: If True, creates a completely fresh transport for each request with no session tracking or
-            state persistence between requests.
+            state persistence between requests. Only POST is served; other methods receive a 405 response.
         security_settings: Optional transport security settings.
         retry_interval: Retry interval in milliseconds to suggest to clients in SSE retry field. Used for SSE
             polling behavior.
@@ -81,6 +81,9 @@ class StreamableHTTPSessionManager:
             request that would open another one receives a 503 response; existing sessions are unaffected and
             room frees up as they end or expire. Defaults to 10 000; None removes the limit. Unused in stateless
             mode.
+        json_cancel_on_disconnect: With `json_response`, whether to cancel a 2026-07-28 request when its client
+            disconnects. Defaults to False, so the handler runs to the end. Without `json_response`, such a
+            request is always cancelled. Unused on legacy connections.
     """
 
     def __init__(
@@ -94,6 +97,8 @@ class StreamableHTTPSessionManager:
         session_idle_timeout: float | None = DEFAULT_SESSION_IDLE_TIMEOUT,
         max_request_body_size: int = DEFAULT_MAX_REQUEST_BODY_SIZE,
         max_sessions: int | None = DEFAULT_MAX_SESSIONS,
+        *,
+        json_cancel_on_disconnect: bool = False,
     ):
         if session_idle_timeout is not None and not (math.isfinite(session_idle_timeout) and session_idle_timeout > 0):
             raise ValueError("session_idle_timeout must be a positive, finite number of seconds")
@@ -105,6 +110,7 @@ class StreamableHTTPSessionManager:
         self.app = app
         self.event_store = event_store
         self.json_response = json_response
+        self.json_cancel_on_disconnect = json_cancel_on_disconnect
         self.stateless = stateless
         self.security_settings = security_settings
         self.retry_interval = retry_interval
@@ -193,7 +199,14 @@ class StreamableHTTPSessionManager:
         pv = next((v.decode("latin-1") for k, v in scope["headers"] if k == header), None)
         if pv is not None and pv not in HANDSHAKE_PROTOCOL_VERSIONS:
             await handle_modern_request(
-                self.app, self.security_settings, self.json_response, self._lifespan_state, scope, receive, send
+                self.app,
+                self.security_settings,
+                self.json_response,
+                self._lifespan_state,
+                scope,
+                receive,
+                send,
+                json_cancel_on_disconnect=self.json_cancel_on_disconnect,
             )
             return
 
@@ -207,6 +220,15 @@ class StreamableHTTPSessionManager:
         self, protocol_version_hint: str | None, scope: Scope, receive: Receive, send: Send
     ) -> None:
         """Process request in stateless mode - creating a new transport for each request."""
+        if scope["method"] != "POST":
+            # Without a session there is nothing to send on a GET stream and nothing to DELETE.
+            response = await TransportSecurityMiddleware(self.security_settings).validate_request(Request(scope))
+            if response is None:
+                response = _error_response("Method Not Allowed", 405)
+                response.headers["Allow"] = "POST"
+            await response(scope, receive, send)
+            return
+
         logger.debug("Stateless mode: Creating new transport for this request")
         # No session ID needed in stateless mode
         http_transport = StreamableHTTPServerTransport(
@@ -302,7 +324,7 @@ class StreamableHTTPSessionManager:
             # Unknown or expired session ID - return 404 per MCP spec
             # TODO(L62): Align error code once spec clarifies
             # See: https://github.com/modelcontextprotocol/python-sdk/issues/1821
-            logger.info(f"Rejected request with unknown or expired session ID: {request_mcp_session_id[:64]}")
+            logger.info("Rejected request with unknown or expired session ID: %r", request_mcp_session_id[:64])
             await _error_response("Session not found", 404)(scope, receive, send)
 
     def _admit_session(self, requestor: AuthorizationContext | None) -> StreamableHTTPServerTransport | None:

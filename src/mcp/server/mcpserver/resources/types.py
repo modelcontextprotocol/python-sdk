@@ -59,7 +59,7 @@ class BinaryResource(Resource):
 
     async def read(self) -> bytes:
         """Read the binary content."""
-        return self.data  # pragma: no cover
+        return self.data
 
 
 class FunctionResource(Resource):
@@ -100,7 +100,7 @@ class FunctionResource(Resource):
         elif isinstance(result, str):
             return result
         else:
-            return pydantic_core.to_json(result, fallback=str, indent=2).decode()
+            return pydantic_core.to_json(result, fallback=str).decode()
 
     @classmethod
     def from_function(
@@ -183,17 +183,28 @@ class FileResource(Resource):
 
 
 class HttpResource(Resource):
-    """A resource that reads from an HTTP endpoint."""
+    """A resource that reads from an HTTP endpoint.
+
+    The response is served as text when `mime_type` is textual (`text/*`, JSON,
+    XML, or anything with a `charset`). For any other `mime_type`, a response
+    that does not decode as text is served as a base64 blob.
+    """
 
     url: str = Field(description="URL to fetch content from")
     mime_type: str = Field(default="application/json", description="MIME type of the resource content")
 
     async def read(self) -> str | bytes:
         """Read the HTTP content."""
-        async with httpx2.AsyncClient() as client:  # pragma: no cover
+        async with httpx2.AsyncClient() as client:
             response = await client.get(self.url)
             response.raise_for_status()
-            return response.text
+            if _default_file_encoding(self.mime_type) is not None:
+                return response.text
+            # The remaining types include text formats such as YAML, so try decoding the body.
+            try:
+                return response.content.decode(response.encoding or "utf-8")
+            except UnicodeDecodeError:
+                return response.content
 
 
 class DirectoryResource(Resource):
@@ -227,4 +238,4 @@ class DirectoryResource(Resource):
         """Read the directory listing."""
         files = await anyio.to_thread.run_sync(self.list_files)
         file_list = [str(f.relative_to(self.path)) for f in files if f.is_file()]
-        return json.dumps({"files": file_list}, indent=2)
+        return json.dumps({"files": file_list}, separators=(",", ":"))

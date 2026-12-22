@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d62c13457fc4a534, 80e73abaca6e0652, 128a492d18295f64, 14ad3bc7904036bb, 54a6697833fcc1d9, fe1626fdd5aad1da, 811d083c1da8bcf6]
+  sections: [af8b459d2fd1f994, 80e73abaca6e0652, a5315d109c7b363d, e8c66530f48f7b22, 54a6697833fcc1d9, 6788d41d9204b7ed, 7f1509248a4837f4, 6d72268df19466e0]
   tool: 1
 ---
 # Authorization {#authorization}
@@ -9,7 +9,7 @@ Streamable HTTP पर आपका MCP server साधारण web service �
 
 OAuth की भाषा में, आपका server **resource server** है। यह न किसी को sign in कराता है, न कभी कोई token जारी करता है। यह बस एक काम करता है: हर request पर `Authorization` header देखता है और तय करता है कि उसमें रखा token सही है या नहीं।
 
-यह page server side के बारे में है। जो client आपके authorization server को खोजता है और token लाता है, उसकी जानकारी **[OAuth clients](../client/oauth-clients.md)** में है।
+यह page server side के बारे में है। जो client आपके authorization server को खोजता है और token लाता है, उसकी जानकारी **[OAuth](../client/oauth.md)** में है।
 
 ## तीन पक्ष {#the-three-parties}
 
@@ -34,7 +34,7 @@ valid token कैसा दिखता है, इस बारे में S
 `AuthSettings` आपके resource server का सार्वजनिक चेहरा है:
 
 * `issuer_url`: वह authorization server जो आपके tokens जारी करता है।
-* `resource_server_url`: इस MCP endpoint का public URL। यह बताता है कि token **किस** resource के लिए है, और discovery document भी यहीं रहता है।
+* `resource_server_url`: इस MCP endpoint का public URL। यह बताता है कि token **किस** resource के लिए है, और SDK इसी से [Protected Resource Metadata](#discovery) का URL बनाता है।
 * `required_scopes`: हर token में ये सभी होने ही चाहिए।
 * `validate_token_resource`: हर उस token को मना कर देता है जिसका `AccessToken.resource` `resource_server_url` नहीं है। `resource_server_url` set हो और इसे unset छोड़ दें तो warning (`MCPDeprecationWarning`) आती है और यह `False` की तरह बर्ताव करता है; 3.0 में resource servers के लिए default `True` हो जाएगा।
   * इसे तब चालू करें जब आपका authorization server tokens को उस `resource` से बाँधता हो जो client ने माँगा था, और जिसे MCP clients हमेशा भेजते हैं। `resource_server_url` ठीक वही URL रखें जिससे clients जुड़ते हैं।
@@ -72,18 +72,20 @@ authorization HTTP headers में रहता है, इसलिए यह
 जिस client ने आपके server के बारे में कभी सुना भी नहीं, वह इसी document के सहारे अंदर का रास्ता ढूँढता है: वह `authorization_servers` पढ़ता है और token के लिए वहाँ जाता है। इसमें से कुछ भी आपने नहीं लिखा।
 
 !!! check
-    `/mcp` को बिना token के call करें (या ऐसे token के साथ जिसके लिए आपके verifier ने `None` लौटाया) और request
-    दरवाज़े पर ही रोक दी जाती है:
+    `/mcp` को बिना token के call करें तो server request को reject कर देता है:
 
     ```text
     HTTP/1.1 401 Unauthorized
-    WWW-Authenticate: Bearer error="invalid_token", error_description="Authentication required", resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
+    WWW-Authenticate: Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
 
     {"error": "invalid_token", "error_description": "Authentication required"}
     ```
 
     न कुछ parse हुआ, न कोई tool चला। और `WWW-Authenticate` में जो `resource_metadata` pointer है, वही
     discovery को automatic बनाता है: 401 -> metadata document -> authorization server -> token -> retry।
+
+    जिस token के लिए आपके verifier ने `None` लौटाया, उस पर भी यही 401 मिलता है, और साथ ही header में `error="invalid_token"`
+    भी होता है। जिस valid token में `notes:read` नहीं है, उस पर 403 मिलता है, और `scope="notes:read"` client को बताता है कि क्या माँगना है।
 
 !!! warning
     इनमें से कुछ भी `stdio` को सुरक्षित नहीं करता। pipe में कोई `Authorization` header नहीं होता, इसलिए वहाँ `token_verifier` से कभी
@@ -109,6 +111,27 @@ authorization HTTP headers में रहता है, इसलिए यह
 alice (scopes: notes:read)
 ```
 
+## Optional scopes {#optional-scopes}
+
+sign in करते समय client वही scopes माँगता है जो आपके Protected Resource Metadata में हैं। default रूप से ये आपके `required_scopes` होते हैं।
+
+किसी scope को हर request पर ज़रूरी बनाए बिना advertise करना हो, तो **`scopes_supported`** set करें:
+
+```python title="server.py" hl_lines="30-31 40-42"
+--8<-- "docs_src/authorization/tutorial003.py"
+```
+
+clients अब दोनों scopes माँगते हैं, और server सिर्फ़ `notes:read` वाला token अब भी स्वीकार करता है। SDK सिर्फ़ `required_scopes` जाँचता है, इसलिए `notes:write` की जाँच `add_note` खुद करता है।
+
+SDK `scopes_supported` को Protected Resource Metadata में रखता है, और `scope="notes:read notes:write"` के रूप में 401 या 403 के `WWW-Authenticate` header में भी।
+
+SDK आपकी list में `required_scopes` नहीं जोड़ता, इसलिए उसमें वे scopes शामिल करें जो client को माँगने ही होंगे, ताकि उसे ऐसा token मिले जिसे server स्वीकार करे। और list छोटी रखें: clients उसमें मौजूद **हर** scope माँगते हैं।
+
+!!! tip
+    एक ही scope का नाम दोनों lists में अलग-अलग हो सकता है। Microsoft Entra में client
+    `api://<app-id>/read` माँगता है और उसे `read` scope वाला token मिलता है। लंबा नाम
+    `scopes_supported` में रखें और छोटा `required_scopes` में।
+
 ## वह आधा हिस्सा जो SDK नहीं करता {#the-half-the-sdk-doesnt-do}
 
 SDK आपको resource-server वाला आधा हिस्सा देता है: verify करना, advertise करना, मना करना। यह आपको न login page देता है, न consent screen, न token।
@@ -118,7 +141,15 @@ SDK आपको resource-server वाला आधा हिस्सा द�
 !!! info
     constructor का एक दूसरा argument भी है, `auth_server_provider=`, जो आपके MCP server के अंदर पूरा authorization
     server embed कर देता है। यह उस AS/RS अलगाव से पहले का है जिसके इर्द-गिर्द MCP authorization spec
-    बना है। नए servers को इसकी ओर हाथ नहीं बढ़ाना चाहिए।
+    बना है। नए servers को इसका इस्तेमाल नहीं करना चाहिए।
+
+    उस embedded server पर जो client `token_endpoint_auth_method="none"` के साथ register करता है, वह
+    **public client** होता है और उसे कोई secret नहीं मिलता। जो client method नहीं बताता, उसे
+    `client_secret_post` मिलता है, और साथ में एक secret जिसे भेजना ज़रूरी है।
+
+    अगर आप पहले से `auth_server_provider=` इस्तेमाल कर रहे हैं और कोई नया scope advertise करते हैं, तो provider में store किए गए हर client के `scope`
+    field में वह scope जोड़ें, वरना उनके sign-in `invalid_scope` के साथ fail हो जाते हैं। अगर आपने
+    `ClientRegistrationOptions.valid_scopes` set किया है, तो उसे वहाँ भी जोड़ें, वरना registration fail हो जाता है।
 
 authorization server, user के consent screen पर click करने की जगह, किसी enterprise identity provider का signed assertion भी स्वीकार कर सकता है, और SDK उस आदान-प्रदान के दोनों पक्षों को support करता है। वह grant, और उसे पेश करने वाला client, **[Identity assertion](../client/identity-assertion.md)** में है।
 
@@ -131,4 +162,4 @@ authorization server, user के consent screen पर click करने क�
 * किसी भी handler में `get_access_token()` बताता है कि call कौन कर रहा है।
 * authorization HTTP का मामला है। `stdio` और in-memory test client इसे कभी नहीं देखते।
 
-client वाला आधा हिस्सा (आपके authorization server को खोजना और आपके लिए token लाना) **[OAuth clients](../client/oauth-clients.md)** में है। और जो client user से पहचान पूछने के बजाय खुद कोई पहचान **assert** करता है, वह **[Identity assertion](../client/identity-assertion.md)** में है।
+client वाला आधा हिस्सा (आपके authorization server को खोजना और आपके लिए token लाना) **[OAuth](../client/oauth.md)** में है। और जो client user से पहचान पूछने के बजाय खुद कोई पहचान **assert** करता है, वह **[Identity assertion](../client/identity-assertion.md)** में है।

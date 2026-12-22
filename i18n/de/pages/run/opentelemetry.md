@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -60,20 +60,20 @@ Wenn Client und Server beide das SDK einsetzen, entsteht diese Verbindung automa
 
 Trägt die eingehende Nachricht keinen Trace Context – zum Beispiel ein Request von einem Client, der nicht das SDK ist –, hängt sich der Server-Span einfach an den Span, der auf dem Server gerade aktuell ist, statt einen brandneuen, verwaisten Trace zu beginnen.
 
+Ein fehlgeschlagener Tool-Aufruf ist auf beiden Seiten sichtbar. Enthält das Ergebnis `is_error=True`, bekommen sowohl der Client-Span als auch der Server-Span einen Fehlerstatus, und `error.type` ist auf `"tool_error"` gesetzt.
+
 ## Abschalten {#turning-it-off}
 
 Das Tracing ist eine Middleware, die erste in der Liste deines Servers. Wenn du wirklich einen Server willst, der keine Spans ausgibt, nimm sie heraus:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    Dieser Import hat einen führenden Unterstrich, und das ist Absicht. Die Klasse ist vorläufig, so wie [`Server.middleware`](../advanced/middleware.md) vorläufig ist, deshalb solltest du damit rechnen, dass sich der Importpfad ändert. Du brauchst das fast nie: Ohne installierten Exporter sind die Spans kostenlos, die übliche Antwort ist also, sie eingeschaltet zu lassen und keinen Exporter zu installieren.
+    Diese Zeile entfernt die Middleware, die gerade an erster Stelle steht. Führe sie deshalb nur einmal aus, direkt nachdem du den Server erzeugt hast. Führst du sie erneut aus, entfernt sie stillschweigend die Middleware, die [`requestState` schützt](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    Die [Middleware-Liste](../advanced/middleware.md) ist vorläufig, deshalb solltest du damit rechnen, dass sie sich ändert. Du brauchst das fast nie: Ohne installierten Exporter sind die Spans kostenlos, die übliche Antwort ist also, sie eingeschaltet zu lassen und keinen Exporter zu installieren.
 
 ## Zusammenfassung {#recap}
 

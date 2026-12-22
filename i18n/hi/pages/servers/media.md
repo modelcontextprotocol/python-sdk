@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # Media {#media}
@@ -75,16 +75,18 @@ result.structured_content  # None
 
 `path=` के साथ कुछ declare करने की ज़रूरत नहीं: result बनते समय file पढ़ी जाती है, और MIME type का अंदाज़ा suffix से लगाया जाता है:
 
-* `Image`: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`.
-* `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`.
+* `Image`: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`
+* `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`
 
-जिस suffix को यह नहीं पहचानता, वह `application/octet-stream` पर लौट आता है।
+जिस suffix को यह नहीं पहचानता, उसके लिए `application/octet-stream` इस्तेमाल होता है।
+
+`format=` भी यही suffixes लेता है, बस dot के बिना: `format="jpg"` का मतलब `image/jpeg` है और `format="mp3"` का `audio/mpeg`। जिस format को यह नहीं पहचानता, वह `image/<format>` या `audio/<format>` बन जाता है।
 
 !!! check
     `data=` के साथ कोई filename नहीं होता, इसलिए अंदाज़ा लगाने के लिए कुछ नहीं है। `format=` भूल जाएँ तो
     SDK default पर आ जाता है: images के लिए `image/png`, audio के लिए `audio/wav`। इस तरह
     MP3 bytes से `Audio` बनाएँ तो client को `mime_type="audio/wav"` बताया जाता है, और फिर
-    वह ईमानदारी से उसे decode करने में नाकाम रहता है। जब `data=` दें, तो `format=` भी दें।
+    वह इसी को सही मानकर उसे decode करने में नाकाम रहता है। जब `data=` दें, तो `format=` भी दें।
 
 ## resource embed करना {#embedding-a-resource}
 

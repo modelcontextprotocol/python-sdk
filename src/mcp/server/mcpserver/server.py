@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-import base64
 import inspect
+import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import Any, Generic, Literal, TypeVar, cast, overload
+from functools import cached_property, partial
+from types import MappingProxyType
+from typing import Any, Generic, Literal, TypeGuard, TypeVar, overload
 
 import anyio
 import pydantic_core
 from mcp_types import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
-    METHOD_NOT_FOUND,
     MISSING_REQUIRED_CLIENT_CAPABILITY,
     Annotations,
-    BlobResourceContents,
     CallToolRequestParams,
     CallToolResult,
     ClientCapabilities,
@@ -36,7 +36,6 @@ from mcp_types import (
     ReadResourceRequestParams,
     ReadResourceResult,
     TextContent,
-    TextResourceContents,
     ToolAnnotations,
 )
 from mcp_types import Prompt as MCPPrompt
@@ -44,6 +43,7 @@ from mcp_types import PromptArgument as MCPPromptArgument
 from mcp_types import Resource as MCPResource
 from mcp_types import ResourceTemplate as MCPResourceTemplate
 from mcp_types import Tool as MCPTool
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from pydantic.networks import AnyUrl
 from starlette.applications import Starlette
@@ -54,31 +54,30 @@ from starlette.responses import Response
 from starlette.routing import Mount, Route
 from starlette.types import Receive, Scope, Send
 
+from mcp.server._extensions import register_extensions
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend, RequireAuthMiddleware
 from mcp.server.auth.provider import OAuthAuthorizationServerProvider, ProviderTokenVerifier, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.caching import CacheableMethod, CacheHint
 from mcp.server.context import HandlerResult, ServerMiddleware, ServerRequestContext
-from mcp.server.extension import (
-    Extension,
-    MethodBinding,
-    RequestHandler,
-    compose_tool_call_handler,
-    validate_extension_identifier,
-)
+from mcp.server.extension import Extension, RequestHandler, ResourceProvider, compose_tool_call_handler
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.lowlevel.server import LifespanResultT, Server
 from mcp.server.lowlevel.server import lifespan as default_lifespan
-from mcp.server.mcpserver.context import Context
-from mcp.server.mcpserver.exceptions import (
-    ResourceError,
-    ResourceNotFoundError,
-    ToolError,
-    UnexpectedResourceError,
-    UnexpectedToolError,
+from mcp.server.mcpserver._resources import (
+    ProvidedResources,
+    contents_to_result,
+    crash_as_resource_error,
+    describe_resource,
+    read_contents,
+    resource_error_as_response,
+    result_to_contents,
 )
+from mcp.server.mcpserver.context import Context
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.prompts import Prompt, PromptManager
+from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
 from mcp.server.mcpserver.resources import (
     DEFAULT_RESOURCE_SECURITY,
     FunctionResource,
@@ -100,12 +99,14 @@ from mcp.server.streamable_http_manager import (
 )
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, SubscriptionBus
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
-from mcp.shared.exceptions import MCPError
+from mcp.shared.exceptions import MCPDeprecationWarning, MCPError
 from mcp.shared.uri_template import UriTemplate
 
 logger = get_logger(__name__)
 
 _CallableT = TypeVar("_CallableT", bound=Callable[..., Any])
+
+_MAX_COMPLETION_VALUES = 100
 
 
 class Settings(BaseModel, Generic[LifespanResultT]):
@@ -114,6 +115,7 @@ class Settings(BaseModel, Generic[LifespanResultT]):
     # Server settings
     debug: bool
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+    """The level logging is configured at. With `MCPServer(log_level=None)` it reads `"INFO"` and is unused."""
 
     # resource settings
     warn_on_duplicate_resources: bool
@@ -125,7 +127,7 @@ class Settings(BaseModel, Generic[LifespanResultT]):
     warn_on_duplicate_prompts: bool
 
     dependencies: list[str]
-    """List of dependencies to install in the server environment. Used by the `mcp install` and `mcp dev` CLI."""
+    """Packages that `mcp dev` and `mcp install` add to the server's environment. Deprecated: will be removed in 3.0."""
 
     lifespan: Callable[[MCPServer[LifespanResultT]], AbstractAsyncContextManager[LifespanResultT]] | None
     """An async context manager that will be called when the server is started."""
@@ -154,7 +156,78 @@ def lifespan_wrapper(
     return wrap
 
 
+def _needs_result_wrapper(output_schema: dict[str, Any] | None, protocol_version: str) -> TypeGuard[dict[str, Any]]:
+    """Whether this connection must be sent a tool's output schema and structured content inside `result`.
+
+    Before 2026-07-28 structured output has to be an object, and a `RootModel` can be any JSON value.
+    """
+    return (
+        protocol_version not in MODERN_PROTOCOL_VERSIONS
+        and output_schema is not None
+        and output_schema.get("type") != "object"
+    )
+
+
+def _wrap_output_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    inner = dict(schema)
+    # These describe the whole document, and `#/$defs/...` references resolve from its root.
+    root = {key: inner.pop(key) for key in ("$schema", "$id", "$defs") if key in inner}
+    return {**root, "type": "object", "properties": {"result": inner}, "required": ["result"]}
+
+
+def _truncate_completion(completion: Completion) -> Completion:
+    """Fit a completion within the spec's limit on values per response."""
+    if len(completion.values) <= _MAX_COMPLETION_VALUES:
+        return completion
+    total = completion.total
+    # With `has_more` set the list was already partial, so its length isn't the total.
+    if total is None and not completion.has_more:
+        total = len(completion.values)
+    return Completion(values=completion.values[:_MAX_COMPLETION_VALUES], total=total, has_more=True)
+
+
 class MCPServer(Generic[LifespanResultT]):
+    """An MCP server whose tools, resources and prompts are Python functions.
+
+    Register functions with the `tool()`, `resource()` and `prompt()` decorators. Then call
+    `run()` to start the server, or `streamable_http_app()` to get an ASGI app.
+
+    Args:
+        name: The name that identifies the server to clients. Defaults to `"mcp-server"`.
+        title: A human-readable name for clients to display.
+        description: A human-readable description of the server.
+        instructions: Guidance for the model on how to use the server.
+        website_url: The URL of the server's website.
+        icons: Icons for clients to display.
+        version: Your server's version, which is sent to clients.
+        auth_server_provider: Runs an OAuth authorization server inside this server. Requires
+            `auth`. New servers should use `token_verifier` instead.
+        token_verifier: Verifies the access token of each MCP request over HTTP. Requires `auth`.
+        tools: Tools to register, in addition to the ones you add with `tool()`.
+        resources: Resources to register, in addition to the ones you add with `resource()`.
+        extensions: The extensions to enable.
+        debug: Whether the Starlette app runs in debug mode, which puts tracebacks in HTTP 500 responses.
+        log_level: The level to pass to `logging.basicConfig()` and uvicorn. With `None`, the server
+            doesn't configure logging.
+        warn_on_duplicate_resources: Whether to log a warning when a URI or URI template is registered twice.
+        warn_on_duplicate_tools: Whether to log a warning when a tool name is registered twice.
+        warn_on_duplicate_prompts: Whether to log a warning when a prompt name is registered twice.
+        dependencies: Deprecated. Pass packages to `mcp dev` or `mcp install` with `--with` instead.
+        lifespan: An `@asynccontextmanager` function for startup and shutdown code. Handlers get the
+            value it yields from `ctx.request_context.lifespan_context`.
+        auth: The authorization settings for the HTTP transports. Requires exactly one of
+            `token_verifier` and `auth_server_provider`.
+        resource_security: The default checks on resource template parameters, such as rejecting
+            path traversal.
+        request_state_security: How to protect the `requestState` of multi-round-trip requests. By
+            default each `MCPServer` instance generates its own key, so pass shared keys if you run several workers.
+        cache_hints: The default `ttlMs` and `cacheScope` of results, by method name.
+        subscriptions: The bus that delivers change notifications to `subscriptions/listen` streams.
+            Defaults to an in-memory bus. `False` turns off `subscriptions/listen`.
+        middleware: Middleware that runs for every incoming request and notification, outermost first.
+            Provisional: the middleware signature may change in a 2.x minor release.
+    """
+
     def __init__(
         self,
         name: str | None = None,
@@ -171,7 +244,7 @@ class MCPServer(Generic[LifespanResultT]):
         resources: list[Resource] | None = None,
         extensions: Sequence[Extension] | None = None,
         debug: bool = False,
-        log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO",
+        log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = "INFO",
         warn_on_duplicate_resources: bool = True,
         warn_on_duplicate_tools: bool = True,
         warn_on_duplicate_prompts: bool = True,
@@ -187,7 +260,7 @@ class MCPServer(Generic[LifespanResultT]):
         self._resource_security = resource_security
         self.settings = Settings(
             debug=debug,
-            log_level=log_level,
+            log_level="INFO" if log_level is None else log_level,
             warn_on_duplicate_resources=warn_on_duplicate_resources,
             warn_on_duplicate_tools=warn_on_duplicate_tools,
             warn_on_duplicate_prompts=warn_on_duplicate_prompts,
@@ -196,6 +269,13 @@ class MCPServer(Generic[LifespanResultT]):
             auth=auth,
         )
         self.dependencies = self.settings.dependencies
+        if dependencies is not None:
+            warnings.warn(
+                "`MCPServer(dependencies=...)` is deprecated and will be removed in 3.0. Distribute your server "
+                "as a package, or pass its dependencies to `mcp dev` or `mcp install` using `--with`.",
+                MCPDeprecationWarning,
+                stacklevel=2,
+            )
 
         self._tool_manager = ToolManager(tools=tools, warn_on_duplicate_tools=self.settings.warn_on_duplicate_tools)
         self._resource_manager = ResourceManager(
@@ -220,7 +300,6 @@ class MCPServer(Generic[LifespanResultT]):
             cache_hints=cache_hints,
             get_tool_input_schema=self._tool_input_schema,
             on_list_tools=self._handle_list_tools,
-            on_call_tool=self._handle_call_tool,
             on_list_resources=self._handle_list_resources,
             on_read_resource=self._handle_read_resource,
             on_list_resource_templates=self._handle_list_resource_templates,
@@ -263,13 +342,14 @@ class MCPServer(Generic[LifespanResultT]):
             self._token_verifier = ProviderTokenVerifier(auth_server_provider)
         self._custom_starlette_routes: list[Route] = []
 
-        # Configure logging
-        configure_logging(self.settings.log_level)
+        self._configures_logging = log_level is not None
+        if self._configures_logging:
+            configure_logging(self.settings.log_level)
 
-        self._extensions: list[Extension] = []
-        for extension in extensions or ():
-            self._apply_extension(extension)
-        self._install_extension_interceptor()
+        self._extensions = list(extensions or ())
+        self._resource_providers = [e for e in self._extensions if isinstance(e, ResourceProvider)]
+        self._apply_extensions()
+        self._install_tool_call_handler()
 
     @property
     def name(self) -> str:
@@ -285,6 +365,12 @@ class MCPServer(Generic[LifespanResultT]):
         change in a 2.x minor release; see the middleware guide.
         """
         return self._lowlevel_server.middleware
+
+    # Unlike `property`, this lets a subclass assign its own `self.extensions`.
+    @cached_property
+    def extensions(self) -> Mapping[str, Mapping[str, Any]]:
+        """The settings of each registered extension, by identifier."""
+        return MappingProxyType(self._lowlevel_server.extensions)
 
     @property
     def title(self) -> str | None:
@@ -322,50 +408,47 @@ class MCPServer(Generic[LifespanResultT]):
         """
         return self._lowlevel_server.session_manager
 
-    def _apply_extension(self, extension: Extension) -> None:
-        """Apply one opt-in extension's contributions through the public surface.
+    def _apply_extensions(self) -> None:
+        for extension in self._extensions:
+            for tool in extension.tools():
+                self.add_tool(tool.fn, meta=tool.meta, **tool.kwargs)
+            for resource in extension.resources():
+                self.add_resource(resource.resource)
+        server = self._lowlevel_server
+        register_extensions(server, self._extensions)
+        wrappers = server._handler_wrappers  # pyright: ignore[reportPrivateUsage]
+        wrappers.extend(ProvidedResources(server, provider) for provider in self._resource_providers)
 
-        Registers its tools/resources/methods and advertises its settings under
-        `ServerCapabilities.extensions[extension.identifier]`. Extensions are fixed
-        at construction, so this is private; the `tools/call` interceptor is
-        composed once afterwards by `_install_extension_interceptor`.
-        """
-        identifier = getattr(extension, "identifier", None)
-        validate_extension_identifier(identifier, owner=type(extension).__name__)
-        if any(e.identifier == identifier for e in self._extensions):
-            raise ValueError(f"Extension {identifier!r} is already registered")
-        self._extensions.append(extension)
+    def _install_tool_call_handler(self) -> None:
+        """Register the `tools/call` handler, wrapped in every extension's interceptor.
 
-        for tool in extension.tools():
-            self.add_tool(tool.fn, meta=tool.meta, **tool.kwargs)
-        for resource in extension.resources():
-            self.add_resource(resource.resource)
-        for method in extension.methods():
-            if self._lowlevel_server.get_request_handler(method.method) is not None:
-                raise ValueError(
-                    f"Extension {identifier!r} binds method {method.method!r}, which is already "
-                    "registered; extension methods are additive and cannot replace another handler"
-                )
-            handler = _version_gated(method) if method.protocol_versions is not None else method.handler
-            self._lowlevel_server.add_request_handler(method.method, method.params_type, handler)
-
-        self._lowlevel_server.extensions[extension.identifier] = extension.settings()
-
-    def _install_extension_interceptor(self) -> None:
-        """Wrap the `tools/call` handler with every extension's interceptor.
-
-        Installed only when at least one extension overrides `intercept_tool_call`,
+        Composed only when at least one extension overrides `intercept_tool_call`,
         so a server with purely additive extensions keeps the bare handler. The
         chain wraps the handler itself, below the runner's outbound envelope
         pass, so a short-circuiting interceptor's result is sieved and stamped
         exactly like a handler result.
         """
+        handler: RequestHandler = self._handle_call_tool
         if any(type(e).intercept_tool_call is not Extension.intercept_tool_call for e in self._extensions):
-            self._lowlevel_server.add_request_handler(
-                "tools/call",
-                CallToolRequestParams,
-                compose_tool_call_handler(self._extensions, self._handle_call_tool),
-            )
+            handler = compose_tool_call_handler(self._extensions, handler)
+        # Outside the interceptors, so they see and return unwrapped results on every protocol version.
+        handler = partial(self._call_and_wrap_for_legacy, handler)
+        self._lowlevel_server.add_request_handler("tools/call", CallToolRequestParams, handler)
+
+    async def _call_and_wrap_for_legacy(
+        self, handler: RequestHandler, ctx: ServerRequestContext[LifespanResultT], params: CallToolRequestParams
+    ) -> HandlerResult:
+        # Looked up before the call: the tool may be removed while it runs.
+        tool = self._tool_manager.get_tool(params.name)
+        result = await handler(ctx, params)
+        if tool is None or not _needs_result_wrapper(tool.output_schema, ctx.protocol_version):
+            return result
+        if isinstance(result, CallToolResult):
+            if "structured_content" in result.model_fields_set and not result.is_error:
+                return result.model_copy(update={"structured_content": {"result": result.structured_content}})
+        elif isinstance(result, dict) and "structuredContent" in result and not result.get("isError"):
+            return {**result, "structuredContent": {"result": result["structuredContent"]}}
+        return result
 
     @overload
     def run(self, transport: Literal["stdio"] = ...) -> None: ...
@@ -392,6 +475,7 @@ class MCPServer(Generic[LifespanResultT]):
         port: int = ...,
         streamable_http_path: str = ...,
         json_response: bool = ...,
+        json_cancel_on_disconnect: bool = ...,
         stateless_http: bool = ...,
         event_store: EventStore | None = ...,
         retry_interval: int | None = ...,
@@ -427,7 +511,12 @@ class MCPServer(Generic[LifespanResultT]):
     async def _handle_list_tools(
         self, ctx: ServerRequestContext[LifespanResultT], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        return ListToolsResult(tools=await self.list_tools())
+        tools: list[MCPTool] = []
+        for tool in await self.list_tools():
+            if _needs_result_wrapper(tool.output_schema, ctx.protocol_version):
+                tool = tool.model_copy(update={"output_schema": _wrap_output_schema(tool.output_schema)})
+            tools.append(tool)
+        return ListToolsResult(tools=tools)
 
     def _tool_input_schema(self, name: str) -> dict[str, Any] | None:
         """Called before middleware runs, so it also finds a tool that middleware hides from the caller."""
@@ -464,38 +553,10 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: ReadResourceRequestParams
     ) -> ReadResourceResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
-        try:
-            results = await self.read_resource(params.uri, context)
-        except ResourceError as err:
-            if isinstance(err, UnexpectedResourceError):
-                logger.exception("Resource %r raised an unexpected exception", str(params.uri))
-            else:
-                logger.info("Resource %r failed: %r", str(params.uri), str(err))
-            code = INVALID_PARAMS if isinstance(err, ResourceNotFoundError) else INTERNAL_ERROR
-            raise MCPError(code=code, message=str(err), data={"uri": str(params.uri)})
+        results = await resource_error_as_response(params.uri, self.read_resource(params.uri, context))
         if isinstance(results, InputRequiredResult):
             return results
-        contents: list[TextResourceContents | BlobResourceContents] = []
-        for item in results:
-            if isinstance(item.content, bytes):
-                contents.append(
-                    BlobResourceContents(
-                        uri=params.uri,
-                        blob=base64.b64encode(item.content).decode(),
-                        mime_type=item.mime_type or "application/octet-stream",
-                        _meta=item.meta,
-                    )
-                )
-            else:
-                contents.append(
-                    TextResourceContents(
-                        uri=params.uri,
-                        text=item.content,
-                        mime_type=item.mime_type or "text/plain",
-                        _meta=item.meta,
-                    )
-                )
-        return ReadResourceResult(contents=contents)
+        return contents_to_result(params.uri, results)
 
     async def _handle_list_resource_templates(
         self, ctx: ServerRequestContext[LifespanResultT], params: PaginatedRequestParams | None
@@ -511,7 +572,10 @@ class MCPServer(Generic[LifespanResultT]):
         self, ctx: ServerRequestContext[LifespanResultT], params: GetPromptRequestParams
     ) -> GetPromptResult | InputRequiredResult:
         context = Context(request_context=ctx, mcp_server=self, input_params=params, subscriptions=self._subscriptions)
-        return await self.get_prompt(params.name, params.arguments, context)
+        try:
+            return await self.get_prompt(params.name, params.arguments, context)
+        except InvalidPromptParamsError as err:
+            raise MCPError(code=INVALID_PARAMS, message=str(err)) from err
 
     async def list_tools(self) -> list[MCPTool]:
         """List all available tools."""
@@ -549,21 +613,7 @@ class MCPServer(Generic[LifespanResultT]):
 
     async def list_resources(self) -> list[MCPResource]:
         """List all available resources."""
-
-        resources = self._resource_manager.list_resources()
-        return [
-            MCPResource(
-                uri=resource.uri,
-                name=resource.name or "",
-                title=resource.title,
-                description=resource.description,
-                mime_type=resource.mime_type,
-                icons=resource.icons,
-                annotations=resource.annotations,
-                _meta=resource.meta,
-            )
-            for resource in resources
-        ]
+        return [describe_resource(resource) for resource in self._resource_manager.list_resources()]
 
     async def list_resource_templates(self) -> list[MCPResourceTemplate]:
         templates = self._resource_manager.list_templates()
@@ -586,6 +636,8 @@ class MCPServer(Generic[LifespanResultT]):
     ) -> Iterable[ReadResourceContents] | InputRequiredResult:
         """Read a resource by URI.
 
+        If you pass the `context` of a request, the server tries each `ResourceProvider` before its own resources.
+
         An `InputRequiredResult` returned by a resource template function is
         passed through unchanged (the 2026-07-28 multi-round-trip flow); the
         retry's answers arrive on `ctx.input_responses`, with
@@ -601,19 +653,31 @@ class MCPServer(Generic[LifespanResultT]):
         """
         if context is None:
             context = Context(mcp_server=self, subscriptions=self._subscriptions)
-        try:
+
+        async def read() -> Iterable[ReadResourceContents] | InputRequiredResult:
+            if self._resource_providers and (provided := await self._read_from_providers(str(uri), context)):
+                return provided if isinstance(provided, InputRequiredResult) else result_to_contents(provided)
             resource = await self._resource_manager.get_resource(uri, context)
-            if isinstance(resource, InputRequiredResult):
-                return resource
-            # Checked at runtime because a Resource subclass may not honour the annotation.
-            content = cast(object, await resource.read())
-            if not isinstance(content, str | bytes):
-                raise TypeError(f"Resource.read() must return str or bytes, not {type(content).__name__}")
-            return [ReadResourceContents(content=content, mime_type=resource.mime_type, meta=resource.meta)]
-        except (MCPError, ResourceError):
-            raise
-        except Exception as exc:
-            raise UnexpectedResourceError(f"Error reading resource {uri}") from exc
+            return resource if isinstance(resource, InputRequiredResult) else await read_contents(resource)
+
+        return await crash_as_resource_error(str(uri), read())
+
+    async def _read_from_providers(
+        self, uri: str, context: Context[LifespanResultT, Any]
+    ) -> ReadResourceResult | InputRequiredResult | None:
+        try:
+            ctx = context.request_context
+        except ValueError:
+            return None  # Providers need a request.
+        if ctx.method == "resources/read" and (ctx.params or {}).get("uri") == uri:
+            return None  # The request reached the application, so every provider has already declined its URI.
+        params = ReadResourceRequestParams(
+            uri=uri, input_responses=context.input_responses, request_state=context.request_state
+        )
+        for provider in self._resource_providers:
+            if (result := await provider.read_resource(ctx, params)) is not None:
+                return result
+        return None
 
     def add_tool(
         self,
@@ -682,6 +746,20 @@ class MCPServer(Generic[LifespanResultT]):
         Context type annotation. The context provides access to MCP capabilities like
         logging, progress reporting, and resource access.
 
+        What the function returns becomes the result's `content`:
+
+        - A `str` becomes a text block.
+        - An `Image` or `Audio` becomes an image or audio block.
+        - A content block is used as it is.
+        - A `list` or `tuple` is flattened, and each item is converted by these rules.
+        - `None` adds no content.
+        - Anything else (a number, `bool`, `dict`, `BaseModel`, dataclass, ...) becomes a
+          text block of JSON, using `str()` for types that have no JSON form.
+
+        A structured tool also sends the value as `structured_content`. Return a
+        `CallToolResult` to build the whole result yourself, or an `InputRequiredResult`
+        to ask the client for more input.
+
         Args:
             name: Optional name for the tool (defaults to function name)
             title: Optional human-readable title for the tool
@@ -744,6 +822,8 @@ class MCPServer(Generic[LifespanResultT]):
         - argument: CompletionArgument with name and partial value
         - context: Optional CompletionContext with previously resolved arguments
 
+        If the handler returns more than 100 values, the client gets the first 100 and `has_more=True`.
+
         Example:
             ```python
             @mcp.completion()
@@ -761,9 +841,8 @@ class MCPServer(Generic[LifespanResultT]):
             ) -> CompleteResult:
                 try:
                     result = await func(params.ref, params.argument, params.context)
-                    return CompleteResult(
-                        completion=result if result is not None else Completion(values=[], total=None, has_more=None),
-                    )
+                    completion = Completion(values=[]) if result is None else Completion.model_validate(result)
+                    return CompleteResult(completion=_truncate_completion(completion))
                 except MCPError:
                     raise
                 except Exception as exc:
@@ -971,8 +1050,9 @@ class MCPServer(Generic[LifespanResultT]):
         title: str | None = None,
         description: str | None = None,
         icons: list[Icon] | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> Callable[[_CallableT], _CallableT]:
-        """Decorator to register a prompt.
+        r"""Decorator to register a prompt.
 
         The function returns the prompt messages (a string, content block, `Image`/`Audio`,
         `Message`, dict, or a sequence of these), or an `InputRequiredResult` to request
@@ -984,6 +1064,7 @@ class MCPServer(Generic[LifespanResultT]):
             title: Optional human-readable title for the prompt
             description: Optional description of what the prompt does
             icons: Optional list of icons for the prompt
+            meta: Optional metadata dictionary for the prompt, sent as `_meta` in `prompts/list`
 
         Example:
             ```python
@@ -1022,7 +1103,7 @@ class MCPServer(Generic[LifespanResultT]):
             )
 
         def decorator(func: _CallableT) -> _CallableT:
-            prompt = Prompt.from_function(func, name=name, title=title, description=description, icons=icons)
+            prompt = Prompt.from_function(func, name=name, title=title, description=description, icons=icons, meta=meta)
             self.add_prompt(prompt)
             return func
 
@@ -1080,7 +1161,7 @@ class MCPServer(Generic[LifespanResultT]):
                 self._lowlevel_server.create_initialization_options(),
             )
 
-    async def run_sse_async(  # pragma: no cover
+    async def run_sse_async(
         self,
         *,
         host: str = "127.0.0.1",
@@ -1091,8 +1172,6 @@ class MCPServer(Generic[LifespanResultT]):
         transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         """Run the server using SSE transport."""
-        import uvicorn
-
         starlette_app = self.sse_app(
             sse_path=sse_path,
             message_path=message_path,
@@ -1100,23 +1179,16 @@ class MCPServer(Generic[LifespanResultT]):
             transport_security=transport_security,
             host=host,
         )
+        await self._run_uvicorn(starlette_app, host=host, port=port)
 
-        config = uvicorn.Config(
-            starlette_app,
-            host=host,
-            port=port,
-            log_level=self.settings.log_level.lower(),
-        )
-        server = uvicorn.Server(config)
-        await server.serve()
-
-    async def run_streamable_http_async(  # pragma: no cover
+    async def run_streamable_http_async(
         self,
         *,
         host: str = "127.0.0.1",
         port: int = 8000,
         streamable_http_path: str = "/mcp",
         json_response: bool = False,
+        json_cancel_on_disconnect: bool = False,
         stateless_http: bool = False,
         event_store: EventStore | None = None,
         retry_interval: int | None = None,
@@ -1126,11 +1198,10 @@ class MCPServer(Generic[LifespanResultT]):
         transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         """Run the server using StreamableHTTP transport."""
-        import uvicorn
-
         starlette_app = self.streamable_http_app(
             streamable_http_path=streamable_http_path,
             json_response=json_response,
+            json_cancel_on_disconnect=json_cancel_on_disconnect,
             stateless_http=stateless_http,
             event_store=event_store,
             retry_interval=retry_interval,
@@ -1140,15 +1211,16 @@ class MCPServer(Generic[LifespanResultT]):
             transport_security=transport_security,
             host=host,
         )
+        await self._run_uvicorn(starlette_app, host=host, port=port)
 
-        config = uvicorn.Config(
-            starlette_app,
-            host=host,
-            port=port,
-            log_level=self.settings.log_level.lower(),
-        )
-        server = uvicorn.Server(config)
-        await server.serve()
+    async def _run_uvicorn(self, app: Starlette, *, host: str, port: int) -> None:
+        import uvicorn
+
+        if self._configures_logging:
+            config = uvicorn.Config(app, host=host, port=port, log_level=self.settings.log_level.lower())
+        else:
+            config = uvicorn.Config(app, host=host, port=port, log_config=None)
+        await uvicorn.Server(config).serve()
 
     def sse_app(
         self,
@@ -1172,7 +1244,7 @@ class MCPServer(Generic[LifespanResultT]):
             message_path, security_settings=transport_security, max_request_body_size=max_request_body_size
         )
 
-        async def handle_sse(scope: Scope, receive: Receive, send: Send):  # pragma: no cover
+        async def handle_sse(scope: Scope, receive: Receive, send: Send):
             # Add client ID from auth context into request context if available
 
             async with sse.connect_sse(scope, receive, send) as streams:
@@ -1185,13 +1257,15 @@ class MCPServer(Generic[LifespanResultT]):
         routes: list[Route | Mount] = []
         middleware: list[Middleware] = []
         required_scopes: list[str] = []
+        scopes_supported: list[str] | None = None
 
         # Set up auth if configured
-        if self.settings.auth:  # pragma: no cover
+        if self.settings.auth:
             required_scopes = self.settings.auth.required_scopes or []
+            scopes_supported = self.settings.auth.scopes_supported
 
             # Add auth middleware if token verifier is available
-            if self._token_verifier:
+            if self._token_verifier:  # pragma: no branch
                 middleware = [
                     # extract auth info from request (but do not require it)
                     Middleware(
@@ -1209,7 +1283,7 @@ class MCPServer(Generic[LifespanResultT]):
                 ]
 
             # Add auth endpoints if auth server provider is configured
-            if self._auth_server_provider:
+            if self._auth_server_provider:  # pragma: no cover
                 from mcp.server.auth.routes import create_auth_routes
 
                 routes.extend(
@@ -1224,10 +1298,10 @@ class MCPServer(Generic[LifespanResultT]):
                 )
 
         # When auth is configured, require authentication
-        if self._token_verifier:  # pragma: no cover
+        if self._token_verifier:
             # Determine resource metadata URL
             resource_metadata_url = None
-            if self.settings.auth and self.settings.auth.resource_server_url:
+            if self.settings.auth and self.settings.auth.resource_server_url:  # pragma: no branch
                 from mcp.server.auth.routes import build_resource_metadata_url
 
                 # Build compliant metadata URL for WWW-Authenticate header
@@ -1237,20 +1311,27 @@ class MCPServer(Generic[LifespanResultT]):
             routes.append(
                 Route(
                     sse_path,
-                    endpoint=RequireAuthMiddleware(handle_sse, required_scopes, resource_metadata_url),
+                    endpoint=RequireAuthMiddleware(
+                        handle_sse, required_scopes, resource_metadata_url, scopes_supported=scopes_supported
+                    ),
                     methods=["GET"],
                 )
             )
             routes.append(
                 Mount(
                     message_path,
-                    app=RequireAuthMiddleware(sse.handle_post_message, required_scopes, resource_metadata_url),
+                    app=RequireAuthMiddleware(
+                        sse.handle_post_message,
+                        required_scopes,
+                        resource_metadata_url,
+                        scopes_supported=scopes_supported,
+                    ),
                 )
             )
         else:
             # Auth is disabled, no need for RequireAuthMiddleware
             # Since handle_sse is an ASGI app, we need to create a compatible endpoint
-            async def sse_endpoint(request: Request) -> Response:  # pragma: no cover
+            async def sse_endpoint(request: Request) -> Response:
                 # Convert the Starlette request to ASGI parameters
                 return await handle_sse(request.scope, request.receive, request._send)  # type: ignore[reportPrivateUsage]
 
@@ -1268,14 +1349,15 @@ class MCPServer(Generic[LifespanResultT]):
                 )
             )
         # Add protected resource metadata endpoint if configured as RS
-        if self.settings.auth and self.settings.auth.resource_server_url:  # pragma: no cover
+        auth = self.settings.auth
+        if auth and auth.resource_server_url:
             from mcp.server.auth.routes import create_protected_resource_routes
 
             routes.extend(
                 create_protected_resource_routes(
-                    resource_url=self.settings.auth.resource_server_url,
-                    authorization_servers=[self.settings.auth.issuer_url],
-                    scopes_supported=self.settings.auth.required_scopes,
+                    resource_url=auth.resource_server_url,
+                    authorization_servers=[auth.issuer_url],
+                    scopes_supported=auth.required_scopes if auth.scopes_supported is None else auth.scopes_supported,
                 )
             )
 
@@ -1290,6 +1372,7 @@ class MCPServer(Generic[LifespanResultT]):
         *,
         streamable_http_path: str = "/mcp",
         json_response: bool = False,
+        json_cancel_on_disconnect: bool = False,
         stateless_http: bool = False,
         event_store: EventStore | None = None,
         retry_interval: int | None = None,
@@ -1303,6 +1386,7 @@ class MCPServer(Generic[LifespanResultT]):
         return self._lowlevel_server.streamable_http_app(
             streamable_http_path=streamable_http_path,
             json_response=json_response,
+            json_cancel_on_disconnect=json_cancel_on_disconnect,
             stateless_http=stateless_http,
             event_store=event_store,
             retry_interval=retry_interval,
@@ -1335,6 +1419,7 @@ class MCPServer(Generic[LifespanResultT]):
                     for arg in (prompt.arguments or [])
                 ],
                 icons=prompt.icons,
+                _meta=prompt.meta,
             )
             for prompt in prompts
         ]
@@ -1350,16 +1435,15 @@ class MCPServer(Generic[LifespanResultT]):
         carrying the echoed opaque state.
 
         Raises:
-            MCPError: If the prompt name is unknown or a required argument is missing,
-                with code `INVALID_PARAMS`, or if the prompt function raises it.
-            ValueError: If rendering fails.
+            ValueError: If the prompt name is unknown, required arguments are missing, or rendering fails.
+            MCPError: If the prompt function raises it.
         """
         if context is None:
             context = Context(mcp_server=self, subscriptions=self._subscriptions)
         try:
             prompt = self._prompt_manager.get_prompt(name)
             if not prompt:
-                raise MCPError(code=INVALID_PARAMS, message=f"Unknown prompt: {name}")
+                raise InvalidPromptParamsError(f"Unknown prompt: {name}")
 
             rendered = await prompt.render(arguments, context)
             if isinstance(rendered, InputRequiredResult):
@@ -1369,28 +1453,11 @@ class MCPServer(Generic[LifespanResultT]):
                 description=prompt.description,
                 messages=pydantic_core.to_jsonable_python(rendered),
             )
-        except MCPError:
+        except (InvalidPromptParamsError, MCPError):
             raise
         except Exception as e:
             # Not logged here: the dispatcher boundary logs it once.
             raise ValueError(str(e)) from e
-
-
-def _version_gated(method: MethodBinding) -> RequestHandler:
-    """Wrap a method handler so a request at a disallowed protocol version is rejected.
-
-    The low-level `_request_handlers` dict is keyed by method only, so per-version
-    scoping is enforced here rather than at the runner's boundary table.
-    """
-    versions = method.protocol_versions
-    assert versions is not None
-
-    async def gated(ctx: ServerRequestContext[Any, Any], params: Any) -> HandlerResult:
-        if ctx.protocol_version not in versions:
-            raise MCPError(code=METHOD_NOT_FOUND, message="Method not found", data=method.method)
-        return await method.handler(ctx, params)
-
-    return gated
 
 
 def require_client_extension(ctx: ServerRequestContext[Any, Any], identifier: str) -> None:

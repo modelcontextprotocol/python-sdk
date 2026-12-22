@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 1a436007f5f54779, c6b2078ed1e63ba5]
+  sections: [7be05607887e6853, e7375894888d9750, c36f73fc7e3af13b, 2fec2d7e129e62fe, 809b0e0a7c27295a, b4395a04d2a5d906, 98f0434d0b39cef8, c6b2078ed1e63ba5]
   tool: 1
 ---
 # Manejo de errores {#handling-errors}
@@ -139,6 +139,8 @@ Un argumento incorrecto nunca llega a tu función.
 Envíale a `get_author` un `title` que no sea una cadena y el SDK lo rechaza contra el esquema de entrada **antes** de llamarte, como el mismo tipo de error de herramienta con `is_error=True` que el modelo puede leer y corregir. **[Herramientas](tools.md)** muestra el mismo rechazo con una restricción `Field(le=50)`.
 
 Eso significa toda una clase de sentencias `raise` que no escribes: no vuelvas a validar tus propias anotaciones de tipo.
+
+El error indica el argumento y la regla que incumplió, y omite el valor que se envió. Esto no oculta los datos por completo: aún pueden aparecer claves de diccionario, y también un valor que un validador (tuyo o de Pydantic) cite en su propio mensaje.
 
 !!! info
     Todo lo que ve un **cliente** en esta página lo ve también el `Client` en memoria con el que

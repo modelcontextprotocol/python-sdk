@@ -51,13 +51,28 @@ class RefreshToken(BaseModel):
 
 
 class AccessToken(BaseModel):
+    """A verified access token, as returned by `TokenVerifier.verify_token()` and `get_access_token()`."""
+
     token: str
+    """The bearer token that the client sent."""
+
     client_id: str
+    """The ID of the OAuth client that the token was issued to."""
+
     scopes: list[str]
+    """The scopes that the token grants."""
+
     expires_at: int | None = None
-    resource: str | None = None  # RFC 8707 resource indicator
-    subject: str | None = None  # RFC 7662/9068 `sub`: resource owner; unique only per issuer
-    claims: dict[str, Any] | None = None  # additional claims (e.g. `iss`, `act`)
+    """When the token expires, in seconds since the Unix epoch."""
+
+    resource: str | None = None
+    """The resource that the token was issued for (the RFC 8707 resource indicator)."""
+
+    subject: str | None = None
+    """The resource owner (`sub` in RFC 7662 and RFC 9068). It is unique only per issuer."""
+
+    claims: dict[str, Any] | None = None
+    """Additional claims, such as `iss` and `act`."""
 
 
 def principal_components(token: AccessToken) -> tuple[str, str | None, str | None]:
@@ -159,6 +174,9 @@ class OAuthAuthorizationServerProvider(Protocol, Generic[AuthorizationCodeT, Ref
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         """Saves client information as part of registering it.
+
+        `client_info.scope` decides which scopes the client may later request at `/authorize`, and
+        `None` allows none. To allow more or fewer scopes, change `client_info.scope` before saving.
 
         Implementors MAY raise NotImplementedError if dynamic client registration is
         disabled in ClientRegistrationOptions.

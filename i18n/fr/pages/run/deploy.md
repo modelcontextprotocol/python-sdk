@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # Déployer et passer à l’échelle {#deploy-scale}
@@ -26,9 +26,12 @@ Déployée derrière un vrai nom d’hôte, cette même valeur par défaut rejet
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* Les entrées de `allowed_hosts` sont des chaînes exactes : `"mcp.example.com"` correspond à un en-tête `Host` sans port et `"mcp.example.com:*"` correspond à n’importe quel port. Listez les deux.
+* Les entrées de `allowed_hosts` doivent correspondre exactement, à la casse près : `"mcp.example.com"` correspond à un en-tête `Host` sans port et `"mcp.example.com:*"` correspond à n’importe quel port. Listez les deux.
 * `allowed_origins` ne compte que pour les navigateurs, car rien d’autre n’envoie `Origin`. C’est le pendant côté serveur de la configuration CORS décrite dans **[Ajouter à une application existante](asgi.md)**.
-* Derrière un proxy inverse qui contrôle déjà l’en-tête `Host`, désactiver la vérification est la configuration honnête : `TransportSecuritySettings(enable_dns_rebinding_protection=False)`.
+* L’origine d’une extension de navigateur peut changer à chaque installation, si bien que `allowed_origins` accepte aussi un schéma entier : `"moz-extension://*"` autorise toutes les extensions Firefox. Cela ne fonctionne ni pour `http` ni pour `https`. Listez l’origine de chaque site web, par exemple `"https://app.example.com"`.
+* Derrière un proxy inverse qui contrôle déjà l’en-tête `Host`, désactivez cette vérification : remplacez `allowed_hosts=` par `validate_host=False`. L’en-tête `Origin` reste vérifié.
+* `validate_origin=False` désactive uniquement la vérification de l’en-tête `Origin`. La spécification impose aux serveurs de valider `Origin` : vous devez alors le faire vous-même. Sinon, n’importe quel site web peut appeler les outils d’un serveur qui a une configuration CORS permissive et aucune authentification.
+* Si un autre composant vérifie déjà les deux en-têtes, `enable_dns_rebinding_protection=False` désactive les deux vérifications.
 * Passer un `host=` autre que localhost (par exemple `host="mcp.example.com"`) n’autorise **pas** ce nom d’hôte. Cela empêche seulement la valeur par défaut localhost d’armer la protection, ce qui laisse passer tous les Host et tous les Origin. Dites plutôt ce que vous voulez avec `transport_security=`.
 
 !!! check

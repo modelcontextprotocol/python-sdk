@@ -9,29 +9,38 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    INVALID_PARAMS,
+    INVALID_REQUEST,
     CallToolResult,
+    ElicitationCapability,
     ElicitCompleteNotification,
     ElicitCompleteNotificationParams,
+    ElicitRequest,
     ElicitRequestedSchema,
     ElicitRequestFormParams,
     ElicitRequestURLParams,
     ElicitResult,
     ErrorData,
+    FormElicitationCapability,
     Implementation,
     InitializeResult,
+    InputRequiredResult,
     JSONRPCMessage,
     JSONRPCNotification,
     JSONRPCRequest,
     JSONRPCResponse,
     ServerCapabilities,
     TextContent,
+    UrlElicitationCapability,
 )
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
 from mcp import MCPError, UrlElicitationRequiredError
 from mcp.client import ClientRequestContext, ClientSession, IncomingMessage
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.memory import MessageStream, create_client_server_memory_streams
 from mcp.shared.message import SessionMessage
+from tests._stamp import Unstamp
 from tests.interaction._connect import Connect
 from tests.interaction._requirements import requirement
 
@@ -189,6 +198,151 @@ async def test_elicit_form_without_callback_is_error(connect: Connect) -> None:
         result = await client.call_tool("ask", {})
 
     assert result == snapshot(CallToolResult(content=[TextContent(text="-32600: Elicitation not supported")]))
+
+
+FORM_ONLY = ElicitationCapability(form=FormElicitationCapability())
+URL_ONLY = ElicitationCapability(url=UrlElicitationCapability())
+FORM_AND_URL = ElicitationCapability(form=FormElicitationCapability(), url=UrlElicitationCapability())
+
+
+@pytest.fixture
+def asker() -> Server:
+    """A server whose `ask` tool elicits in the given mode on either protocol era, whatever the client declared.
+
+    Its `declared` tool returns the client's capabilities.
+    """
+    form = ElicitRequestFormParams(message="Choose a username.", requested_schema=REQUESTED_SCHEMA)
+    url = ElicitRequestURLParams(message="Sign in.", url="https://example.com/login")
+
+    async def list_tools(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(
+            tools=[types.Tool(name=name, input_schema={"type": "object"}) for name in ("declared", "ask")]
+        )
+
+    async def call_tool(
+        ctx: ServerRequestContext, params: types.CallToolRequestParams
+    ) -> CallToolResult | InputRequiredResult:
+        if params.name == "declared":
+            capabilities = ctx.session.client_capabilities
+            assert capabilities is not None
+            return CallToolResult(content=[], structured_content=capabilities.model_dump(exclude_none=True))
+
+        assert params.name == "ask"
+        assert params.arguments is not None
+        question = {"form": form, "url": url}[params.arguments["mode"]]
+        if ctx.protocol_version in HANDSHAKE_PROTOCOL_VERSIONS:
+            if question.mode == "form":
+                answer = await ctx.session.elicit_form(question.message, question.requested_schema)
+            else:
+                answer = await ctx.session.elicit_url(question.message, question.url, "login-001")
+        elif params.input_responses is None:
+            return InputRequiredResult(input_requests={"question": ElicitRequest(params=question)})
+        else:
+            answer = params.input_responses["question"]
+        assert isinstance(answer, ElicitResult)
+        return CallToolResult(content=[TextContent(text=answer.action)])
+
+    return Server("asker", on_list_tools=list_tools, on_call_tool=call_tool)
+
+
+@requirement("elicitation:capability:configured-modes")
+@pytest.mark.parametrize(
+    ("capability", "declared"),
+    [
+        pytest.param(None, {"form": {}, "url": {}}, id="default"),
+        pytest.param(FORM_ONLY, {"form": {}}, id="form-only"),
+        pytest.param(URL_ONLY, {"url": {}}, id="url-only"),
+        pytest.param(ElicitationCapability(), {}, id="empty"),
+    ],
+)
+async def test_server_sees_the_elicitation_modes_the_client_configured(
+    connect: Connect, asker: Server, capability: ElicitationCapability | None, declared: dict[str, object]
+) -> None:
+    """SDK-defined: `elicitation_capabilities` is declared as given, and a callback alone declares both modes."""
+
+    async def answer(context: ClientRequestContext, params: types.ElicitRequestParams) -> ElicitResult:
+        raise NotImplementedError
+
+    async with connect(asker, elicitation_callback=answer, elicitation_capabilities=capability) as client:
+        result = await client.call_tool("declared", {})
+
+    assert result.structured_content == {"elicitation": declared}
+
+
+@requirement("elicitation:capability:configured-modes")
+@requirement("elicitation:capability:empty-is-form")
+@pytest.mark.parametrize(
+    ("capability", "mode"),
+    [
+        pytest.param(FORM_ONLY, "form", id="form-only"),
+        pytest.param(URL_ONLY, "url", id="url-only"),
+        pytest.param(FORM_AND_URL, "form", id="both-form"),
+        pytest.param(FORM_AND_URL, "url", id="both-url"),
+        pytest.param(ElicitationCapability(), "form", id="empty"),
+    ],
+)
+async def test_elicitation_in_a_declared_mode_is_answered_by_the_callback(
+    connect: Connect, unstamped: Unstamp, asker: Server, capability: ElicitationCapability, mode: str
+) -> None:
+    """Spec-mandated: a client answers the modes it declared, and an empty capability declares form mode."""
+    received: list[str] = []
+
+    async def answer(context: ClientRequestContext, params: types.ElicitRequestParams) -> ElicitResult:
+        received.append(params.mode)
+        return ElicitResult(action="decline")
+
+    async with connect(asker, elicitation_callback=answer, elicitation_capabilities=capability) as client:
+        result = await client.call_tool("ask", {"mode": mode})
+
+    assert received == [mode]
+    assert unstamped(result) == snapshot(CallToolResult(content=[TextContent(text="decline")]))
+
+
+@requirement("elicitation:capability:mode-mismatch")
+@requirement("elicitation:url:not-supported")
+@pytest.mark.parametrize(
+    ("capability", "mode"),
+    [
+        pytest.param(FORM_ONLY, "url", id="form-only"),
+        pytest.param(URL_ONLY, "form", id="url-only"),
+        pytest.param(ElicitationCapability(), "url", id="empty"),
+    ],
+)
+async def test_elicitation_in_an_undeclared_mode_is_rejected_without_running_the_callback(
+    connect: Connect, asker: Server, capability: ElicitationCapability, mode: str
+) -> None:
+    """Spec-mandated at 2025-11-25: the client answers with Invalid params, which the tool lets propagate.
+
+    SDK-defined at 2026-07-28, where there is no request to answer: the call raises the same error.
+    """
+
+    async def answer(context: ClientRequestContext, params: types.ElicitRequestParams) -> ElicitResult:
+        raise NotImplementedError
+
+    async with connect(asker, elicitation_callback=answer, elicitation_capabilities=capability) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("ask", {"mode": mode})
+
+    assert exc_info.value.code == INVALID_PARAMS
+    messages = snapshot(
+        {"url": "Elicitation mode 'url' not supported", "form": "Elicitation mode 'form' not supported"}
+    )
+    assert exc_info.value.message == messages[mode]
+
+
+@requirement("elicitation:capability:configured-modes")
+async def test_elicitation_capabilities_have_no_effect_without_a_callback(connect: Connect, asker: Server) -> None:
+    """SDK-defined: the client declares nothing, and refuses to be asked like any other client with no callback."""
+    async with connect(asker, elicitation_capabilities=FORM_ONLY) as client:
+        declared = await client.call_tool("declared", {})
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("ask", {"mode": "url"})
+
+    assert declared.structured_content == {}
+    assert exc_info.value.code == INVALID_REQUEST
+    assert exc_info.value.message == snapshot("Elicitation not supported")
 
 
 @requirement("elicitation:url:action:accept-no-content")

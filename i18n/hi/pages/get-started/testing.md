@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, 38552ea228b0a04f]
+  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, f18045abed4c9456]
   tool: 1
 ---
 # Testing {#testing}
@@ -91,14 +91,14 @@ tool body के **बाहर** का failure अलग है। `Client(mcp
 
 tests में इसे चालू रहने दें। production code में इसका कोई मतलब नहीं है।
 
-## Default रूप से पीढ़ी-निरपेक्ष {#era-neutral-by-default}
+## default रूप से पीढ़ी-निरपेक्ष {#era-neutral-by-default}
 
 !!! note
     `Client(mcp)` in-process जुड़ता है और default रूप से **पीढ़ी-निरपेक्ष** है: यह server को probe करता है और
     सही protocol path चुनता है। अगर आपका test legacy-विशेष semantics (sampling या elicitation push,
     `message_handler`) को परखता है, तो `mode="legacy"` pin करें, और वहाँ `raise_exceptions=True` हटा दें:
-    legacy connection पहले से ही कभी sanitise नहीं करता, और यह flag failure को आपके test में नहीं, बल्कि
-    server task के अंदर दोबारा raise करता है।
+    legacy connection पर यह flag failure को आपके test में नहीं, बल्कि server task के अंदर दोबारा raise
+    करता है। असली exception server के log में मिलता है, जिसे test fail होने पर pytest print करता है।
 
 यही एक line वह वजह भी है कि ये docs आपसे वादा कर सकते हैं कि इनके उदाहरण काम करते हैं: हर example file को SDK का अपना test suite चलाकर परखता है, और उनमें से लगभग सभी को ठीक इसी client के ज़रिए। आप वही tool इस्तेमाल कर रहे हैं जो SDK खुद पर इस्तेमाल करता है।
 

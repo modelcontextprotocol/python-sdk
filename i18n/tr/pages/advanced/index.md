@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [348f8697c6b12cd0]
+  sections: [04e68739373f6079]
   tool: 1
 ---
 # İleri düzey {#advanced}
@@ -16,8 +16,10 @@ kaçış yollarını içerir:
   alt düzey `Server` üzerinde yapabileceğiniz iki şey.
 * **[Başlık parametreleri](header-parameters.md)**: bir ağ geçidinin, araç çağrısını
   argümanlarından birine göre yönlendirmesini sağlayın.
-* **[Uzantılar](extensions.md)** ve **[MCP Apps](apps.md)**: protokolün uzantı
-  yüzeyi. Uzantı paketlerini bir sunucuda bir araya getirin ya da kendinizinkini yazın.
+* **[Uzantıları kullanma](extensions.md)**: **[MCP Apps](apps.md)**
+  ve **[Skills](skills.md)** gibi isteğe bağlı özellikleri etkinleştirin.
+* **[Uzantı yazma](writing-extensions.md)**: MCP'ye kendi özelliğinizi ekleyin.
+  **[Uzantı noktaları](extension-points.md)** sayfası, uzantıların kullandığı API'leri listeler.
 
 Burada aramanız gayet doğal olan birkaç konu ise aslında onları kullanacağınız yerde
 duruyor:
@@ -31,6 +33,6 @@ duruyor:
   işleyicinin *yaptığı* şeyler.
 * **URI şablonları**, **[Sunucular](../servers/index.md)** altında, Kaynaklar'ın hemen yanında.
 * **[Protokol sürümleri](../protocol-versions.md)** ve
-  **[Kullanım dışı özellikler](../deprecated.md)** sayfalarının her birinin kendi üst düzey sayfası var.
+  **[Kullanım dışı özellikler](../deprecated.md)** konularının her birinin kendi üst düzey sayfası var.
 
 Bu bölüme ihtiyacınız olup olmadığından emin değilseniz, yok demektir.

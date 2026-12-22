@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 4cc0a00347c3f534, 4a0391691a674ae4, 2df5cd279eabf9f5]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # Log tutma {#logging}
@@ -55,7 +55,9 @@ Varsayılan değer `"INFO"`.
 
 `logging.basicConfig()` hâlihazırda var olan işleyicileri asla değiştirmez. Sunucuyu oluşturmadan önce log yapılandırmasını kendiniz yaparsanız sizin yapılandırmanız geçerli olur.
 
-Yalnızca hataları kaydetmek için her işleyiciye bir `try`/`except` koymanız da gerekmez. Bir araç ya da kaynak fonksiyonu istisna fırlattığında SDK bunu sizin yerinize loglar. Neyin hangi düzeyde loglandığını **[Hataları ele alma](../servers/handling-errors.md#any-other-exception)** sayfası açıklar.
+Sunucunun log yapılandırması yapmasını engellemek için `log_level=None` geçirin. Sunucu `logging.basicConfig()` çağrısını atlar; HTTP üzerinde ise `run()`, uvicorn'un log kurulumunu da atlar. Böylece SDK'dan ve uvicorn'dan gelen log mesajları sizin yapılandırdığınız işleyicilere gider; bu yapılandırmayı sunucuyu oluşturmadan önce ya da oluşturduktan sonra yapmanız fark etmez.
+
+Yalnızca hataları kaydetmek için her işleyiciye bir `try`/`except` koymanız da gerekmez. Bir araç ya da kaynak fonksiyonu istisna fırlattığında SDK bunu sizin yerinize log'a yazar. Neyin hangi düzeyde log'a yazıldığını **[Hataları ele alma](../servers/handling-errors.md#any-other-exception)** sayfası açıklar.
 
 ## Deneyin {#try-it}
 
@@ -84,6 +86,6 @@ standart hataya gitti: terminale, iletilen veriye değil.
 * Modül düzeyinde `logger = logging.getLogger(__name__)`, aracın içinde `logger.info(...)`. Kalıbın tamamı bu.
 * Log çıktısı modele asla ulaşmaz. Yalnızca `return` ettiğiniz değer ulaşır.
 * Standart hata sizindir; stdout protokole aittir. SDK hizmet verirken flush edilmiş başıboş stdout çıktısını stderr'e yönlendirir, ancak flush edilmemiş bir `print()` yine de çıkışta iletilen veriye dökülebilir ve yönlendirilen satırlar etiketsiz gelir; her kaydı flush eden bir işleyicisi olan `logging`'i kullanın.
-* `MCPServer(..., log_level="DEBUG")` düzeyi ayarlar; önceden yaptığınız bir log yapılandırmasına ise dokunulmaz.
+* `MCPServer(..., log_level="DEBUG")` düzeyi ayarlar; önceden yaptığınız bir log yapılandırmasına ise dokunulmaz. `log_level=None` hiçbir şeyi yapılandırmaz.
 
 Bağlı istemcilere sunucunuzda bir şeyin (araç listesi, bir kaynak) değiştiğini bildirmek **[Abonelikler](subscriptions.md)** sayfasının konusu.

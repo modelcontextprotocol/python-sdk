@@ -1,5 +1,6 @@
 """Tests for the request checks shared by the HTTP server transports."""
 
+import logging
 from collections.abc import Iterator
 from unittest.mock import AsyncMock
 
@@ -41,10 +42,15 @@ SETTINGS = TransportSecuritySettings(
         pytest.param("evil.example:9000", None, 421, id="host-wildcard-base-mismatch"),
         pytest.param("good.example", None, None, id="host-exact-no-origin"),
         pytest.param("wild.example:9000", None, None, id="host-wildcard-match"),
+        pytest.param("wild.example:abc", None, 421, id="host-wildcard-non-numeric-port"),
+        pytest.param("wild.example:", None, 421, id="host-wildcard-empty-port"),
         pytest.param("good.example", "http://evil.example", 403, id="origin-no-match"),
         pytest.param("good.example", "http://evil.example:9000", 403, id="origin-wildcard-base-mismatch"),
         pytest.param("good.example", "http://good.example", None, id="origin-exact"),
         pytest.param("good.example", "http://wild.example:9000", None, id="origin-wildcard-match"),
+        pytest.param(
+            "good.example", "http://wild.example:9000.other.example", 403, id="origin-wildcard-non-numeric-port"
+        ),
     ],
 )
 async def test_validate_request_checks_host_then_origin(
@@ -54,6 +60,15 @@ async def test_validate_request_checks_host_then_origin(
     middleware = TransportSecurityMiddleware(SETTINGS)
     response = await middleware.validate_request(_request(host, origin))
     assert (None if response is None else response.status_code) == expected
+
+
+@pytest.mark.anyio
+async def test_validate_request_wildcard_port_needs_a_colon() -> None:
+    """A bare `:*` entry does not match a Host that is only digits."""
+    middleware = TransportSecurityMiddleware(TransportSecuritySettings(allowed_hosts=[":*"]))
+    response = await middleware.validate_request(_request("8080", None))
+    assert response is not None
+    assert response.status_code == 421
 
 
 @pytest.mark.anyio
@@ -202,3 +217,61 @@ async def test_request_body_limit_leaves_non_http_scopes_alone() -> None:
 
     app.assert_awaited_once_with(scope, receive, send)
     receive.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_rejected_host_and_origin_headers_are_truncated_when_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """SDK-defined: oversized disallowed `Host` and `Origin` values are truncated to 256 characters in warning logs."""
+    middleware = TransportSecurityMiddleware(SETTINGS)
+    long_host = "a" * 500
+    long_origin = "http://" + "b" * 500
+
+    with caplog.at_level(logging.WARNING, logger="mcp.server.transport_security"):
+        host_response = await middleware.validate_request(_request(long_host, None))
+        origin_response = await middleware.validate_request(_request("good.example", long_origin))
+
+    assert host_response is not None and host_response.status_code == 421
+    assert origin_response is not None and origin_response.status_code == 403
+    assert f"Invalid Host header: {long_host[:256]!r}" in caplog.messages
+    assert f"Invalid Origin header: {long_origin[:256]!r}" in caplog.messages
+
+
+@pytest.mark.anyio
+async def test_rejected_host_and_origin_headers_escape_control_characters_in_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """SDK-defined: control characters in rejected `Host`/`Origin` headers are escaped when logged."""
+    middleware = TransportSecurityMiddleware(SETTINGS)
+
+    with caplog.at_level(logging.WARNING, logger="mcp.server.transport_security"):
+        await middleware.validate_request(_request("evil\r\nFAKE: entry", None))
+        await middleware.validate_request(_request("good.example", "http://evil\x1b[31m"))
+
+    assert "Invalid Host header: 'evil\\r\\nFAKE: entry'" in caplog.messages
+    assert "Invalid Origin header: 'http://evil\\x1b[31m'" in caplog.messages
+
+
+@pytest.mark.anyio
+async def test_validate_request_rejects_duplicate_host_and_origin_headers() -> None:
+    """SDK-defined: repeated `Host` or `Origin` headers are rejected even when the first value is allowed."""
+    middleware = TransportSecurityMiddleware(SETTINGS)
+    dup_host = Request(
+        {"type": "http", "method": "GET", "headers": [(b"host", b"good.example"), (b"host", b"evil.example")]}
+    )
+    dup_origin = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "headers": [
+                (b"host", b"good.example"),
+                (b"origin", b"http://good.example"),
+                (b"origin", b"http://evil.example"),
+            ],
+        }
+    )
+
+    host_response = await middleware.validate_request(dup_host)
+    origin_response = await middleware.validate_request(dup_origin)
+
+    assert host_response is not None and host_response.status_code == 421
+    assert origin_response is not None and origin_response.status_code == 403

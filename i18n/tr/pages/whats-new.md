@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0dbb68d8b210177b, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2'deki yenilikler {#whats-new-in-v2}
@@ -26,11 +26,11 @@ from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
 mcp = MCPServer("Demo")  # v1: FastMCP("Demo")
 ```
 
-Dekoratörlerle kurulmuş bir sunucu için taşıma işinin büyük kısmı da budur. `@mcp.tool()`, `@mcp.resource()` ve `@mcp.prompt()` v1'de ne kabul ediyorsa onu kabul eder (`@mcp.resource()` isteğe bağlı bir `security=` anahtar sözcüğü ekler) ve girdi şeması hâlâ tür ipuçlarınızdan gelir. Kenarda köşede kalanlar: `mcp.server.fastmcp.*` altındaki her şey artık `mcp.server.mcpserver.*` altında, `ctx.fastmcp` artık `ctx.mcp_server`, `get_context()` kaldırıldı (yerine bir `ctx: Context` parametresi bildirin) ve istisna taban sınıfı `FastMCPError` artık `MCPServerError`. Import tablosu **[Geçiş kılavuzu](migration.md#fastmcp-renamed-to-mcpserver)** sayfasında.
+Dekoratörlerle kurulmuş bir sunucu için taşıma işinin büyük kısmı da budur. `@mcp.tool()`, `@mcp.resource()` ve `@mcp.prompt()` v1'de ne kabul ediyorsa onu kabul eder (`@mcp.resource()` isteğe bağlı bir `security=` anahtar sözcüğü, `@mcp.prompt()` ise isteğe bağlı bir `meta=` ekler) ve girdi şeması hâlâ tür ipuçlarınızdan gelir. Kenarda köşede kalanlar: `mcp.server.fastmcp.*` altındaki her şey artık `mcp.server.mcpserver.*` altında, `ctx.fastmcp` artık `ctx.mcp_server`, `get_context()` kaldırıldı (yerine bir `ctx: Context` parametresi bildirin) ve istisna taban sınıfı `FastMCPError` artık `MCPServerError`. Import tablosu **[Geçiş kılavuzu](migration.md#fastmcp-renamed-to-mcpserver)** sayfasında.
 
 ### `Resolve`: kullanıcıdan girdi istemenin yeni yolu {#resolve-the-new-way-to-ask-the-user-for-input}
 
-Bir aracın ihtiyaç duyduğu her şey modelden gelmek zorunda değil. v2 ile gelen yenilik: `Resolve(fn)` ile işaretlenmiş bir araç parametresini, modele görünmeden, sizin yazdığınız bir fonksiyon doldurur ve bu fonksiyon kullanıcının önüne bir soru koymak için `Elicit(...)` döndürebilir. Çağrı ortasında istemciden herhangi bir şey almanın tercih edilen yolu budur: SDK soruyu bağlantının desteklediği mekanizma hangisiyse onun üzerinden taşır (eski nesil bir istemci için canlı bir elicitation (kullanıcıdan bilgi isteme) isteği, 2026-07-28'de çok turlu (multi-round-trip) bir istek); böylece tek bir araç gövdesi her iki nesle de hizmet eder. İlgili sayfa **[Bağımlılıklar](handlers/dependencies.md)**.
+Bir aracın ihtiyaç duyduğu her şey modelden gelmemeli. v2 ile gelen yenilik: `Resolve(fn)` ile işaretlenmiş bir araç parametresini, modele görünmeden, sizin yazdığınız bir fonksiyon doldurur ve bu fonksiyon kullanıcının önüne bir soru koymak için `Elicit(...)` döndürebilir. Çağrı ortasında istemciden herhangi bir şey almanın tercih edilen yolu budur: SDK soruyu bağlantının desteklediği mekanizma hangisiyse onun üzerinden taşır (eski nesil bir istemci için canlı bir elicitation (kullanıcıdan bilgi isteme) isteği, 2026-07-28'de çok turlu (multi-round-trip) bir istek); böylece tek bir araç gövdesi her iki nesle de hizmet eder. İlgili sayfa **[Bağımlılıklar](handlers/dependencies.md)**.
 
 !!! note
     Diğer iki biçim, ihtiyaç duyduğunuzda hâlâ yerinde: `ctx.elicit()` eski nesil bağlantılardaki
@@ -103,13 +103,13 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.ContentB
 ```
 
 1. Alanlar artık snake_case ve şema **ilan edilir ama asla uygulanmaz**: işleyiciniz çalışmadan önce argümanları hiçbir şey denetlemez.
-2. Her işleyici aynı biçimdedir: `async (ctx, params) -> result`. Bağlam ilk argümandır (`ctx.session`, `ctx.request_id`, `ctx.protocol_version` onun üzerinde yaşar); `server.request_context` buraya taşındı.
+2. Her işleyici aynı biçimdedir: `async (ctx, params) -> result`. Bağlam ilk argümandır (`ctx.session`, `ctx.request_id`, `ctx.protocol_version` onun üzerindedir); `server.request_context` buraya taşındı.
 3. Tam `ListToolsResult`'ı kendiniz kurarsınız. Yalın bir liste döndürmek artık SDK'nın sardığı bir şey değil, sunucu tarafında bir `TypeError`.
 4. Tipli parametreler girer (`params.name`, `params.arguments`), tam bir sonuç çıkar. Sizin için hiçbir şey açılmaz, sarılmaz ya da dönüştürülmez.
 5. Aynı denetim, farklı fiil. Buradaki bir `ValueError` modele opak bir `-32603` olarak ulaşırdı (aşağıya bakın); bu yüzden kasıtlı bir protokol hatası `MCPError` olarak fırlatılır: kodu ve mesajı bozulmadan geçer ve bu metinle `-32602`, bilinmeyen bir araç için spesifikasyonun kendi yanıtıdır.
-6. `params.arguments` `None` olabilir; v1 onu kodunuz görmeden önce varsayılan olarak `{}` yapıyordu. İşleyicinin önünde doğrulama olmadığından bu satır yük taşır.
+6. `params.arguments` `None` olabilir; v1 onu kodunuz görmeden önce varsayılan olarak `{}` yapıyordu. İşleyicinin önünde doğrulama olmadığından bu satır vazgeçilmezdir.
 7. Burada fırlatılan beklenmedik bir istisna **arındırılmış** bir protokol hatasına, `-32603` `"Internal server error"`'a dönüşür: model mesajı asla görmez. Modelin okuyup tepki vermesi gereken bir başarısızlık için `CallToolResult(is_error=True, ...)` döndürün.
-8. İşleyiciler kurucu argümanlarıdır; bu yüzden sunucunun yüzeyi var olduğu anda tamamdır. `add_request_handler()` kuruluş sonrası kaçış kapağı ve özel metotlara açılan kapıdır.
+8. İşleyiciler kurucu argümanlarıdır; bu yüzden sunucunun yüzeyi var olduğu anda tamamdır. `add_request_handler()` ise sunucu oluşturulduktan sonra başvurabileceğiniz yol ve özel metotlara açılan kapıdır.
 
 Örnek, kalıbın ta kendisi. Daha genel olarak: her işleyici aynı biçimdedir, tipli parametreler girer ve tam bir sonuç türü çıkar; araç argümanlarının eski jsonschema denetimi kalktı; bir istisna protokol hatasıdır, asla `is_error=True` bir araç sonucu değildir; ortamdaki `server.request_context` ContextVar'ı da kalktı. Sağlayıcı ad alanlı özel metotlar, gelen parametreleri işleyiciniz çalışmadan önce modelinize göre doğrulayan `add_request_handler(method, params_type, handler)` sayesinde birinci sınıftır. Ve (bilerek geçici olarak işaretlenmiş) bir `middleware` listesi gelen her mesajı sarar; eskiden insanların ezdiği özel `_handle_*` metotlarının yerini alır.
 
@@ -119,7 +119,7 @@ Altta, v1'in `BaseSession` alma döngüsünün yerini artık istemci ile sunucun
 
 ### Protokol türleri `mcp-types` paketine taşındı, her alan artık snake_case {#the-wire-types-moved-to-mcp-types-and-every-field-is-snake_case}
 
-Protokol türleri artık kendi dağıtım paketlerinde, `mcp-types` içinde yaşıyor. pydantic ve typing-extensions dışında hiçbir şeye bağımlı değildir; bu yüzden bir ağ geçidi, vekil sunucu ya da kod üreteci bir HTTP yığını kurmadan MCP'nin protokol veri biçimlerini tüketebilir: böyle bir proje `mcp-types` paketini kurar ve `mcp_types`'ı import eder. `mcp`'nin kendisi bu pakete tam sürümle bağımlıdır ve onu yeniden dışa açar; dolayısıyla SDK'ya bağımlı kod `import mcp.types as types` ve `from mcp.types import Tool` yazmaya devam eder (kalıcı bir takma ad, her ad aynı nesne) ve yalnızca tek gerçek bağımlılığını, `mcp`'yi bildirir. Pratik kural: hangi pakete gerçekten bağımlıysanız onun üzerinden import edin.
+Protokol türleri artık kendi dağıtım paketlerinde, `mcp-types` içinde. pydantic ve typing-extensions dışında hiçbir şeye bağımlı değildir; bu yüzden bir ağ geçidi, vekil sunucu ya da kod üreteci bir HTTP yığını kurmadan MCP'nin protokol veri biçimlerini tüketebilir: böyle bir proje `mcp-types` paketini kurar ve `mcp_types`'ı import eder. `mcp`'nin kendisi bu pakete tam sürümle bağımlıdır ve onu yeniden dışa açar; dolayısıyla SDK'ya bağımlı kod `import mcp.types as types` ve `from mcp.types import Tool` yazmaya devam eder (kalıcı bir takma ad, her ad aynı nesne) ve yalnızca tek gerçek bağımlılığını, `mcp`'yi bildirir. Pratik kural: hangi pakete gerçekten bağımlıysanız onun üzerinden import edin.
 
 Bu türlerde her Python özniteliği artık snake_case: `result.is_error`, `tool.input_schema`, `listing.next_cursor`. İletilen JSON tam eskisi gibi camelCase; yalnızca özniteliklerin yazımı değişti. İki sıkı varsayılan da beraberinde gelir: bilinmeyen alanlar geri döndürülmek yerine yok sayılır (fazlalıkları `_meta`'ya koyun) ve her iki taraf da trafiği üzerinde anlaştıkları protokol sürümüne göre doğrular. Yeniden adlandırma tablosu için **[Geçiş kılavuzu](migration.md#field-names-changed-from-camelcase-to-snake_case)** sayfasına bakın.
 

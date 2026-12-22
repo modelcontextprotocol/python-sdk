@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, 18392e805dde6717, c30d50df43f9b55c]
+  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, c6d338e9b9509bef, 19f961d60f3f6840]
   tool: 1
 ---
 # İptal {#cancellation}
@@ -50,11 +50,17 @@ Prompt ve kaynak fonksiyonları tam olarak araçlar gibi iptal edilir.
     `json_response=True` ve eski nesil bağlantıda `stateless_http=True`. Bu durumlarda işleyici,
     istemci ne yapmış olursa olsun sonuna kadar çalışır.
 
+Hem JSON yanıtlarını korumak hem de iptal edebilmek için `json_cancel_on_disconnect=True` ekleyin:
+
+```python
+mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconnect=True)
+```
+
 ## Özet {#recap}
 
 * İstemci bir çağrıdan vazgeçtiğinde SDK işleyiciyi iptal eder: araç, prompt ya da kaynak.
 * `async def`: temizliği bir `finally` bloğunda yapın, await kullanan temizliği de `anyio.move_on_after(seconds, shield=True)` içine koyun.
 * Düz `def`: iş birimleri arasında `anyio.from_thread.check_cancelled()` fonksiyonunu çağırın, yoksa araç sonuna kadar çalışır. Temizlik için düz bir `finally` yeter.
-* `json_response=True` (modern bağlantılar) ve `stateless_http=True` (eski nesil bağlantılar) iptali devre dışı bırakır.
+* `json_response=True` (modern bağlantılar) ve `stateless_http=True` (eski nesil bağlantılar) iptali devre dışı bırakır. Modern bağlantılarda `json_cancel_on_disconnect=True` iptali yeniden etkinleştirir.
 
 İlerleme ve iptal, çalışan bir araç ile onu *çağıran* arasındadır. Aracın *sizin* için, yani sunucuyu işleten kişi için log'a yazdığı satırlar ise ayrı bir kanaldır: **[Log kaydı](logging.md)**.

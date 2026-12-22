@@ -9,7 +9,7 @@
 #
 # Baseline established against the harness pinned via CONFORMANCE_PKG in
 # .github/workflows/conformance.yml. New conformance releases are adopted by
-# deliberately bumping that pin and reconciling all three expected-failures
+# deliberately bumping that pin and reconciling all four expected-failures
 # files in the same change.
 #
 # Entries are grouped by SEP. As each SEP lands in the SDK the corresponding
@@ -29,7 +29,7 @@ client:
   - auth/dpop-nonce:sep-1932-client-fresh-proof
   - auth/dpop-nonce:sep-1932-client-as-nonce
   - auth/dpop-nonce:sep-1932-client-rs-nonce
-  # Workload identity federation: the OAuth client does not implement the
+  # Workload identity federation: OAuthClientProvider does not implement the
   # urn:ietf:params:oauth:grant-type:jwt-bearer grant (it answers with
   # authorization_code). Per-check for the same reason.
   - auth/wif-jwt-bearer:wif-grant-type

@@ -15,12 +15,13 @@ from inline_snapshot import snapshot
 from mcp_types import REQUEST_TIMEOUT, CallToolResult, ErrorData, JSONRPCNotification, TextContent
 from trio.testing import MockClock
 
-from mcp import MCPError
+from mcp import MCPError, RequestTimeoutError
 from mcp.client import ClientRequestContext
 from mcp.client._memory import InMemoryTransport
 from mcp.client.client import Client
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.message import SessionMessage
+from tests.interaction._connect import connect_over_streamable_http
 from tests.interaction._helpers import RecordingTransport
 from tests.interaction._requirements import requirement
 
@@ -55,7 +56,7 @@ async def test_request_timeout_fails_the_pending_call() -> None:
     server = Server("blocker", on_call_tool=call_tool)
 
     async with Client(server, mode="legacy") as client:
-        with pytest.raises(MCPError) as exc_info:
+        with pytest.raises(RequestTimeoutError) as exc_info:
             await client.call_tool("block", {}, read_timeout_seconds=0.000001)
 
         # The request was already on the wire: the handler started and was then cancelled.
@@ -95,7 +96,7 @@ async def test_server_request_timeout_sends_cancellation_to_the_client() -> None
                 max_tokens=8,
             )
         )
-        with pytest.raises(MCPError) as exc_info:
+        with pytest.raises(RequestTimeoutError) as exc_info:
             await ctx.session.send_request(request, types.CreateMessageResult, request_read_timeout_seconds=0.000001)
         errors.append(exc_info.value.error)
         release.set()
@@ -186,7 +187,7 @@ async def test_session_level_timeout_applies_to_every_request() -> None:
     server = Server("blocker", on_call_tool=call_tool)
 
     async with Client(server, mode="legacy", read_timeout_seconds=0.05) as client:
-        with pytest.raises(MCPError) as exc_info:
+        with pytest.raises(RequestTimeoutError) as exc_info:
             await client.call_tool("block", {})
 
     assert exc_info.value.error == snapshot(
@@ -195,3 +196,29 @@ async def test_session_level_timeout_applies_to_every_request() -> None:
             message="Request 'tools/call' timed out",
         )
     )
+
+
+@requirement("protocol:timeout:basic")
+@requirement("client-transport:http:cancel-closes-stream")
+@pytest.mark.parametrize(
+    "anyio_backend", [pytest.param(("trio", {"clock": MockClock(autojump_threshold=0)}), id="trio-mockclock")]
+)
+async def test_a_2026_call_that_times_out_raises_and_stops_the_handler() -> None:
+    """The caller gets a timeout error and the server stops working on the call. Spec-recommended."""
+    stopped = anyio.Event()
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "block"
+        try:
+            await anyio.Event().wait()
+        finally:
+            stopped.set()
+        raise NotImplementedError
+
+    async with connect_over_streamable_http(
+        Server("slow", on_call_tool=call_tool), spec_version="2026-07-28"
+    ) as client:
+        with anyio.fail_after(5):
+            with pytest.raises(RequestTimeoutError):
+                await client.call_tool("block", read_timeout_seconds=1)
+            await stopped.wait()

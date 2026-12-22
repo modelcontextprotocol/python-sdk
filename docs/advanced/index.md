@@ -11,8 +11,10 @@ layer is in the way:
   can *only* do on the low-level `Server`.
 * **[Header parameters](header-parameters.md)**: let a gateway route a tool call on one
   of its arguments.
-* **[Extensions](extensions.md)** and **[MCP Apps](apps.md)**: the protocol's
-  extension surface. Compose extension packages into a server, or write your own.
+* **[Using extensions](extensions.md)**: enable optional features such as **[MCP Apps](apps.md)**
+  and **[Skills](skills.md)**.
+* **[Writing an extension](writing-extensions.md)**: add your own feature to MCP.
+  **[Extension points](extension-points.md)** lists the APIs that extensions use.
 
 A few things you might reasonably look for here live where you'd actually use them
 instead:

@@ -1,191 +1,129 @@
 ---
 translation:
-  sections: [05891e7cc1938a13, b3c01a6af28c51ee, 6eba6ce094f4417e, 125f28588c85dd7b, ddd8969b698ca11c, ed6af2df4b656dff]
+  sections: [d3263b27556c70c3, 015d349b2dda83ce, 6e562895b0edf3a0, 23baab78107ff2e3, 79f5223a8739e511, 51848ceb46f5050b, 9a1b13e1f60d8a8a]
   tool: 1
 ---
-# Extensões {#extensions}
+# Usando extensões {#using-extensions}
 
-Uma **extensão** é um pacote opcional de comportamento MCP reunido sob um único identificador.
+Uma **extensão** adiciona uma funcionalidade opcional ao MCP. Ela funciona quando tanto o servidor quanto o cliente oferecem suporte a essa funcionalidade.
 
-Em um servidor, ela pode contribuir com ferramentas (tools), recursos e novos métodos de requisição, e pode envolver `tools/call`. Em um cliente, ela pode reivindicar formatos extras de resultado de `tools/call` e observar notificações de fornecedores. Cada lado se anuncia no seu próprio `capabilities.extensions`, e nada muda para quem não pediu nada. Esse é o contrato ([SEP-2133](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2133)), e ele tem uma regra de ouro: **extensões vêm desligadas por padrão**.
+O SDK inclui duas extensões, e você pode instalar outras como pacotes Python:
 
-## Usando uma extensão {#using-an-extension}
+* **[Skills](skills.md)** permite que um servidor dê a um agente instruções para uma tarefa, como processar um reembolso.
+* **[MCP Apps](apps.md)** permite que uma ferramenta (tool) mostre ao usuário uma interface HTML interativa.
 
-Passe as instâncias na construção:
+As extensões vêm desativadas por padrão. Para ativar uma, passe-a em `extensions=[...]` ao criar seu servidor ou cliente.
 
-```python title="server.py"
---8<-- "docs_src/extensions/tutorial001.py"
+Os exemplos desta página usam a extensão Skills, que precisa do extra `skills`:
+
+```bash
+uv add "mcp[cli,skills]"
 ```
 
-Pronto. O servidor agora anuncia `io.modelcontextprotocol/ui` em `capabilities.extensions` e serve tudo o que a extensão contribui.
+## Em um servidor {#using-an-extension}
 
-`Apps` é a extensão de referência embutida, e ela tem uma página própria: **[MCP Apps](apps.md)**.
+Crie a extensão e passe-a para o `MCPServer`:
 
-!!! note
-    As extensões são fixadas na construção. Não existe um `add_extension` para chamar depois: o mapa de capacidades de um servidor não deve mudar enquanto há clientes conectados a ele.
-
-O mapa de capacidades viaja em `server/discover`, que é um caminho da **2026-07-28**. Um handshake `initialize` legado não tem onde colocá-lo, então um cliente legado simplesmente não enxerga a extensão. Projete pensando nisso: uma extensão *amplia* um servidor, ela não pode ser a única forma de usá-lo.
-
-## Escrevendo a sua {#writing-your-own}
-
-Herde de `Extension` e sobrescreva apenas o que precisar. Todo método tem um padrão.
-
-### O identificador {#the-identifier}
-
-```python
---8<-- "docs_src/extensions/tutorial002.py"
+```python title="server.py" hl_lines="3 6"
+--8<-- "docs_src/skills/tutorial001.py"
 ```
 
-O identificador é uma string `vendor-prefix/name` que segue a gramática de chaves `_meta` da especificação: rótulos separados por ponto (cada um começa com uma letra e termina com uma letra ou dígito), uma barra e então o nome. Ele é validado **quando a classe é definida**, então um erro de digitação não espera o servidor subir:
+Cada extensão recebe seus próprios argumentos. `Skills` recebe o diretório que contém suas skills. Crie uma skill nele:
 
-```text
-TypeError: Stamps.identifier must be a `vendor-prefix/name` string
-(reverse-DNS prefix required), got 'stamps'
+```markdown title="skills/refunds/SKILL.md"
+---
+name: refunds
+description: Handle a refund. Use when a customer wants to return a book.
+---
+
+Call `get_order`. If the book arrived in the last 30 days, call `request_refund`.
 ```
 
-Use como prefixo um domínio que você controla. `io.modelcontextprotocol/*` é reservado para extensões especificadas pelo próprio projeto MCP.
+Ativar a extensão muda duas coisas:
 
-### Contribuindo com ferramentas {#contributing-tools}
+* O servidor passa a tratar novas requisições. Por exemplo, Skills adiciona uma requisição que lista as skills do servidor.
+* O servidor lista a extensão nas suas **capacidades**, que informam aos clientes a que ele oferece suporte.
 
-A menor extensão útil é uma ferramenta e um mapa de configurações:
+Um cliente sem suporte a Skills ainda pode se conectar e chamar as ferramentas.
 
-```python title="server.py" hl_lines="16 18-19 21-22 25"
---8<-- "docs_src/extensions/tutorial003.py"
+## Em um cliente {#using-a-client-extension}
+
+O cliente usa uma classe diferente da do servidor. Para Skills, é a `SkillsClientExtension`:
+
+```python title="client.py" hl_lines="4 8-10"
+--8<-- "docs_src/extensions/skills_client.py"
 ```
 
-* `tools()` retorna `ToolBinding`s. O servidor registra cada uma exatamente como se você tivesse chamado `mcp.add_tool(...)` por conta própria: mesma geração de schema, mesma injeção de `Context`, tudo igual.
-* `settings()` é o valor anunciado em `capabilities.extensions["com.example/stamps"]`. Retorne `{}` (o padrão) para anunciar a extensão sem configurações.
-* A extensão nunca recebe o servidor. Ela declara contribuições como dados; o `MCPServer` as consome. Não existe um `self.server` para modificar.
+* `extensions=[SkillsClientExtension()]` ativa a extensão. O cliente informa ao servidor que oferece suporte a Skills.
+* `client.extension(SkillsClientExtension)` encontra a extensão que você ativou e retorna o objeto que envia as requisições dela: aqui,
+  um `SkillsClient`. Só funciona dentro do bloco `async with`.
+* `skills.list_skills()` pede ao servidor as skills dele.
 
-Sirva-a por HTTP, e um cliente é a prova:
+Inicie o servidor:
 
 ```console
 uv run mcp run server.py --transport streamable-http
 ```
 
-```python title="client.py" hl_lines="7-11"
---8<-- "docs_src/extensions/tutorial003_client.py"
+Depois execute `uv run client.py` em um segundo terminal:
+
+```text
+refunds: Handle a refund. Use when a customer wants to return a book.
 ```
 
-Todo `server.py` desta página é servido com esse comando, e todo `client.py` roda ao lado dele com `python client.py` em um segundo terminal.
+### Verificando se um servidor oferece suporte a uma extensão {#checking-that-a-server-supports-an-extension}
 
-### Servindo seus próprios métodos {#serving-your-own-methods}
-
-Uma extensão pode registrar **novos métodos de requisição**: seus próprios verbos, servidos ao lado dos da especificação:
-
-```python title="server.py" hl_lines="14-20 24 33-41"
---8<-- "docs_src/extensions/tutorial004.py"
-```
-
-* `SearchParams` herda de `RequestParams`, então o envelope `_meta` de 2026 é analisado de forma uniforme e seu handler recebe parâmetros validados, nunca um dict cru. Limite o que o cliente controla: `Field(ge=1, le=100)` rejeita um `limit` absurdo antes que seu código aloque qualquer coisa para ele.
-* `require_client_extension(ctx, EXTENSION_ID)` é a barreira: um cliente que não declarou a extensão recebe o erro `-32021` (capacidade obrigatória do cliente ausente), com o payload `requiredCapabilities` legível por máquina que a especificação pede.
-* `protocol_versions=frozenset({"2026-07-28"})` fixa o método em uma única versão de protocolo. Em qualquer outra versão o cliente recebe `METHOD_NOT_FOUND`, exatamente como se o método não existisse ali. Para esse cliente, não existe.
-
-Os métodos são **estritamente aditivos**. O SDK impõe isso na construção, não em tempo de execução:
-
-* Um `MethodBinding` para um método definido pela especificação (`tools/list`, `completion/complete`, ...) lança `ValueError` quando o binding é construído. Os verbos centrais pertencem ao servidor.
-* Duas extensões vinculando o mesmo método lançam quando a segunda se registra. A última escrita vencer é como plugins corrompem uns aos outros; não fazemos isso.
-* Um conjunto `protocol_versions` vazio também lança: um método que nunca pode ser servido é um bug, não uma configuração.
-
-### O lado do cliente {#the-client-side}
-
-O cliente é um programa à parte, e carrega as duas metades da história do cliente:
-
-```python title="client.py" hl_lines="21-23 27-30"
---8<-- "docs_src/extensions/tutorial004_client.py"
-```
-
-* `Client(..., extensions=[advertise(EXTENSION_ID)])` declara a extensão. As declarações viram `ClientCapabilities.extensions`: em uma conexão 2026-07-28 o mapa viaja no envelope `_meta` de cada requisição, então o servidor o vê em **toda** requisição; em uma conexão legada ele vai no handshake `initialize`. O código do servidor não se importa com qual: `require_client_extension(ctx, ...)` e `ctx.session.check_client_capability(...)` leem a fonte certa nos dois caminhos.
-* Métodos de fornecedor descem uma camada para `client.session.send_request(...)`; `Client` só ganha métodos de primeira classe para verbos da especificação. `send_request` aceita qualquer subclasse de `Request`, então a requisição do fornecedor passa como está.
-* `SearchRequest` e os dois modelos que ela carrega são o contrato de protocolo da extensão, então o cliente os declara por conta própria. Uma extensão publicada os distribuiria em um pacote que os dois lados importam.
-
-### Interceptando `tools/call` {#intercepting-toolscall}
-
-O único hook interceptador. Sobrescreva `intercept_tool_call` para observar, curto-circuitar ou vetar uma chamada de ferramenta:
-
-```python title="server.py" hl_lines="17-24"
---8<-- "docs_src/extensions/tutorial005.py"
-```
-
-* `params` é o `CallToolRequestParams` validado: você recebe `params.name` e `params.arguments` sem tocar em JSON cru. É também o que decide qual chamada de ferramenta é executada: passar um contexto reescrito por `call_next` muda o que o handler observa em `ctx`, não a invocação da ferramenta. Reescrita de requisição no nível do protocolo pertence ao [Middleware](middleware.md).
-* `call_next(ctx)` executa o resto da cadeia e retorna o resultado do handler. Retorne-o sem alterações (observar), retorne outra coisa (substituir) ou lance um `MCPError` (recusar). O que você retornar é serializado como qualquer resultado de handler, incluindo o carimbo de identidade `serverInfo` da era 2026, então um interceptador que curto-circuita nunca produz uma resposta anônima ou fora do schema.
-* Com várias extensões, os interceptadores se aninham na ordem de registro: a primeira extensão em `extensions=[...]` é a mais externa.
-* A implementação padrão é um repasse direto, e um servidor cujas extensões nunca sobrescrevem esse hook mantém o handler puro de `tools/call` intocado. Você não paga pelo que não usa.
-
-O hook envolve `tools/call` e nada mais. Para preocupações que valem para toda mensagem, use o [Middleware](middleware.md). É para isso que ele serve.
-
-## Usando uma extensão de cliente {#using-a-client-extension}
-
-Uma **extensão de cliente** é o mesmo contrato visto do lado consumidor: um pacote de comportamento do lado do cliente reunido sob um único identificador. Aqui o servidor responde a `buy` com um recibo a resgatar em vez da mercadoria, e só para um cliente que declarou a extensão:
-
-```python title="server.py" hl_lines="22-25"
---8<-- "docs_src/extensions/tutorial006.py"
-```
-
-No cliente, passe as instâncias para `Client(extensions=[...])` e chame as ferramentas normalmente:
-
-```python title="client.py" hl_lines="33-35"
---8<-- "docs_src/extensions/tutorial006_client.py"
-```
-
-`call_tool("buy", ...)` retorna um `CallToolResult` comum, como toda outra chamada. O que a extensão mudou: o servidor agora pode responder a `buy` com um **formato de resultado** `receipt` em vez de um resultado final, e `Receipts` o finaliza (aqui, resgatando o recibo com uma chamada seguinte) antes de `call_tool` retornar. Nada muda no ponto da chamada.
-
-Tire a extensão e nada disso existe: a barreira do servidor recusa um cliente que não a declarou (erro -32021), e um formato reivindicado vindo de um servidor que pula a barreira falha na validação, exatamente como a especificação exige para um `resultType` não reconhecido. Desligado por padrão, nas duas pontas da conexão.
-
-Para anunciar um identificador **sem** nenhum comportamento do lado do cliente (o servidor faz a barreira pela capacidade, o cliente não faz nada, como no cliente de busca acima), use `advertise()`:
+Toda extensão tem um **identificador**, como `io.modelcontextprotocol/skills`. Se você se conecta a servidores que
+não controla, procure o identificador nas capacidades do servidor antes de usar a extensão:
 
 ```python
+def supports_skills(client: Client) -> bool:
+    extensions = client.server_capabilities.extensions or {}
+    return "io.modelcontextprotocol/skills" in extensions
+```
+
+### Extensões sem classe de cliente {#extensions-without-a-client-class}
+
+MCP Apps não tem classe de cliente, porque é o seu próprio código que exibe o HTML. Para informar ao servidor que seu cliente oferece suporte a
+MCP Apps, use `advertise()`. Essa função recebe o identificador e as configurações que a especificação da extensão exigir, e
+retorna uma extensão para você passar ao `Client`:
+
+```python
+from mcp import Client
 from mcp.client import advertise
 
-client = Client("http://localhost:8000/mcp", extensions=[advertise("com.example/search")])
+apps = advertise("io.modelcontextprotocol/ui", {"mimeTypes": ["text/html;profile=mcp-app"]})
+client = Client("http://localhost:8000/mcp", extensions=[apps])
 ```
 
-## Escrevendo uma extensão de cliente {#writing-a-client-extension}
+## No Server de baixo nível {#on-the-low-level-server}
 
-Herde de `ClientExtension` e sobrescreva apenas o que precisar. Três tipos de contribuição, cada um com um padrão: `settings()`, `claims()` e `notifications()`.
+**[O Server de baixo nível](low-level-server.md)** não tem o argumento `extensions`. Chame `apply_extensions` uma única vez, com todas as
+suas extensões, antes de o servidor iniciar:
 
-```python title="client.py" hl_lines="16-17 25-26 28-29"
---8<-- "docs_src/extensions/tutorial006_client.py"
+```python title="server.py" hl_lines="7"
+--8<-- "docs_src/skills/tutorial003.py"
 ```
 
-* O identificador segue a mesma gramática do servidor, validada quando a classe é definida.
-* `claims()` retorna `ResultClaim`s: uma tag de protocolo, o modelo que a analisa e o resolvedor que a finaliza. O modelo precisa fixar a tag com `result_type: Literal["receipt"]` e não pode herdar dos tipos de resultado centrais do verbo; as duas coisas são impostas quando a claim é construída. Campos de fornecedor como `receipt_token` viajam pela conexão como estão: um formato substituído chega ao cliente literalmente.
-* O resolvedor recebe o modelo analisado e um `ClaimContext`; `ctx.session` é o mesmo handle público que `client.session`, então as chamadas seguintes são chamadas comuns de sessão. Ele retorna o `CallToolResult` normal do verbo.
-* `settings()` é o valor anunciado em `ClientCapabilities.extensions[identifier]`, lido uma vez na construção do `Client`.
+Uma extensão que adiciona ferramentas, como MCP Apps, só funciona no `MCPServer`.
 
-`notifications()` declara notificações de servidor de fornecedor a observar:
+## Antes de ativar uma extensão {#what-an-extension-cannot-do}
 
-```python
-def notifications(self) -> Sequence[NotificationBinding[Any]]:
-    return [NotificationBinding(method="notifications/receipts", params_type=ReceiptEvent, handler=self.on_receipt)]
-```
+Uma extensão roda no seu processo. Ela pode ler e alterar requisições e resultados, mesmo depois que o seu próprio
+**[middleware](middleware.md)** já os verificou, então ative apenas extensões em que você confia.
 
-O handler recebe parâmetros validados um de cada vez, na ordem de despacho. Ele observa; não pode vetar nem responder.
+`client.extension()` e `apply_extensions` são [provisórios](extension-points.md#provisional-apis), ou seja,
+podem mudar em uma versão menor da série 2.x.
 
-Duas regras discretas. As claims ficam ativas apenas em conexões 2026-07-28, e o anúncio de capacidade as acompanha: em uma conexão legada as claims se dissolvem e o identificador sai do anúncio junto com elas, então o cliente nunca anuncia uma extensão cujos formatos ele rejeitaria. E quando você mesmo quer o formato reivindicado em vez do resolvedor, chame `client.session.call_tool(..., allow_claimed=True)`; sem essa flag, um formato reivindicado que chega a um chamador no nível da sessão lança `UnexpectedClaimedResult`.
+## Escrevendo a sua própria extensão {#writing-your-own}
 
-### Verbos de extensão {#extension-verbs}
+<span id="the-identifier"></span><span id="contributing-tools"></span><span id="serving-your-own-methods"></span>
+<span id="the-client-side"></span><span id="intercepting-toolscall"></span><span id="extension-verbs"></span>
+<span id="writing-a-client-extension"></span>
+Para adicionar sua própria funcionalidade ao MCP, veja **[Escrevendo uma extensão](writing-extensions.md)**.
 
-Os métodos de requisição próprios de uma extensão não precisam de registro no lado do cliente. Um tipo de requisição de fornecedor herda de `mcp.types.Request` e passa por `client.session.send_request`, como em [Servindo seus próprios métodos](#serving-your-own-methods). Considere um servidor cuja extensão serve um único verbo sobre um job nomeado:
+## Recapitulando {#recap}
 
-```python title="server.py" hl_lines="12-13 30"
---8<-- "docs_src/extensions/tutorial007.py"
-```
-
-Um acréscimo no cliente: quando uma chave de params precisa viajar no header `Mcp-Name` (especificações de extensão como tasks exigem isso para seus verbos), o tipo de requisição declara `name_param`:
-
-```python title="client.py" hl_lines="20-23 28-29"
---8<-- "docs_src/extensions/tutorial007_client.py"
-```
-
-A sessão espelha `params["jobId"]` em `Mcp-Name` em todo caminho de envio, e um valor ausente falha de forma explícita em vez de omitir silenciosamente um header obrigatório.
-
-## O que uma extensão não pode fazer {#what-an-extension-cannot-do}
-
-A superfície de contribuição é **fechada** de propósito. No servidor: configurações, ferramentas, recursos, métodos, um interceptador de `tools/call`. No cliente: configurações, claims de resultado, bindings de notificação. Uma extensão não pode:
-
-* **Alcançar o host.** Ela declara dados; não guarda nenhuma referência ao servidor nem ao cliente.
-* **Substituir comportamento central.** Métodos da especificação e tags de resultado centrais são rejeitados na construção (`initialize` é reservado pelo runner sem exceção); já um binding de notificação encoberto pelo vocabulário central fica em silêncio com um aviso.
-* **Registrar-se depois.** Depois que `MCPServer(...)` ou `Client(...)` retorna, o conjunto de extensões é o que é.
-
-Se você está brigando com essas paredes, não está escrevendo uma extensão. Está escrevendo um fork. As paredes são a funcionalidade: um usuário que lê `extensions=[Apps(), Stamps()]` sabe *tudo* o que essas duas podem ter tocado.
+* Passe as extensões em `extensions=[...]` para o `MCPServer` ou o `Client`. Para o `Server` de baixo nível, chame `apply_extensions`.
+* `client.extension(...)` retorna o objeto que envia as requisições de uma extensão.
+* `client.server_capabilities.extensions` informa a quais extensões um servidor oferece suporte.

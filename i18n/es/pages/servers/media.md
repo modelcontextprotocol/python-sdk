@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # Multimedia {#media}
@@ -79,6 +79,8 @@ Con `path=` no hay nada que declarar: el archivo se lee cuando se construye el r
 * `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`.
 
 Un sufijo que no reconoce recurre a `application/octet-stream`.
+
+`format=` acepta los mismos sufijos, sin el punto: `format="jpg"` es `image/jpeg` y `format="mp3"` es `audio/mpeg`. Un formato que no reconoce se convierte en `image/<format>` o `audio/<format>`.
 
 !!! check
     Con `data=` no hay nombre de archivo, así que no hay nada de lo que deducir. Olvida `format=` y

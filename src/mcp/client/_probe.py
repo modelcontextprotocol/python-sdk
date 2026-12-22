@@ -10,7 +10,8 @@ Every ``MCPError`` falls back except ``-32022`` with a disjoint modern-only
 4xx rejections (no JSON-RPC body) into ``MCPError`` codes, so those reach
 the same path. Any non-``MCPError`` exception (network/connection errors,
 anyio cancellation) propagates to the caller; an outage or in-process bug
-is never an era verdict.
+is never an era verdict. That includes a network error the transport
+reports as the cause of a `ConnectionClosedError`.
 
 A successful ``DiscoverResult`` whose ``supportedVersions`` shares no modern
 version with this client is treated the same way: the server speaks discover
@@ -38,7 +39,7 @@ from mcp_types.version import (
 from pydantic import ValidationError
 
 from mcp.client.session import ClientSession
-from mcp.shared.exceptions import MCPError
+from mcp.shared.exceptions import ConnectionClosedError, MCPError
 
 
 def _parse_supported(data: Any) -> list[str] | None:
@@ -69,6 +70,8 @@ async def negotiate_auto(session: ClientSession) -> None:
         try:
             raw = await session.send_discover(version)
         except MCPError as e:
+            if isinstance(e, ConnectionClosedError) and e.__cause__ is not None:
+                raise  # a network error says nothing about the server's era
             if e.code == UNSUPPORTED_PROTOCOL_VERSION:
                 supported = _parse_supported(e.error.data)
                 mutual = [v for v in MODERN_PROTOCOL_VERSIONS if v in (supported or ())]

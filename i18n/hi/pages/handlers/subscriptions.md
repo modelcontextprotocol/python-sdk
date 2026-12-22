@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [60a9de8a0bdaa531, 6693607ea56d8bd6, a61d660c8029e04a, 8f7e82fcb88df8a9, b165db51249ff8ed, b8bc624a627ead9b, 2139e68e36d9e621, 7c0e57030b622139, 34ab1af2b9ab5b45]
+  sections: [60a9de8a0bdaa531, 6693607ea56d8bd6, a61d660c8029e04a, 4cf6ba5efbce1d0c, b165db51249ff8ed, b8bc624a627ead9b, 2139e68e36d9e621, 7c0e57030b622139, 34ab1af2b9ab5b45]
   tool: 1
 ---
 # Subscriptions {#subscriptions}
@@ -61,7 +61,7 @@ default रूप से हर माँगा गया kind और URI मा
 * `ctx.params` कच्ची request है, इसलिए middleware खुद उसे `SubscriptionsListenRequestParams` में validate करता है और वह filter पढ़ता है जो client ने माँगा था।
 * मना करने का मतलब `call_next(ctx)` से पहले `MCPError` raise करना है: client को वह error मिलता है और कोई stream नहीं, और connection चलता रहता है। message एक जैसा रखें, किसी URI का नाम न लें, ताकि मना करने से कभी यह पक्का न हो कि कौन से URIs सुरक्षित हैं।
 * एक ही `can_access(user, uri)` दोनों सवालों का जवाब देता है। resource handler उससे `resources/read` पर पूछता है; middleware उससे `subscriptions/listen` पर पूछता है। table की जगह database या अपना RBAC system रख दें, और दोनों कदम मिलाकर चलते रहते हैं।
-* फ़ैसला stream के पूरे जीवनकाल तक लागू रहता है। हर event पर दोबारा जाँच नहीं होती, इसलिए अगर किसी caller की पहुँच stream के बीच में खत्म हो सकती है (expire होता token), तो जब ऐसा हो तब उस caller का connection बंद कर दें।
+* फ़ैसला stream के पूरे जीवनकाल तक लागू रहता है। अगर stream के खुले रहने के दौरान किसी caller की permissions बदल सकती हैं, तो [हर notification को भी जाँचें](../advanced/middleware.md#stopping-notifications-when-a-user-loses-access)। अगर caller का token expire हो जाए, तो उसका connection बंद कर दें।
 
 middleware का पूरा contract, यह और क्या-क्या wrap करता है और इसे provisional क्यों कहा गया है, यह सब **[Middleware](../advanced/middleware.md)** पर है।
 

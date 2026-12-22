@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -60,20 +60,20 @@ trace सबसे ज़्यादा काम का तब होता �
 
 अगर inbound message में कोई trace context नहीं है, जैसे ऐसे client से आई request जो SDK नहीं है, तो server span बिल्कुल नया orphan trace शुरू करने के बजाय server पर जो भी span पहले से current है उसी का child बन जाता है।
 
+fail हुआ tool call दोनों तरफ़ दिखता है। जब result में `is_error=True` हो, तो client span और server span दोनों को error status मिलता है, और `error.type` की value `"tool_error"` set होती है।
+
 ## इसे बंद करना {#turning-it-off}
 
 tracing एक middleware है, आपके server की सूची में पहला। अगर आप सच में ऐसा server चाहते हैं जो कोई span emit न करे, तो इसे हटा दें:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    उस import में आगे underscore है, और यह जानबूझकर है। class provisional है, ठीक वैसे ही जैसे [`Server.middleware`](../advanced/middleware.md) provisional है, इसलिए import path के बदलने की उम्मीद रखें। आपको इसकी ज़रूरत लगभग कभी नहीं पड़ती: जब कोई exporter install न हो तो spans मुफ़्त हैं, इसलिए आम जवाब यही है कि उन्हें चालू रहने दें और exporter install न करें।
+    जो भी middleware सबसे पहले हो, यह line उसी को हटा देती है, इसलिए इसे server बनाने के तुरंत बाद एक ही बार चलाएँ। दोबारा चलाने पर यह चुपचाप उस middleware को हटा देती है जो [`requestState` की सुरक्षा करता है](../handlers/multi-round-trip.md#protecting-requeststate)।
+
+    [middleware की सूची](../advanced/middleware.md) provisional है, इसलिए मानकर चलें कि इसमें बदलाव होगा। आपको इसकी ज़रूरत लगभग कभी नहीं पड़ती: जब कोई exporter install न हो तो spans मुफ़्त हैं, इसलिए आम जवाब यही है कि उन्हें चालू रहने दें और exporter install न करें।
 
 ## सारांश {#recap}
 

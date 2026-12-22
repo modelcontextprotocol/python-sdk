@@ -16,7 +16,7 @@
 #
 # Baseline established against the harness pinned via CONFORMANCE_PKG in
 # .github/workflows/conformance.yml. New conformance releases are adopted by
-# deliberately bumping that pin and reconciling all three expected-failures
+# deliberately bumping that pin and reconciling all four expected-failures
 # files in the same change.
 #
 # Entries are grouped by what unblocks them. As each gap closes the

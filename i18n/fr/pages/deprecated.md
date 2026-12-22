@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, c3d1099701156881, e185a1b8e53669f6]
+  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, 55bf58577cc512cc, d1337ebb3de71db1, c7e581242422e076]
   tool: 1
 ---
 # Fonctionnalités obsolètes {#deprecated-features}
@@ -143,8 +143,15 @@ Il ne s’agit pas de changements de la spécification, seulement d’usages du 
 | Obsolète | Ce que vous faites à la place |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | `FuncMetadata.validate_arguments()` puis `FuncMetadata.call_fn()`. Seul du code qui pilote directement `FuncMetadata` (une sous-classe personnalisée de `Tool`, par exemple) l’a jamais appelée. |
+| `*args` ou un paramètre uniquement positionnel sur un outil, un prompt ou un modèle de ressource, ou `**kwargs` sur un outil ou un prompt | Déclarez chaque argument comme un paramètre nommé ordinaire, car le SDK les passe par leur nom. Si `*args, **kwargs` provient d’un décorateur, faites-lui utiliser `functools.wraps` ; si vous générez la fonction d’un outil à l’exécution, définissez son attribut `__signature__`. La version 3.0 lève `InvalidSignature` à l’enregistrement. |
 | `AuthSettings(resource_server_url=...)` sans `validate_token_resource=` | Définissez-le : `True` fait refuser au serveur les jetons porteurs que votre vérificateur ne signale pas comme émis pour `resource_server_url`, `False` indique que votre vérificateur contrôle lui-même l’audience du jeton (voir **[Autorisation](run/authorization.md#a-token-verifier)**). Non défini, il se comporte comme `False` ; la version 3.0 fait de `True` la valeur par défaut dès que `resource_server_url` est défini. |
-| `ClientCredentialsOAuthProvider(...)` ou `PrivateKeyJWTOAuthProvider(...)` sans `issuer=` | Passez `issuer=` pour nommer le serveur d’autorisation qui a émis les identifiants (voir **[Écrire des clients OAuth](client/oauth-clients.md#machine-to-machine)**). Sans lui, c’est le serveur MCP qui décide quel serveur d’autorisation les reçoit ; la version 3.0 rend ce paramètre nommé obligatoire. |
+| `ClientCredentialsOAuthProvider(...)` ou `PrivateKeyJWTOAuthProvider(...)` sans `issuer=` | Passez `issuer=` pour nommer le serveur d’autorisation qui a émis les identifiants (voir **[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)**). Sans lui, c’est le serveur MCP qui décide quel serveur d’autorisation les reçoit ; la version 3.0 rend ce paramètre nommé obligatoire. |
+| `MCPServer(dependencies=...)` | Seules les commandes `mcp dev` et `mcp install` lisent ce paramètre. Passez-leur plutôt `--with pandas`, ou `--with-editable .` pour installer votre projet et ses dépendances. Pour partager votre serveur, faites-en un paquet (voir **[Publier sur PyPI](get-started/real-host.md#publish-to-pypi)**). |
+| Un client OAuth qui se rabat sur toutes les portées (scopes) listées par le serveur d’autorisation lorsque le serveur MCP n’en précise aucune | Passez une fonction de rappel `select_scopes=` qui renvoie, par leur nom, les portées dont vous avez besoin (voir **[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)**) ; en version 3.0, la fonction de rappel ne recevra pas non plus la liste du serveur d’autorisation. Si le serveur MCP est le vôtre, définissez-y plutôt `scopes_supported` et `resource_server_url` (voir **[Autorisation](run/authorization.md#optional-scopes)**). |
+
+## Fournisseurs OAuth obsolètes {#deprecated-oauth-providers}
+
+`OAuthClientProvider` et les autres fournisseurs de `mcp.client.auth` sont obsolètes, et `mcp.client.oauth` les remplace. Ils fonctionnent toujours, et cette obsolescence ne déclenche aucun avertissement. Consultez **[Migrer depuis OAuthClientProvider](client/oauth-migration.md)**.
 
 ## Récapitulatif {#recap}
 
@@ -153,7 +160,7 @@ Il ne s’agit pas de changements de la spécification, seulement d’usages du 
 * L’obsolescence est indicative : aucun changement sur la liaison, tout continue de fonctionner sur les sessions d’avant 2026, et vous obtenez un `MCPDeprecationWarning` visible (un `UserWarning`, donc actif par défaut).
 * L’échantillonnage et les racines ont en plus besoin d’un canal de retour qu’une session 2026-07-28 n’a pas. Sur une connexion moderne, ils avertissent puis lèvent une exception.
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` fait taire toute la catégorie ; `"error::mcp.MCPDeprecationWarning"` dans pytest la transforme en échec de test.
-* Les [obsolescences propres au SDK](#deprecated-sdk-helpers) suivent la même règle : elles avertissent dès maintenant, et la version 3.0 abandonne l’ancienne forme.
+* Les [utilitaires du SDK obsolètes](#deprecated-sdk-helpers) suivent la même règle : ils avertissent dès maintenant, et la version 3.0 abandonne l’ancienne forme.
 * Aucun nouveau code ne devrait s’appuyer sur l’une de ces fonctionnalités.
 
-Toutes les autres pages de cette documentation enseignent l’API actuelle.
+Toutes les autres pages de cette documentation enseignent l’API actuelle, sauf mention contraire.

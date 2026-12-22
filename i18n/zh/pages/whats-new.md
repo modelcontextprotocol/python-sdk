@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0dbb68d8b210177b, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2 的新变化 {#whats-new-in-v2}
@@ -24,7 +24,7 @@ from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
 mcp = MCPServer("Demo")  # v1: FastMCP("Demo")
 ```
 
-对用装饰器构建的服务器来说，这也就是移植工作的大头。`@mcp.tool()`、`@mcp.resource()` 和 `@mcp.prompt()` 接受的东西和 v1 一样（`@mcp.resource()` 多了一个可选的 `security=` 关键字参数），输入模式仍然来自你的类型提示。边边角角的地方：`mcp.server.fastmcp.*` 下的所有内容现在都在 `mcp.server.mcpserver.*` 下，`ctx.fastmcp` 变成了 `ctx.mcp_server`，`get_context()` 没有了（改为声明一个 `ctx: Context` 参数），异常基类 `FastMCPError` 变成了 `MCPServerError`。import 对照表见 **[迁移指南](migration.md#fastmcp-renamed-to-mcpserver)**。
+对用装饰器构建的服务器来说，这也就是移植工作的大头。`@mcp.tool()`、`@mcp.resource()` 和 `@mcp.prompt()` 接受的东西和 v1 一样（`@mcp.resource()` 多了一个可选的 `security=` 关键字参数，`@mcp.prompt()` 多了一个可选的 `meta=`），输入模式仍然来自你的类型提示。边边角角的地方：`mcp.server.fastmcp.*` 下的所有内容现在都在 `mcp.server.mcpserver.*` 下，`ctx.fastmcp` 变成了 `ctx.mcp_server`，`get_context()` 没有了（改为声明一个 `ctx: Context` 参数），异常基类 `FastMCPError` 变成了 `MCPServerError`。import 对照表见 **[迁移指南](migration.md#fastmcp-renamed-to-mcpserver)**。
 
 ### `Resolve`：向用户索要输入的新方式 {#resolve-the-new-way-to-ask-the-user-for-input}
 

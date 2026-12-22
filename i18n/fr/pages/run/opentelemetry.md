@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -80,23 +80,25 @@ Si le message entrant ne porte aucun contexte de trace, par exemple une requête
 le SDK, le span serveur se rattache simplement au span déjà courant côté serveur, au lieu
 de démarrer une toute nouvelle trace orpheline.
 
+Un appel d’outil qui échoue apparaît des deux côtés. Lorsque le résultat porte `is_error=True`, le span client et
+le span serveur reçoivent tous deux un statut d’erreur, avec `error.type` défini à `"tool_error"`.
+
 ## Le désactiver {#turning-it-off}
 
 Le traçage est un middleware, le premier de la liste de votre serveur. Si vous voulez vraiment un serveur qui
 n’émet aucun span, retirez-le :
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    Cet import commence par un tiret bas, et c’est voulu. La classe est provisoire, de la
-    même manière que [`Server.middleware`](../advanced/middleware.md) est provisoire : attendez-vous donc
-    à ce que le chemin d’import change. Vous n’en avez presque jamais besoin : sans exportateur installé, les spans
+    Cette ligne retire le premier middleware, quel qu’il soit. Exécutez-la donc une seule fois, juste après avoir créé le
+    serveur. Si vous l’exécutez de nouveau, elle retire sans avertissement celui qui
+    [protège `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    La [liste des middlewares](../advanced/middleware.md) est provisoire : attendez-vous donc
+    à ce qu’elle change. Ce retrait n’est presque jamais nécessaire : sans exportateur installé, les spans
     sont gratuits, et la réponse habituelle consiste donc à les laisser activés et à ne pas installer d’exportateur.
 
 ## Récapitulatif {#recap}

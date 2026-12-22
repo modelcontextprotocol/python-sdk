@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [e4cc390d56573409, f30cf8103a6e918c, 2c97b9f888398951, 048e5471dfa71aea, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, f6c0e02e6ea5a363]
+  sections: [e4cc390d56573409, 3fb34eb6fbce3498, 5f8d88741a00eb87, 242375a4fc78c87c, 3076b1e16ad95950, c1115cd005b81e8f, 3d8ef8da89fa87c1, 188ad90c428ffdbf, 0207f9fc58feb7e3]
   tool: 1
 ---
 # Araçlar {#tools}
@@ -29,15 +29,14 @@ SDK bu tür ipuçlarından bir JSON Schema üretir ve `tools/list` sırasında i
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"type": "integer"}
   },
-  "required": ["query", "limit"],
-  "title": "search_booksArguments"
+  "required": ["query", "limit"]
 }
 ```
 
-Hiçbirinin varsayılan değeri olmadığı için iki argüman da `required` içinde. Bunu birazdan düzelteceksiniz. (`title` anahtarları Pydantic'in ürettiği kalıntılardır; sözleşmeyi oluşturan şey özellikler, türleri ve `required`'dır.)
+Hiçbirinin varsayılan değeri olmadığı için iki argüman da `required` içinde. Bunu birazdan düzelteceksiniz. Hiç `title` anahtarı yok: Pydantic'in ürettiği başlıklar yalnızca sınıf ve alan adlarını tekrarladığı için SDK bunları kaldırır. `Field(title=...)` ile kendiniz belirlediğiniz başlık ise korunur.
 
 `$schema` anahtarı da yok: MCP, bu anahtarı taşımayan bir şemayı **JSON Schema 2020-12** olarak kabul eder; Pydantic'in ürettiği de budur. Bu yüzden **[alt düzey Server](../advanced/low-level-server.md#the-dialect-is-json-schema-2020-12)** üzerinde şemaları elle yazana kadar seçmeniz gereken bir şey yoktur.
 
@@ -84,11 +83,10 @@ Bir parametreye varsayılan değer verin, zorunlu olmaktan çıkar. Hepsi bu. Bi
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -124,6 +122,18 @@ Türü `Annotated` içine sarın ve bir Pydantic `Field` ekleyin:
 !!! info
     FastAPI veya Pydantic kullandıysanız bunların hepsini zaten biliyorsunuz. Aynı `Field`,
     aynı `Annotated`, aynı doğrulama. Burada MCP'ye özgü öğrenilecek hiçbir şey yok.
+
+### Bir argümanı yeniden adlandırma {#renaming-an-argument}
+
+Bazen bir argümana `from` gibi Python'ın izin vermediği bir ad vermek istersiniz. Parametreye bir `alias` ekleyin:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/tools/tutorial007.py"
+```
+
+Şemada `from` yazar, model `from` gönderir, fonksiyonunuz ise bunu `from_` olarak alır.
+
+Fonksiyonu `**kwargs` ileten bir dekoratörle sarıyorsanız bunun yerine `Field(validation_alias="from")` yazın. `alias` kullandığınızda dekoratöre `from` geçirilir; fonksiyonunuz ise bunu kabul edemez.
 
 ## Parametre olarak model {#a-model-as-a-parameter}
 
@@ -167,6 +177,22 @@ Kurallara uyan bir istemci bunları *"bunu çalıştırmadan önce kullanıcıya
     Adı ve açıklamayı fonksiyon adından ve docstring'den türetmek istemiyorsanız `@mcp.tool()`
     `name=` ve `description=` de kabul eder. Çoğu zaman türetmek istersiniz.
 
+## Sunucu talimatları {#server-instructions}
+
+Docstring tek bir aracı açıklar. Araçlarınızın **birlikte** nasıl çalıştığını modele anlatmak için sunucuya `instructions` verin:
+
+```python title="server.py" hl_lines="5"
+--8<-- "docs_src/tools/tutorial006.py"
+```
+
+İstemci, bağlandığında bu dizeyi `client.instructions` olarak alır. Ardından **host** (kullanıcının konuştuğu uygulama) bunu, genellikle sistem prompt'u içinde, modele verebilir.
+
+`instructions` parametresini birden fazla aracı ilgilendiren yönlendirmeler için kullanın: önce hangisinin çağrılacağı, birinin diğerine ne zaman tercih edileceği, hepsi için geçerli ortak bir sınır. Kısa tutun ve docstring'lerde yazanları tekrarlamayın.
+
+!!! warning
+    Talimatlar tavsiye niteliğindedir. Host bunları iletmeyebilir, model yok sayabilir; bir istemcinin önce
+    `reserve_book`'u çağırmasına da hiçbir engel yok. Bir kuralı zorunlu kılmak için onu aracın içinde kontrol edin.
+
 ## Özet {#recap}
 
 * Bir fonksiyonun üstündeki `@mcp.tool()` onu araç yapar. Ad fonksiyondan, açıklama docstring'den gelir.
@@ -175,5 +201,6 @@ Kurallara uyan bir istemci bunları *"bunu çalıştırmadan önce kullanıcıya
 * Yapılandırılmış bir "gövde" almanın yolu Pydantic model parametresidir.
 * Hatalı argümanlar sizin yerinize reddedilir; hem de modelin okuyup toparlanabileceği bir hatayla.
 * G/Ç için `async def`, geri kalan her şey için sıradan `def`.
+* Sunucudaki `instructions=`, araçlarınızın birlikte nasıl çalıştığını modele anlatır.
 
 `return` ettiğiniz değerin başına neler geldiği **[Yapılandırılmış çıktı](structured-output.md)** sayfasında.

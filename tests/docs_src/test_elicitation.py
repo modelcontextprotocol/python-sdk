@@ -1,6 +1,7 @@
 """`docs/handlers/elicitation.md`: every claim the page makes, proved against the real SDK."""
 
 import logging
+from enum import StrEnum
 from typing import Literal
 
 import pytest
@@ -191,6 +192,49 @@ async def test_a_literal_field_passes_the_gate_as_an_enum() -> None:
     assert isinstance(params, ElicitRequestFormParams)
     assert params.requested_schema["properties"]["area"] == snapshot(
         {"enum": ["inside", "terrace"], "title": "Area", "type": "string"}
+    )
+
+
+async def test_an_enum_field_and_lists_of_choices_pass_the_gate() -> None:
+    """`!!! warning`: an `Enum` of strings becomes an `enum` too, and a `list` of either kind takes several answers."""
+
+    class Dish(StrEnum):
+        SOUP = "soup"
+        SALAD = "salad"
+
+    class Order(BaseModel):
+        starter: Dish
+        sides: list[Dish]
+        drinks: list[Literal["water", "wine"]]
+
+    mcp = MCPServer("Bistro")
+
+    @mcp.tool()
+    async def take_order(ctx: Context) -> Order:
+        result = await ctx.elicit(message="What would you like?", schema=Order)
+        assert result.action == "accept"
+        return result.data
+
+    answer = ElicitResult(
+        action="accept", content={"starter": "soup", "sides": ["soup", "salad"], "drinks": ["water", "wine"]}
+    )
+    received: list[ElicitRequestParams] = []
+
+    async def on_elicit(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        received.append(params)
+        return answer
+
+    async with Client(mcp, mode="legacy", elicitation_callback=on_elicit) as client:
+        result = await client.call_tool("take_order", {})
+    assert result.structured_content == answer.content
+    (params,) = received
+    assert isinstance(params, ElicitRequestFormParams)
+    assert params.requested_schema["properties"] == snapshot(
+        {
+            "starter": {"enum": ["soup", "salad"], "type": "string", "title": "Starter"},
+            "sides": {"items": {"enum": ["soup", "salad"], "type": "string"}, "title": "Sides", "type": "array"},
+            "drinks": {"items": {"enum": ["water", "wine"], "type": "string"}, "title": "Drinks", "type": "array"},
+        }
     )
 
 

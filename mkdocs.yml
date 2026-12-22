@@ -54,11 +54,16 @@ nav:
       - client/index.md
       - Callbacks: client/callbacks.md
       - Transports: client/transports.md
-      - OAuth: client/oauth-clients.md
+      - OAuth: client/oauth.md
+      - OAuth for many users: client/oauth-many-users.md
+      - Customising OAuth: client/oauth-customising.md
+      - Migrating from OAuthClientProvider: client/oauth-migration.md
+      - OAuthClientProvider: client/oauth-clients.md
       - Identity assertion: client/identity-assertion.md
       - Multiple servers: client/session-groups.md
       - Subscriptions: client/subscriptions.md
       - Caching: client/caching.md
+      - Middleware: client/middleware.md
   - Protocol versions: protocol-versions.md
   - Deprecated features: deprecated.md
   - Advanced:
@@ -67,11 +72,14 @@ nav:
       - Pagination: advanced/pagination.md
       - Middleware: advanced/middleware.md
       - Header parameters: advanced/header-parameters.md
-      - Extensions: advanced/extensions.md
+      - Using extensions: advanced/extensions.md
+      - Writing an extension: advanced/writing-extensions.md
+      - Extension points: advanced/extension-points.md
       - MCP Apps: advanced/apps.md
       - Skills: advanced/skills.md
       - Server Cards & discovery: advanced/server-cards.md
   - Troubleshooting: troubleshooting.md
+  - MCPServer and FastMCP: fastmcp.md
   - Translations: translations.md
   - Migration Guide: migration.md
   - API Reference: api/

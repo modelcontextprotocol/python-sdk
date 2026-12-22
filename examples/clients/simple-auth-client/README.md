@@ -52,7 +52,7 @@ MCP_SERVER_PORT=8001 uv run mcp-simple-auth-client
 # Connect to Legacy Server (port 8000)
 uv run mcp-simple-auth-client
 
-# Use SSE transport
+# Use SSE transport (start the server with --transport=sse)
 MCP_SERVER_PORT=8001 MCP_TRANSPORT_TYPE=sse uv run mcp-simple-auth-client
 ```
 

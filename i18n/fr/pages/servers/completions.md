@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # Complétions {#completions}
@@ -39,8 +39,8 @@ Ajoutez **une** seule fonction décorée avec `@mcp.completion()` :
 * Vous renvoyez une `Completion(values=[...])`, ou `None` quand vous n’avez rien à proposer.
 
 !!! tip
-    `argument.value` est le préfixe que l’utilisateur a saisi. Le SDK ne filtre **pas** pour vous : ce que
-    vous mettez dans `values` est ce que l’interface affiche. Le `startswith`, c’est à vous de l’écrire.
+    `argument.value` est le préfixe que l’utilisateur a saisi. Le SDK ne filtre **pas** pour vous.
+    Le `startswith`, c’est à vous de l’écrire.
 
 ### Essayer {#try-it}
 
@@ -114,9 +114,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 Retirez `context_arguments=` et le même appel renvoie `[]`. Le gestionnaire ne peut pas savoir quels dépôts proposer tant qu’il ne connaît pas le propriétaire.
 
-!!! info
-    `Completion` accepte aussi `total=` et `has_more=`. Renseignez-les quand `values` est une tranche d’une liste
-    plus longue, pour qu’une interface puisse afficher *« et 200 de plus »*. La plupart des gestionnaires n’en ont jamais besoin.
+## Longues listes {#long-lists}
+
+Une réponse contient au plus **100 valeurs** : placez donc les meilleures correspondances en premier. Si vous en renvoyez 300, le SDK envoie les 100 premières avec `total=300` et `has_more=True`, ce qui permet à une interface d’afficher *« et 200 de plus »*.
+
+Si vous raccourcissez vous-même la liste, par exemple avec une clause `LIMIT` dans une requête, définissez `has_more=True` sur la `Completion`, ainsi que `total=` si vous en connaissez la valeur.
 
 ## Récapitulatif {#recap}
 

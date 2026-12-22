@@ -1,6 +1,7 @@
 """MCP Client module."""
 
 from mcp.client._input_required import InputRequiredRoundsExceededError
+from mcp.client._middleware import ClientMiddleware, NotificationFilter
 from mcp.client._transport import Transport
 from mcp.client.caching import (
     CacheConfig,
@@ -21,6 +22,7 @@ from mcp.client.extension import (
     advertise,
 )
 from mcp.client.session import ClientSession, IncomingMessage
+from mcp.shared._middleware import MCPMessage, SendNext
 
 __all__ = [
     "CacheConfig",
@@ -30,14 +32,18 @@ __all__ = [
     "ClaimContext",
     "Client",
     "ClientExtension",
+    "ClientMiddleware",
     "ClientRequestContext",
     "ClientSession",
     "IncomingMessage",
     "InMemoryResponseCacheStore",
     "InputRequiredRoundsExceededError",
+    "MCPMessage",
     "NotificationBinding",
+    "NotificationFilter",
     "ResponseCacheStore",
     "ResultClaim",
+    "SendNext",
     "Transport",
     "UnexpectedClaimedResult",
     "advertise",

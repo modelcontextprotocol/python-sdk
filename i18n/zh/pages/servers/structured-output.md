@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [a838d57f003aed44, 857d03886a0137ed, 42d9efcb9f542867, 2290ff08435b5573, 91be9b73602abcf1, 6cdbad079f7b47f0, d4b607372fb28b51, 7608fc5ebc31d6ea, c7eff2a5698225fa, c851964bb3301907, 8f296f1f09e4c400, d715db6f8dccc9cc, a0c344a48450dbe4]
+  sections: [a838d57f003aed44, 4cbb50dd093bab6d, 42d9efcb9f542867, 7dea0ab08c0bf6ec, 91be9b73602abcf1, 6cdbad079f7b47f0, 5655ce552c12f75d, a2acf69ee0a51f7b, 1e3200649d4d888b, 35e0c9af6f89c40f, c851964bb3301907, 67affcf4d4f33626, d715db6f8dccc9cc, bbe63f3b131c72ae]
   tool: 1
 ---
 # 结构化输出 {#structured-output}
@@ -24,10 +24,9 @@ translation:
 ```json
 {
   "properties": {
-    "result": {"title": "Result", "type": "integer"}
+    "result": {"type": "integer"}
   },
   "required": ["result"],
-  "title": "get_temperatureOutput",
   "type": "object"
 }
 ```
@@ -40,6 +39,8 @@ result.structured_content  # {"result": 17}
 ```
 
 所有标量都是同样的包装：`str`、`int`、`float`、`bool`、`bytes`、`None`。
+
+`bytes` 值以文本而不是 base64 的形式发送，所以必须是有效的 UTF-8，否则调用会失败。如果是二进制数据，改为返回 `Image`、`Audio` 或 `EmbeddedResource`（参见 **[图像、音频与图标](media.md)**）。
 
 ## 两个通道 {#two-channels}
 
@@ -64,9 +65,9 @@ result.structured_content  # {"result": 17}
 ```json
 {
   "properties": {
-    "temperature": {"description": "Degrees Celsius.", "title": "Temperature", "type": "number"},
-    "humidity": {"description": "Relative humidity, 0 to 1.", "title": "Humidity", "type": "number"},
-    "conditions": {"title": "Conditions", "type": "string"}
+    "temperature": {"description": "Degrees Celsius.", "type": "number"},
+    "humidity": {"description": "Relative humidity, 0 to 1.", "type": "number"},
+    "conditions": {"type": "string"}
   },
   "required": ["temperature", "humidity", "conditions"],
   "title": "WeatherData",
@@ -128,9 +129,9 @@ dataclass 也行，任何属性带类型提示的普通类同样可以。SDK 会
   "$defs": {
     "WeatherData": {
       "properties": {
-        "temperature": {"title": "Temperature", "type": "number"},
-        "humidity": {"title": "Humidity", "type": "number"},
-        "conditions": {"title": "Conditions", "type": "string"}
+        "temperature": {"type": "number"},
+        "humidity": {"type": "number"},
+        "conditions": {"type": "string"}
       },
       "required": ["temperature", "humidity", "conditions"],
       "title": "WeatherData",
@@ -138,21 +139,20 @@ dataclass 也行，任何属性带类型提示的普通类同样可以。SDK 会
     }
   },
   "properties": {
-    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "title": "Result", "type": "array"}
+    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "type": "array"}
   },
   "required": ["result"],
-  "title": "get_forecastOutput",
   "type": "object"
 }
 ```
 
-请求两天的预报，`structured_content` 就是 `{"result": [{...}, {...}]}`。`content` 则变成**两个** `TextContent` 块，每个元素一个：列表会为模型逐项展开，而不是整个转储成一个字符串。
+请求两天的预报，`structured_content` 就是 `{"result": [{...}, {...}]}`。`content` 则变成**两个** `TextContent` 块，每个元素一个：列表会为模型逐项展开，而不是整个转储成一个字符串。空列表会变成单独一个 `[]` 块，所以模型仍然能得到答复。
 
-`tuple[...]`、联合类型和 `Optional[...]` 的包装方式相同。
+`tuple[...]`、`set[...]`、`frozenset[...]`、联合类型和 `Optional[...]` 的包装方式相同。不带类型参数的 `list`、`tuple`、`set` 或 `frozenset` 不会有结构化输出，除非传入 `structured_output=True`。如果是 `list` 或 `tuple`，先读一下 **[内容块与媒体](#content-blocks-and-media)**。
 
 ## 字典 {#dictionaries}
 
-`dict[str, ...]` 是唯一一个本身**就是** JSON 对象的泛型，所以不会被包装：
+`dict[str, ...]`（或 `typing.Dict[str, ...]`）是唯一一个本身**就是** JSON 对象的泛型，所以不会被包装：
 
 ```python title="server.py" hl_lines="9"
 --8<-- "docs_src/structured_output/tutorial006.py"
@@ -161,7 +161,6 @@ dataclass 也行，任何属性带类型提示的普通类同样可以。SDK 会
 ```json
 {
   "additionalProperties": {"type": "number"},
-  "title": "get_temperaturesDictOutput",
   "type": "object"
 }
 ```
@@ -170,9 +169,15 @@ dataclass 也行，任何属性带类型提示的普通类同样可以。SDK 会
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-键必须是 `str`。`dict[int, float]` 成不了 JSON 对象，所以会退回到 `{"result": ...}` 包装。
+键必须是 `str`。`dict[int, float]` 成不了 JSON 对象，所以会退回到 `{"result": ...}` 包装。不带类型参数的 `dict` 没有给出键和值的任何信息，所以不会有结构化输出。想得到模式，就写成 `dict[str, Any]`，或者传入 `structured_output=True`，后者会把 `dict` 当作 `dict[str, Any]`。
 
-字典结果使用 Pydantic 的 `TypeAdapter` 做校验和序列化。如果查看某个工具的 `FuncMetadata.output_model`，会发现它保存的是带有模式标题的字典类型注解。
+字典结果使用 Pydantic 的 `TypeAdapter` 做校验和序列化。如果查看某个工具的 `FuncMetadata.output_model`，会发现它保存的就是字典类型注解本身。
+
+## `RootModel` {#a-rootmodel}
+
+Pydantic 的 `RootModel` 也是模型，所以即使根值是列表、标量或联合类型，也不会被包装。返回一个 `RootModel[list[str]]`，`structured_content` 就是列表本身：`["rain", "wind"]`。
+
+**[旧版客户端](../run/legacy-clients.md)** 在这个位置只接受对象，所以 SDK 会为它们把模式和值都包装起来：`{"result": ["rain", "wind"]}`。
 
 ## 校验 {#validation}
 
@@ -199,6 +204,24 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 
 顺带一提，从 `-> WeatherData` 的工具里返回普通 `dict` 完全没问题。`json.loads` 产出的正是它。校验针对的是值，而不是 Python 类型。
 
+### NaN 与无穷大 {#nan-and-infinity}
+
+JSON 无法表示 `nan` 或 `inf`，所以它们在 `structured_content` 中会以 `null` 发送。
+
+服务器发现不了这个问题，因为二者都是合法的 Python 浮点数。但普通 `float` 的模式不允许 `null`，所以客户端只要检查结果，就会拒绝它。本 SDK 的 `Client` 会抛出 `RuntimeError`。
+
+如果某个数值可能没有定义，就把它声明为 `float | None`：
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+查询 Reykjavik，调用会成功：
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## 选择退出 {#opting-out}
 
 有时返回注解是写给类型检查器看的，而不是给协议的。传入 `structured_output=False`，工具就变成纯文本：
@@ -214,6 +237,8 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ## 内容块与媒体 {#content-blocks-and-media}
 
 内容块与媒体（`TextContent`、`EmbeddedResource`、`Image`、`Audio` 等等，无论是单独返回、作为 `list`、`tuple` 或 `Sequence` 的元素，还是作为联合类型的分支）已经替你退出了：它们是给模型读的，所以自动检测不会从中推导出模式（`Image` 和 `Audio` 详见 **[图像、音频与图标](media.md)**）。对内容块类，`structured_output=True` 仍然会强制生成一个模式。
+
+不带类型参数的 `list` 或 `tuple` 同样会退出，因为其中的元素可能是内容块。要是有输出模式，SDK 就会把每张图像发送两次：一次是给模型的内容块，一次是 `structured_content` 里的 base64。写明元素类型（`list[str]`、`tuple[int, ...]`）就能得到模式，也可以传入 `structured_output=True` 来允许任意类型的元素。这时 SDK 必须把每个元素都序列化为 JSON，所以 `Image` 或 `Audio` 元素会导致调用失败。不带类型参数的 `list` 或 `tuple` 只有单独作为整个注解时才会退出：`list | None` 会像其他联合类型一样照常包装。
 
 ## 没有类型提示的类 {#a-class-without-type-hints}
 
@@ -240,9 +265,9 @@ result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ## 回顾 {#recap}
 
 * **返回类型注解**就是输出模式，在 `tools/list` 中以 `output_schema` 发布。
-* 标量、列表、元组和联合类型会被包装进 `{"result": ...}`。模型、`TypedDict`、dataclass、带注解的类以及 `dict[str, ...]` 本身已是对象，保持原样。
+* 标量、`list[...]`、`tuple[...]`、`set[...]` 和联合类型会被包装进 `{"result": ...}`。模型、`TypedDict`、dataclass、带注解的类以及 `dict[str, ...]` 本身已是对象，保持原样。
 * 每个结果都同时带有 `content`（文本，给模型）**和** `structured_content`（数据，给应用程序）。
 * 返回的内容会对照模式校验。不匹配就是工具错误，而不是一个损坏的结果。
-* `structured_output=False` 让工具退出结构化输出。内容块、`Image` 和 `Audio` 默认退出；没有类型提示的类会悄无声息地退出，要当心。
+* `structured_output=False` 让工具退出结构化输出。内容块、`Image`、`Audio` 以及不带类型参数的 `dict`、`list`、`tuple`、`set` 或 `frozenset` 默认退出；没有类型提示的类会悄无声息地退出，要当心。
 
 至此，工具能回传的一切都由你掌控。接下来是第二种原语：**[资源](resources.md)**。

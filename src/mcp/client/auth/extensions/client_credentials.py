@@ -15,9 +15,10 @@ from uuid import uuid4
 
 import httpx2
 import jwt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, TokenStorage
+from mcp.client.auth._token_request import token_request_headers
 from mcp.client.auth.oauth2 import OAuthContext
 from mcp.client.auth.utils import issuers_match
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata
@@ -67,6 +68,9 @@ def _require_metadata_for_configured_issuer(context: OAuthContext, issuer: str |
 class ClientCredentialsOAuthProvider(OAuthClientProvider):
     """OAuth provider for client_credentials grant with client_id + client_secret.
 
+    Deprecated: use `ClientCredentialsAuth` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+
     This provider sets client_info directly, bypassing dynamic client registration.
     Use this when you already have client credentials (client_id and client_secret).
     Pass `issuer` to name the authorization server those credentials belong to: token
@@ -76,7 +80,7 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
     Example:
         ```python
         provider = ClientCredentialsOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             client_secret="my-client-secret",
@@ -94,6 +98,8 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
         token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"] = "client_secret_basic",
         scope: str | None = None,
         issuer: str | None = None,
+        *,
+        select_scopes: Callable[[list[str]], Awaitable[list[str]]] | None = None,
     ) -> None:
         """Initialize client_credentials OAuth provider.
 
@@ -104,13 +110,16 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
             client_secret: The OAuth client secret.
             token_endpoint_auth_method: Authentication method for token endpoint.
                 Either "client_secret_basic" (default) or "client_secret_post".
-            scope: Optional space-separated list of scopes to request.
+            scope: Optional space-separated list of scopes. It is overwritten when the server
+                answers 401; use `select_scopes` to choose what is requested.
             issuer: The issuer identifier of the authorization server that issued
                 `client_id` and `client_secret`. When set, token requests are only built from
                 discovered authorization server metadata whose `issuer` is exactly this string;
                 otherwise the flow stops with `OAuthFlowError`. Omitting it is deprecated
                 (`MCPDeprecationWarning`) and it will be required in 3.0; until then, whichever
                 authorization server discovery yields is used.
+            select_scopes: Optional callback that chooses the scopes to request, as on
+                `OAuthClientProvider`.
         """
         # Build minimal client_metadata for the base class
         client_metadata = OAuthClientMetadata(
@@ -119,7 +128,7 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
             token_endpoint_auth_method=token_endpoint_auth_method,
             scope=scope,
         )
-        super().__init__(server_url, client_metadata, storage, None, None)
+        super().__init__(server_url, client_metadata, storage, None, None, select_scopes=select_scopes)
         self._issuer = _checked_issuer(issuer)
         # Store client_info to be set during _initialize - no dynamic registration needed
         self._fixed_client_info = OAuthClientInformationFull(
@@ -140,6 +149,9 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
     def _select_authorization_server(self, advertised: list[str]) -> str:
         return _preferred_authorization_server(advertised, self._issuer)
 
+    def _check_authorization_server(self) -> None:
+        _require_metadata_for_configured_issuer(self.context, self._issuer)
+
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform client_credentials authorization."""
         return await self._exchange_token_client_credentials()
@@ -152,7 +164,7 @@ class ClientCredentialsOAuthProvider(OAuthClientProvider):
             "grant_type": "client_credentials",
         }
 
-        headers: dict[str, str] = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
 
         # Use standard auth methods (client_secret_basic, client_secret_post, none)
         token_data, headers = self.context.prepare_token_auth(token_data, headers)
@@ -175,12 +187,12 @@ def static_assertion_provider(token: str) -> Callable[[str], Awaitable[str]]:
 
     Example:
         ```python
-        provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
-            storage=my_token_storage,
+        auth = ClientCredentialsAuth(
+            server_url="https://api.example.com/mcp",
             client_id="my-client-id",
             assertion_provider=static_assertion_provider(my_prebuilt_jwt),
             issuer="https://auth.example.com",
+            scopes=["read"],
         )
         ```
 
@@ -201,7 +213,7 @@ class SignedJWTParameters(BaseModel):
     """Parameters for creating SDK-signed JWT assertions.
 
     Use `create_assertion_provider()` to create an assertion provider callback
-    for use with `PrivateKeyJWTOAuthProvider`.
+    for use with `mcp.client.oauth.ClientCredentialsAuth`.
 
     Example:
         ```python
@@ -210,25 +222,31 @@ class SignedJWTParameters(BaseModel):
             subject="my-client-id",
             signing_key=private_key_pem,
         )
-        provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
-            storage=my_token_storage,
+        auth = ClientCredentialsAuth(
+            server_url="https://api.example.com/mcp",
             client_id="my-client-id",
             assertion_provider=jwt_params.create_assertion_provider(),
             issuer="https://auth.example.com",
+            scopes=["read"],
         )
         ```
     """
 
-    issuer: str = Field(description="Issuer for JWT assertions (typically client_id).")
-    subject: str = Field(description="Subject identifier for JWT assertions (typically client_id).")
-    signing_key: str = Field(description="Private key for JWT signing (PEM format).")
-    signing_algorithm: str = Field(default="RS256", description="Algorithm for signing JWT assertions.")
-    lifetime_seconds: int = Field(default=300, description="Lifetime of generated JWT in seconds.")
-    additional_claims: dict[str, Any] | None = Field(default=None, description="Additional claims.")
+    issuer: str
+    """Issuer for JWT assertions (typically client_id)."""
+    subject: str
+    """Subject identifier for JWT assertions (typically client_id)."""
+    signing_key: str
+    """Private key for JWT signing (PEM format)."""
+    signing_algorithm: str = "RS256"
+    """Algorithm for signing JWT assertions."""
+    lifetime_seconds: int = 300
+    """Lifetime of generated JWT in seconds."""
+    additional_claims: dict[str, Any] | None = None
+    """Additional claims."""
 
     def create_assertion_provider(self) -> Callable[[str], Awaitable[str]]:
-        """Create an assertion provider callback for use with PrivateKeyJWTOAuthProvider.
+        """Create an assertion provider callback for use with `ClientCredentialsAuth`.
 
         Returns:
             An async callback that takes the audience (authorization server issuer URL)
@@ -256,6 +274,9 @@ class SignedJWTParameters(BaseModel):
 class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
     """OAuth provider for client_credentials grant with private_key_jwt authentication.
 
+    Deprecated: use `ClientCredentialsAuth(assertion_provider=...)` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+
     Uses RFC 7523 Section 2.2 for client authentication via JWT assertion.
 
     The JWT assertion's audience MUST be the authorization server's issuer identifier
@@ -277,7 +298,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             return await fetch_token_from_identity_provider(audience=audience)
 
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=get_workload_identity_token,
@@ -291,7 +312,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
 
         ```python
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=static_assertion_provider(my_prebuilt_jwt),
@@ -310,7 +331,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             signing_key=private_key_pem,
         )
         provider = PrivateKeyJWTOAuthProvider(
-            server_url="https://api.example.com",
+            server_url="https://api.example.com/mcp",
             storage=my_token_storage,
             client_id="my-client-id",
             assertion_provider=jwt_params.create_assertion_provider(),
@@ -327,6 +348,8 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
         assertion_provider: Callable[[str], Awaitable[str]],
         scope: str | None = None,
         issuer: str | None = None,
+        *,
+        select_scopes: Callable[[list[str]], Awaitable[list[str]]] | None = None,
     ) -> None:
         """Initialize private_key_jwt OAuth provider.
 
@@ -339,13 +362,16 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
                 `SignedJWTParameters.create_assertion_provider()` for SDK-signed JWTs,
                 `static_assertion_provider()` for pre-built JWTs, or provide your own
                 callback for workload identity federation.
-            scope: Optional space-separated list of scopes to request.
+            scope: Optional space-separated list of scopes. It is overwritten when the server
+                answers 401; use `select_scopes` to choose what is requested.
             issuer: The issuer identifier of the authorization server `client_id` is
                 registered with. When set, an assertion is only minted, and token requests
                 are only built, once authorization server metadata whose `issuer` is exactly this
                 string has been discovered; otherwise the flow stops with `OAuthFlowError`.
                 Omitting it is deprecated (`MCPDeprecationWarning`) and it will be required in
                 3.0; until then, whichever authorization server discovery yields is used.
+            select_scopes: Optional callback that chooses the scopes to request, as on
+                `OAuthClientProvider`.
         """
         # Build minimal client_metadata for the base class
         client_metadata = OAuthClientMetadata(
@@ -354,7 +380,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             token_endpoint_auth_method="private_key_jwt",
             scope=scope,
         )
-        super().__init__(server_url, client_metadata, storage, None, None)
+        super().__init__(server_url, client_metadata, storage, None, None, select_scopes=select_scopes)
         self._assertion_provider = assertion_provider
         self._issuer = _checked_issuer(issuer)
         # Store client_info to be set during _initialize - no dynamic registration needed
@@ -374,6 +400,9 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
 
     def _select_authorization_server(self, advertised: list[str]) -> str:
         return _preferred_authorization_server(advertised, self._issuer)
+
+    def _check_authorization_server(self) -> None:
+        _require_metadata_for_configured_issuer(self.context, self._issuer)
 
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform client_credentials authorization with private_key_jwt."""
@@ -401,7 +430,7 @@ class PrivateKeyJWTOAuthProvider(OAuthClientProvider):
             "grant_type": "client_credentials",
         }
 
-        headers: dict[str, str] = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
 
         # Add JWT client authentication (RFC 7523 Section 2.2)
         await self._add_client_authentication_jwt(token_data=token_data)

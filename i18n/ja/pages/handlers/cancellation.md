@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, 18392e805dde6717, c30d50df43f9b55c]
+  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, c6d338e9b9509bef, 19f961d60f3f6840]
   tool: 1
 ---
 # キャンセル {#cancellation}
@@ -47,11 +47,17 @@ stdio でも Streamable HTTP でも同じように動作します。この SDK �
 !!! warning
     Streamable HTTP の 2 つのオプションでは、キャンセルがハンドラーに伝わりません。`2026-07-28` の接続での `json_response=True` と、レガシー接続での `stateless_http=True` です。この場合、クライアントが何をしても、ハンドラーは最後まで実行されます。
 
+JSON レスポンスを使いながらキャンセルも有効にするには、`json_cancel_on_disconnect=True` を追加してください。
+
+```python
+mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconnect=True)
+```
+
 ## まとめ {#recap}
 
 * クライアントが呼び出しを諦めると、SDK はハンドラーをキャンセルします。ツール、プロンプト、リソースのいずれも対象です。
 * `async def`：`finally` でクリーンアップし、await を伴うクリーンアップは `anyio.move_on_after(seconds, shield=True)` の中に置いてください。
 * 通常の `def`：作業の区切りごとに `anyio.from_thread.check_cancelled()` を呼び出してください。そうしないと、ツールは最後まで実行されます。クリーンアップは通常の `finally` でできます。
-* `json_response=True`（モダンな接続）と `stateless_http=True`（レガシー接続）は、キャンセルを無効にします。
+* `json_response=True`（モダンな接続）と `stateless_http=True`（レガシー接続）は、キャンセルを無効にします。モダンな接続では、`json_cancel_on_disconnect=True` で再び有効にできます。
 
 進捗とキャンセルは、実行中のツールとその「呼び出し側」との間のやり取りです。サーバーを運用する「自分」に向けてツールが記録するログは別のチャネルで、それが **[ロギング](logging.md)** です。

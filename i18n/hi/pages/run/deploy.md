@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # Deploy और scale करना {#deploy-scale}
@@ -26,9 +26,12 @@ translation:
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* `allowed_hosts` की entries हूबहू strings हैं: `"mcp.example.com"` बिना port वाले `Host` header से मेल खाती है और `"mcp.example.com:*"` किसी भी port से। दोनों लिखें।
+* छोटे-बड़े अक्षरों के फ़र्क़ को छोड़कर, `allowed_hosts` की entries का हूबहू मेल खाना ज़रूरी है: `"mcp.example.com"` बिना port वाले `Host` header से मेल खाती है और `"mcp.example.com:*"` किसी भी port से। दोनों लिखें।
 * `allowed_origins` सिर्फ़ browsers के लिए मायने रखती है, क्योंकि और कोई `Origin` नहीं भेजता। यह **[मौजूदा app में जोड़ना](asgi.md)** में बताई गई CORS configuration का server-side जोड़ीदार है।
-* ऐसे reverse proxy के पीछे जो पहले से `Host` header को नियंत्रित करता है, इस जाँच को बंद कर देना ही ईमानदार configuration है: `TransportSecuritySettings(enable_dns_rebinding_protection=False)`।
+* browser extension का origin हर install पर अलग हो सकता है, इसलिए `allowed_origins` में पूरा scheme भी दिया जा सकता है: `"moz-extension://*"` हर Firefox extension को अनुमति देता है। यह तरीका `http` या `https` के लिए काम नहीं करता। हर website का origin अलग से लिखें, जैसे `"https://app.example.com"`।
+* ऐसे reverse proxy के पीछे जो पहले से `Host` header को नियंत्रित करता है, वह जाँच बंद कर दें: `allowed_hosts=` की जगह `validate_host=False` लिखें। `Origin` की जाँच तब भी होती है।
+* `validate_origin=False` सिर्फ़ `Origin` की जाँच बंद करता है। spec के मुताबिक servers के लिए `Origin` को validate करना ज़रूरी है, इसलिए तब यह काम आपको खुद करना होगा। वरना जिस server पर CORS की खुली छूट हो और authentication न हो, उसके tools को कोई भी website call कर सकता है।
+* अगर दोनों headers की जाँच पहले से कहीं और होती है, तो `enable_dns_rebinding_protection=False` दोनों की जाँच बंद कर देता है।
 * localhost से अलग `host=` देना (जैसे `host="mcp.example.com"`) उस hostname को allowlist **नहीं** करता। इससे बस इतना होता है कि localhost वाला default protection चालू नहीं करता, यानी हर Host और Origin स्वीकार हो जाता है। इसके बजाय `transport_security=` से साफ़-साफ़ कहें कि आप क्या चाहते हैं।
 
 !!! check

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 4cc0a00347c3f534, 4a0391691a674ae4, 2df5cd279eabf9f5]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # Logging {#logging}
@@ -54,6 +54,8 @@ default `"INFO"` है।
 
 `logging.basicConfig()` पहले से मौजूद handlers को कभी नहीं बदलता। अगर आप server बनाने से पहले खुद logging configure करते हैं, तो आपका configuration ही चलता है।
 
+server को logging configure करने से रोकने के लिए `log_level=None` दें। इससे `logging.basicConfig()` call नहीं होता, और HTTP पर `run()` uvicorn का logging setup भी छोड़ देता है। तब SDK और uvicorn के log messages आपके configure किए हुए handlers में जाते हैं, चाहे आप उन्हें server बनाने से पहले configure करें या बाद में।
+
 सिर्फ़ failures दर्ज करने के लिए हर handler में `try`/`except` लगाने की भी ज़रूरत नहीं है। जब कोई tool या resource function raise करता है, तो SDK उसे आपके लिए log कर देता है। क्या log होता है और किस level पर, यह **[errors संभालना](../servers/handling-errors.md#any-other-exception)** में बताया गया है।
 
 ## इसे आज़माएँ {#try-it}
@@ -83,6 +85,6 @@ standard error पर गई: terminal पर, wire पर नहीं।
 * module स्तर पर `logger = logging.getLogger(__name__)`, tool में `logger.info(...)`। पूरा pattern बस इतना ही है।
 * log output कभी model तक नहीं पहुँचता। सिर्फ़ वही value पहुँचती है जो आप `return` करते हैं।
 * standard error आपका है; stdout protocol का है। serve करते समय SDK flush हुए भटके stdout को stderr की ओर मोड़ देता है, लेकिन बिना flush हुआ `print()` फिर भी exit पर wire पर खाली हो सकता है, और मोड़ी गई lines बिना label के पहुँचती हैं; `logging` इस्तेमाल करें, जिसका handler हर record को flush करता है।
-* `MCPServer(..., log_level="DEBUG")` level तय करता है, और जो logging configuration आपने पहले बनाया हो उसे छेड़ा नहीं जाता।
+* `MCPServer(..., log_level="DEBUG")` level तय करता है, और जो logging configuration आपने पहले बनाया हो उसे छेड़ा नहीं जाता। `log_level=None` कुछ भी configure नहीं करता।
 
 जुड़े हुए clients को यह बताना कि आपके server पर कुछ बदला है (tool list, कोई resource), **[Subscriptions](subscriptions.md)** का विषय है।

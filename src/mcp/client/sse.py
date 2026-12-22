@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse
 
@@ -10,14 +10,20 @@ import mcp_types as types
 from anyio.abc import TaskStatus
 from httpx2 import SSEError
 
+from mcp.client._message_kind import MESSAGE_KIND_EXTENSION, SSE_TRANSPORT_EXTENSION, message_kind
+from mcp.client.streamable_http import DEFAULT_MAX_SSE_EVENT_SIZE
 from mcp.shared._compat import resync_tracer
-from mcp.shared._context_streams import create_context_streams
+from mcp.shared._context_streams import ContextSendStream, create_context_streams
+from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._httpx_utils import (
+    SERVER_URL_EXTENSION,
     McpHttpClientFactory,
     create_mcp_http_client,
     request_within_origin,
     sse_within_origin,
 )
+from mcp.shared._per_request_error import PerRequestError
+from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
 
 logger = logging.getLogger(__name__)
@@ -32,6 +38,19 @@ def _extract_session_id_from_endpoint(endpoint_url: str) -> str | None:
     return query_params.get("sessionId", [None])[0] or query_params.get("session_id", [None])[0]
 
 
+async def _report_send_error(
+    writer: ContextSendStream[SessionMessage | Exception], message: types.JSONRPCMessage, exc: PerRequestError
+) -> None:
+    """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
+    if not isinstance(message, types.JSONRPCRequest):
+        logger.error("Failed to send a notification or response: %s", exc)  # A traceback could contain tokens.
+        return
+    error = types.ErrorData(code=types.CONNECTION_CLOSED, message=f"HTTP request failed: {type(exc).__name__}")
+    reply = types.JSONRPCError(jsonrpc="2.0", id=message.id, error=error)
+    with suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):  # The session is closing.
+        await writer.send(SessionMessage(reply, ErrorMetadata(error_type=MCPError, cause=exc)))
+
+
 @asynccontextmanager
 async def sse_client(
     url: str,
@@ -41,6 +60,8 @@ async def sse_client(
     httpx_client_factory: McpHttpClientFactory = create_mcp_http_client,
     auth: httpx2.Auth | None = None,
     on_session_created: Callable[[str], None] | None = None,
+    *,
+    max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
 ):
     """Client transport for SSE.
 
@@ -62,12 +83,20 @@ async def sse_client(
             they make.
         auth: Optional httpx2 authentication handler.
         on_session_created: Optional callback invoked with the session ID when received.
+        max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
+
+    Raises:
+        httpx2.SSEError: If an event exceeds `max_sse_event_size`. This ends the session, and the
+            error leaves the `async with` block inside an `ExceptionGroup`.
     """
+    if max_sse_event_size is not None and max_sse_event_size <= 0:
+        raise ValueError("max_sse_event_size must be positive or None")
+
     logger.debug(f"Connecting to SSE endpoint: {remove_request_params(url)}")
     async with httpx_client_factory(
         headers=headers, auth=auth, timeout=httpx2.Timeout(timeout, read=sse_read_timeout)
     ) as client:
-        async with sse_within_origin(client, url) as event_source:
+        async with sse_within_origin(client, url, max_event_size=max_sse_event_size) as event_source:
             event_source.response.raise_for_status()
             logger.debug("SSE connection established")
 
@@ -108,7 +137,7 @@ async def sse_client(
                                     continue
                                 try:
                                     message = types.jsonrpc_message_adapter.validate_json(sse.data, by_name=False)
-                                    logger.debug(f"Received server message: {message}")
+                                    logger.debug("Received server message: %s", message)
                                 except Exception as exc:  # pragma: no cover
                                     logger.exception("Error parsing server message")  # pragma: no cover
                                     await read_stream_writer.send(exc)  # pragma: no cover
@@ -127,18 +156,34 @@ async def sse_client(
                 finally:
                     await read_stream_writer.aclose()
 
+            reader_scope = anyio.CancelScope()  # Cancelling this ends the session.
+
+            async def run_reader(task_status: TaskStatus[str]) -> None:
+                with reader_scope:
+                    await sse_reader(task_status)
+
             async def post_writer(endpoint_url: str):
                 try:
                     async with write_stream_reader, write_stream:
 
                         async def _send_message(session_message: SessionMessage) -> None:
-                            logger.debug(f"Sending client message: {session_message}")
-                            response = await request_within_origin(
-                                client,
-                                "POST",
-                                endpoint_url,
-                                json=session_message.message.model_dump(by_alias=True, mode="json", exclude_unset=True),
-                            )
+                            logger.debug("Sending client message: %s", session_message.message)
+                            message = session_message.message
+                            body = message.model_dump(by_alias=True, mode="json", exclude_unset=True)
+                            extensions = {
+                                SERVER_URL_EXTENSION: str(url),
+                                MESSAGE_KIND_EXTENSION: message_kind(message),
+                                SSE_TRANSPORT_EXTENSION: True,
+                            }
+                            try:
+                                response = await request_within_origin(
+                                    client, "POST", endpoint_url, json=body, extensions=extensions
+                                )
+                            except PerRequestError as exc:
+                                await _report_send_error(read_stream_writer, message, exc)
+                                if message_kind(message) == "response":  # The server would wait for it forever.
+                                    reader_scope.cancel()
+                                return
                             response.raise_for_status()
                             logger.debug(f"Client message sent successfully: {response.status_code}")
 
@@ -162,7 +207,7 @@ async def sse_client(
                 write_stream_reader,
                 anyio.create_task_group() as tg,
             ):
-                endpoint_url = await tg.start(sse_reader)
+                endpoint_url = await tg.start(run_reader)
                 logger.debug(f"Starting post writer with endpoint URL: {endpoint_url}")
                 tg.start_soon(post_writer, endpoint_url)
 

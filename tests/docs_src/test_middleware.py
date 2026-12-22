@@ -2,8 +2,11 @@
 
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import anyio
+import httpx2
 import pytest
 from mcp_types import (
     INTERNAL_ERROR,
@@ -14,12 +17,20 @@ from mcp_types import (
     ErrorData,
     RequestId,
     TextContent,
+    TextResourceContents,
 )
+from pydantic import AnyHttpUrl
+from starlette.applications import Starlette
 
-from docs_src.middleware import tutorial001, tutorial002
+from docs_src.middleware import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005
 from mcp import Client, MCPError
-from mcp.server import Server, ServerRequestContext
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server import CacheHint, MCPServer, OutgoingMiddleware, Server, ServerRequestContext
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.context import CallNext, HandlerResult
+from mcp.server.subscriptions import InMemorySubscriptionBus, ResourceUpdated, ToolsListChanged
+from tests.interaction.transports import StreamingASGITransport
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")]
@@ -294,3 +305,108 @@ async def test_calls_made_one_after_another_never_reach_the_cap() -> None:
     assert [result.content for result in results] == [
         [TextContent(type="text", text="Found 3 books matching 'dune'.")]
     ] * 5
+
+
+URL = "http://127.0.0.1:8000/mcp"
+AUTH = AuthSettings(
+    issuer_url=AnyHttpUrl("https://auth.example.com"), resource_server_url=AnyHttpUrl(URL), validate_token_resource=True
+)
+
+
+class _Verifier(TokenVerifier):
+    """Accepts a user's name as their token. Only Alice is staff."""
+
+    async def verify_token(self, token: str) -> AccessToken:
+        scopes = ["staff"] if token == "alice" else []
+        return AccessToken(token=token, client_id="app", subject=token, scopes=scopes, resource=URL)
+
+
+@asynccontextmanager
+async def _connect_as(user: str, app: Starlette) -> AsyncIterator[Client]:
+    headers = {"Authorization": f"Bearer {user}"}
+    async with (
+        httpx2.AsyncClient(transport=StreamingASGITransport(app), headers=headers) as http_client,
+        Client(streamable_http_client(URL, http_client=http_client)) as client,
+    ):
+        yield client
+
+
+@pytest.mark.parametrize(("user", "expected"), [("alice", ["search_books", "restock"]), ("bob", ["search_books"])])
+async def test_only_staff_can_list_or_call_restock_and_every_list_is_private(user: str, expected: list[str]) -> None:
+    """tutorial004: the edited model reaches the client, and overrides the hint's public scope but not its TTL."""
+    mcp = MCPServer(
+        "Bookshop",
+        middleware=[tutorial004.StaffOnly()],
+        cache_hints={"tools/list": CacheHint(ttl_ms=60_000, scope="public")},
+        token_verifier=_Verifier(),
+        auth=AUTH,
+    )
+    mcp.add_tool(tutorial004.search_books)
+    mcp.add_tool(tutorial004.restock)
+    app = mcp.streamable_http_app()
+
+    async with mcp.session_manager.run(), _connect_as(user, app) as client:
+        result = await client.list_tools()
+        assert [tool.name for tool in result.tools] == expected
+        assert (result.cache_scope, result.ttl_ms) == ("private", 60_000)
+        restocked = await client.call_tool("restock", {"title": "Dune"})
+        assert restocked.is_error == ("restock" not in expected)
+
+
+async def test_a_caller_without_a_token_can_only_search() -> None:
+    """tutorial004, as written: without authorization, `restock` is unlisted and cannot be called by name."""
+    async with Client(tutorial004.mcp) as client:
+        listed = await client.list_tools()
+        refused = await client.call_tool("restock", {"title": "Dune"})
+        allowed = await client.call_tool("search_books", {"query": "dune"})
+    assert [tool.name for tool in listed.tools] == ["search_books"]
+    assert refused == CallToolResult(content=[TextContent(text="Staff only.")], is_error=True)
+    assert allowed.content == [TextContent(text="Found 3 books matching 'dune'.")]
+
+
+async def test_an_oversized_result_is_replaced_and_a_narrower_search_succeeds() -> None:
+    """tutorial005: the error has none of the output, and a short result has its output in both fields."""
+    async with Client(tutorial005.mcp) as client:
+        broad = await client.call_tool("search_books", {"query": "Book"})
+        narrow = await client.call_tool("search_books", {"query": "Book 1984"})
+    assert broad == CallToolResult(
+        content=[TextContent(text="The tool ran, but its result is too long. Ask for less data.")], is_error=True
+    )
+    assert narrow.content == [TextContent(text="Book 1984")]
+    assert narrow.structured_content == {"result": "Book 1984"}
+
+
+async def test_a_subscriber_who_loses_access_gets_no_more_updates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """tutorial003: the check uses the subscriber's token, not the publisher's, and leaves the stream open."""
+    uri = "reports://sales"
+    bus = InMemorySubscriptionBus()
+    middleware = [OutgoingMiddleware(tutorial003.check_access)]
+    mcp = MCPServer("Bookshop", middleware=middleware, subscriptions=bus, token_verifier=_Verifier(), auth=AUTH)
+    mcp.add_tool(tutorial003.record_sale)
+    mcp.resource(uri)(tutorial003.sales_report)
+    monkeypatch.setattr(tutorial003, "sales", [])
+    app = mcp.streamable_http_app()
+
+    async with AsyncExitStack() as stack:
+        stack.enter_context(anyio.fail_after(5))
+        await stack.enter_async_context(mcp.session_manager.run())
+        alice = await stack.enter_async_context(_connect_as("alice", app))
+        bob = await stack.enter_async_context(_connect_as("bob", app))
+        to_alice = await stack.enter_async_context(alice.listen(resource_subscriptions=[uri]))
+        to_bob = await stack.enter_async_context(bob.listen(resource_subscriptions=[uri], tools_list_changed=True))
+
+        await alice.call_tool("record_sale", {"title": "Dune"})
+        assert await anext(to_alice) == await anext(to_bob) == ResourceUpdated(uri=uri)
+
+        monkeypatch.setitem(tutorial003.READERS, uri, {"alice"})
+        await alice.call_tool("record_sale", {"title": "Emma"})
+        assert await anext(to_alice) == ResourceUpdated(uri=uri)
+        report = await alice.read_resource(uri)
+        assert report.contents == [TextResourceContents(uri=uri, mime_type="text/plain", text="Dune\nEmma")]
+        with pytest.raises(MCPError) as exc_info:
+            await bob.read_resource(uri)
+        assert exc_info.value.message == "You don't have access to this report."
+
+        # Events arrive in order, so Bob would receive the second update before this event.
+        await bus.publish(ToolsListChanged())
+        assert await anext(to_bob) == ToolsListChanged()

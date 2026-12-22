@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # Client-Callbacks {#client-callbacks}
@@ -76,18 +76,18 @@ Du hast dem Server nie gesagt, dass dein Client Elicitation-Requests beantworten
 
 Wenn sich ein Client verbindet, deklariert er seine `capabilities`, das Spiegelbild derer des Servers. Dieses Objekt schreibst du nicht. **Einen Callback zu registrieren ist die Deklaration.**
 
-| du übergibst | der Client deklariert |
+| Übergebener Callback | Deklaration des Clients |
 | --- | --- |
 | `elicitation_callback=` | `"elicitation": {"form": {}, "url": {}}` |
 | `sampling_callback=` | `"sampling": {}` |
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
-| keinen davon | `{}` |
+| keiner davon | `{}` |
 
-Die Sampling-Sub-Capabilities sind die eine Verfeinerung: Übergib `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` zusammen mit `sampling_callback`, wenn dein Sampler die Parameter `tools` / `tool_choice` verarbeitet. Server müssen `sampling.tools` deklariert sehen, bevor sie diese senden dürfen.
+Sampling hat Sub-Capabilities: Übergib `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` zusammen mit `sampling_callback`, wenn dein Sampler die Parameter `tools` / `tool_choice` verarbeitet. Server müssen `sampling.tools` deklariert sehen, bevor sie diese senden dürfen.
 
 `logging_callback` und `message_handler` stehen nicht in der Tabelle. Sie verarbeiten Benachrichtigungen, und Benachrichtigungen brauchen keine Capability.
 
-Der Server liest die Deklaration mit `ctx.session.check_client_capability(...)` zurück. Füge ein Tool hinzu, das genau das tut:
+Der Server liest die Deklaration mit `ctx.session.check_client_capability(...)` aus. Füge ein Tool hinzu, das genau das tut:
 
 ```python title="server.py" hl_lines="23-31"
 --8<-- "docs_src/client_callbacks/tutorial003.py"
@@ -115,6 +115,22 @@ result.structured_content  # {'result': ['elicitation']}
     Das ist ein Protokollfehler (`-32600`, *invalid request*), kein Tool-Fehler: Es gibt nichts, was
     das Modell lesen und erneut versuchen könnte. Deshalb lohnt sich `client_features`: Ein Server,
     der sich gut benimmt, prüft, bevor er fragt.
+
+### Nur einen Elicitation-Modus deklarieren {#declare-only-one-elicitation-mode}
+
+Vielleicht kann dein Client ein Formular anzeigen, aber keine URL öffnen. Gib das mit `elicitation_capabilities` an:
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+Jetzt deklariert der Client `"elicitation": {"form": {}}`. Um nur den URL-Modus zu deklarieren, verwende `url=UrlElicitationCapability()` anstelle von `form=`.
+
+Sendet ein Server einen Elicitation-Request in einem Modus, den du nicht deklariert hast, läuft dein Callback nicht. Das SDK weist den Request für dich mit `-32602` (*invalid params*) zurück:
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## Das veraltete Paar {#the-deprecated-pair}
 

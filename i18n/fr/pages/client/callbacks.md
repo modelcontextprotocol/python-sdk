@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 565890a636288ecf, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
+  sections: [adf3c545b5be46b6, 916cd3ab1c03f461, 32ef568335dd95a7, 54c684b5a91db504, 6af7e49db9129ec3, 06b0238c174186af, 0abc5ea5cb7ff6b3]
   tool: 1
 ---
 # Fonctions de rappel du client {#client-callbacks}
@@ -83,7 +83,7 @@ Quand un client se connecte, il déclare ses `capabilities`, l’image miroir de
 | `list_roots_callback=` | `"roots": {"listChanged": true}` |
 | aucune d’elles | `{}` |
 
-Les sous-capacités d’échantillonnage (sampling) sont le seul raffinement : passez `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` en plus de `sampling_callback` lorsque votre échantillonneur gère les paramètres `tools` / `tool_choice`. Les serveurs doivent voir `sampling.tools` déclaré avant de pouvoir les envoyer.
+L’échantillonnage (sampling) comporte des sous-capacités : passez `sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability())` en plus de `sampling_callback` lorsque votre échantillonneur gère les paramètres `tools` / `tool_choice`. Les serveurs doivent voir `sampling.tools` déclaré avant de pouvoir les envoyer.
 
 `logging_callback` et `message_handler` ne figurent pas dans le tableau. Ils traitent des notifications, et les notifications n’exigent aucune capacité.
 
@@ -105,7 +105,7 @@ Passez les trois fonctions de rappel et vous obtenez `['elicitation', 'sampling'
     Faites maintenant ce qu’il ne faut pas : connectez-vous **sans** `elicitation_callback` et appelez `issue_card` quand même.
 
     La requête `elicitation/create` du serveur atteint toujours votre client, et le SDK y répond à votre
-    place, par une erreur, puisque vous n’avez jamais dit pouvoir la traiter. Cette erreur coule l’appel entier.
+    place, par une erreur, puisque vous n’avez jamais dit pouvoir la traiter. Cette erreur fait échouer l’appel entier.
     `call_tool` ne renvoie pas un résultat `is_error` ; il lève une exception :
 
     ```text
@@ -115,6 +115,22 @@ Passez les trois fonctions de rappel et vous obtenez `['elicitation', 'sampling'
     C’est une erreur de protocole (`-32600`, *requête invalide*), pas une erreur d’outil : le modèle n’a rien
     à lire ni à retenter. C’est pourquoi `client_features` vaut la peine : un serveur bien élevé
     vérifie avant de demander.
+
+### Déclarer un seul mode d’élicitation {#declare-only-one-elicitation-mode}
+
+Il se peut que votre client sache afficher un formulaire, mais n’ait aucun moyen d’ouvrir une URL. Indiquez-le avec `elicitation_capabilities` :
+
+```python title="client.py" hl_lines="5 20"
+--8<-- "docs_src/client_callbacks/tutorial005.py"
+```
+
+Le client déclare désormais `"elicitation": {"form": {}}`. Pour ne déclarer que le mode URL, utilisez `url=UrlElicitationCapability()` à la place de `form=`.
+
+Si un serveur envoie une requête d’élicitation dans un mode que vous n’avez pas déclaré, votre fonction de rappel ne s’exécute pas. Le SDK refuse la requête à votre place, avec le code `-32602` (*paramètres invalides*) :
+
+```text
+MCPError: Elicitation mode 'url' not supported
+```
 
 ## La paire obsolète {#the-deprecated-pair}
 

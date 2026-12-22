@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d62c13457fc4a534, 80e73abaca6e0652, 128a492d18295f64, 14ad3bc7904036bb, 54a6697833fcc1d9, fe1626fdd5aad1da, 811d083c1da8bcf6]
+  sections: [af8b459d2fd1f994, 80e73abaca6e0652, a5315d109c7b363d, e8c66530f48f7b22, 54a6697833fcc1d9, 6788d41d9204b7ed, 7f1509248a4837f4, 6d72268df19466e0]
   tool: 1
 ---
 # Autorización {#authorization}
@@ -9,7 +9,7 @@ Sobre Streamable HTTP tu servidor MCP es un servicio web común y corriente, y l
 
 En términos de OAuth, el servidor es un **servidor de recursos**. Nunca inicia la sesión de nadie y nunca emite un token. Hace una sola cosa: mirar el header `Authorization` de cada solicitud y decidir si el token que trae es bueno.
 
-Esta página es el lado del servidor. Un cliente que descubre tu servidor de autorización y obtiene el token está en **[Clientes OAuth](../client/oauth-clients.md)**.
+Esta página es el lado del servidor. Un cliente que descubre tu servidor de autorización y obtiene el token está en **[OAuth](../client/oauth.md)**.
 
 ## Las tres partes {#the-three-parties}
 
@@ -34,7 +34,7 @@ El SDK no tiene opinión sobre cómo es un token válido. Se lo dices tú, imple
 `AuthSettings` es la cara pública de tu servidor de recursos:
 
 * `issuer_url`: el servidor de autorización que emite tus tokens.
-* `resource_server_url`: la URL pública de este endpoint MCP. Indica para *qué* recurso es un token, y es donde vive el documento de descubrimiento.
+* `resource_server_url`: la URL pública de este endpoint MCP. Identifica para *qué* recurso es un token, y el SDK construye a partir de ella la URL de los [Protected Resource Metadata](#discovery).
 * `required_scopes`: todo token debe traerlos todos.
 * `validate_token_resource`: rechaza cualquier token cuyo `AccessToken.resource` no sea `resource_server_url`. Dejarlo sin definir mientras `resource_server_url` está definido emite un aviso (`MCPDeprecationWarning`) y se comporta como `False`; la versión 3.0 hace que `True` sea el valor por defecto para los servidores de recursos.
   * Actívalo cuando tu servidor de autorización vincula los tokens al `resource` que pidió el cliente, que los clientes MCP siempre envían. Mantén `resource_server_url` como la URL exacta a la que se conectan los clientes.
@@ -72,18 +72,20 @@ Haz un `GET` a esa ruta well-known y obtienes los **Protected Resource Metadata 
 Este documento es la forma en que un cliente que nunca ha oído hablar de tu servidor encuentra el camino de entrada: lee `authorization_servers` y va allí a buscar un token. No escribiste nada de él.
 
 !!! check
-    Llama a `/mcp` sin token (o con uno para el que tu verificador devolvió `None`) y la solicitud
-    se detiene en la puerta:
+    Llama a `/mcp` sin token y el servidor rechaza la solicitud:
 
     ```text
     HTTP/1.1 401 Unauthorized
-    WWW-Authenticate: Bearer error="invalid_token", error_description="Authentication required", resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
+    WWW-Authenticate: Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
 
     {"error": "invalid_token", "error_description": "Authentication required"}
     ```
 
     No se analizó nada y no se ejecutó ninguna herramienta. Y ese puntero `resource_metadata` en `WWW-Authenticate` es
     lo que hace automático el descubrimiento: 401 -> documento de metadatos -> servidor de autorización -> token -> reintento.
+
+    Un token para el que tu verificador devolvió `None` recibe el mismo 401, con `error="invalid_token"` también en el
+    header. Un token válido sin `notes:read` recibe un 403, y `scope="notes:read"` le indica al cliente qué pedir.
 
 !!! warning
     Nada de esto protege `stdio`. Una tubería no tiene header `Authorization`, así que `token_verifier` nunca
@@ -109,6 +111,27 @@ Llama a `whoami` con `Authorization: Bearer alice-token` y el modelo lee:
 alice (scopes: notes:read)
 ```
 
+## Scopes opcionales {#optional-scopes}
+
+Cuando un cliente inicia sesión, pide los scopes que figuran en tus Protected Resource Metadata. Por defecto, son los de `required_scopes`.
+
+Para anunciar un scope sin exigirlo en cada solicitud, define **`scopes_supported`**:
+
+```python title="server.py" hl_lines="30-31 40-42"
+--8<-- "docs_src/authorization/tutorial003.py"
+```
+
+Ahora los clientes piden ambos scopes, y el servidor sigue aceptando un token que solo tenga `notes:read`. El SDK solo comprueba `required_scopes`, así que `add_note` comprueba `notes:write` por su cuenta.
+
+El SDK pone `scopes_supported` en los Protected Resource Metadata, y en el header `WWW-Authenticate` de un 401 o un 403 como `scope="notes:read notes:write"`.
+
+El SDK no añade `required_scopes` a tu lista, así que incluye los scopes que un cliente debe pedir para obtener un token que el servidor acepte. Y mantén la lista corta: los clientes piden **todos** los scopes que contiene.
+
+!!! tip
+    El mismo scope puede tener un nombre distinto en cada lista. Con Microsoft Entra, un cliente pide
+    `api://<app-id>/read` y obtiene un token con el scope `read`. Pon el nombre largo en
+    `scopes_supported` y el corto en `required_scopes`.
+
 ## La mitad que el SDK no hace {#the-half-the-sdk-doesnt-do}
 
 El SDK te da la mitad del servidor de recursos: verificar, anunciar, rechazar. No te da una página de inicio de sesión, una pantalla de consentimiento ni un token.
@@ -119,6 +142,14 @@ Para ver moverse a las tres partes, ejecuta `examples/servers/simple-auth/` del 
     Hay un segundo argumento del constructor, `auth_server_provider=`, que incrusta un servidor de autorización
     completo dentro de tu servidor MCP. Es anterior a la separación AS/RS alrededor de la cual está construida
     la especificación de autorización de MCP. Los servidores nuevos no deberían recurrir a él.
+
+    En ese servidor incrustado, un cliente que se registra con `token_endpoint_auth_method="none"` es un
+    **cliente público** y no recibe ningún secreto. Un cliente que omite el método recibe
+    `client_secret_post` y un secreto que tiene que enviar.
+
+    Si ya usas `auth_server_provider=` y anuncias un scope nuevo, añade ese scope al campo `scope`
+    de cada cliente que tu proveedor tenga guardado, o sus inicios de sesión fallarán con `invalid_scope`. Si defines
+    `ClientRegistrationOptions.valid_scopes`, añádelo también ahí, o el registro fallará.
 
 Un servidor de autorización también puede aceptar la aserción firmada de un proveedor de identidad empresarial en lugar de que un usuario pase por una pantalla de consentimiento, y el SDK admite ambos lados de ese intercambio. El grant, y el cliente que lo presenta, está en **[Aserción de identidad](../client/identity-assertion.md)**.
 
@@ -131,4 +162,4 @@ Un servidor de autorización también puede aceptar la aserción firmada de un p
 * `get_access_token()` en cualquier handler es quién está llamando.
 * La autorización es asunto de HTTP. `stdio` y el cliente de prueba en memoria nunca la ven.
 
-La mitad del cliente (descubrir tu servidor de autorización y obtener el token por ti) está en **[Clientes OAuth](../client/oauth-clients.md)**. Y un cliente que *afirma* una identidad en lugar de pedírsela a un usuario está en **[Aserción de identidad](../client/identity-assertion.md)**.
+La mitad del cliente (descubrir tu servidor de autorización y obtener el token por ti) está en **[OAuth](../client/oauth.md)**. Y un cliente que *afirma* una identidad en lugar de pedírsela a un usuario está en **[Aserción de identidad](../client/identity-assertion.md)**.

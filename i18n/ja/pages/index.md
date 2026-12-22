@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 3ad8fc6caa76a9b0, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
@@ -18,7 +18,7 @@ translation:
 
 ## 要件 {#requirements}
 
-Python 3.10 以上が必要です。
+Python 3.11 以上が必要です。
 
 ## インストール {#installation}
 

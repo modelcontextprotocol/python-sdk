@@ -4,11 +4,13 @@ from __future__ import annotations as _annotations
 
 import contextlib
 import logging
+import math
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import anyio
+import anyio.lowlevel
 import httpx2
 from anyio.abc import TaskGroup
 from httpx2 import EventSource, ServerSentEvent
@@ -30,16 +32,21 @@ from mcp_types import (
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 
+from mcp.client._message_kind import MESSAGE_KIND_EXTENSION, message_kind
 from mcp.client._transport import TransportStreams
 from mcp.shared._compat import resync_tracer
 from mcp.shared._context_streams import ContextReceiveStream, ContextSendStream, create_context_streams
+from mcp.shared._error_metadata import ErrorMetadata
 from mcp.shared._httpx_utils import (
+    NO_INTERACTIVE_LOGIN,
     create_mcp_http_client,
     redirect_location,
     request_within_origin,
     sse_within_origin,
     stream_within_origin,
 )
+from mcp.shared._per_request_error import PerRequestError
+from mcp.shared.exceptions import ConnectionClosedError, MCPError, SessionNotFoundError
 from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from mcp.shared.jsonrpc_dispatcher import cancelled_request_id_from_params
 from mcp.shared.message import ClientMessageMetadata, SessionMessage
@@ -59,6 +66,8 @@ LAST_EVENT_ID = "last-event-id"
 DEFAULT_RECONNECTION_DELAY_MS = 1000  # 1 second fallback when server doesn't provide retry
 MAX_RECONNECTION_ATTEMPTS = 2  # Max retry attempts before giving up
 DEFAULT_MAX_SSE_EVENT_SIZE = 1024 * 1024
+
+_TERMINATION_GRACE_SECONDS = 5
 
 
 class StreamableHTTPError(Exception):
@@ -111,17 +120,25 @@ class _InFlightPost:
 class StreamableHTTPTransport:
     """StreamableHTTP client transport implementation."""
 
-    def __init__(self, url: str, *, max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
+        keep_open_on_network_error: bool = False,
+    ) -> None:
         """Initialize the StreamableHTTP transport.
 
         Args:
             url: The endpoint URL.
             max_sse_event_size: Maximum bytes in one SSE event. None disables the limit.
+            keep_open_on_network_error: If True, the transport stays open after a network error.
         """
         if max_sse_event_size is not None and max_sse_event_size <= 0:
             raise ValueError("max_sse_event_size must be positive or None")
         self.url = url
         self.max_sse_event_size = max_sse_event_size
+        self._keep_open_on_network_error = keep_open_on_network_error
         self.session_id: str | None = None
         # Captured from each stamped message's metadata, synchronously in the
         # post_writer loop so the cache always reflects wire order (a POST task's
@@ -135,6 +152,7 @@ class StreamableHTTPTransport:
         # `notifications/cancelled` at 2026 can abort it; see
         # `_consume_modern_cancellation`. Keys are verbatim-typed ("1" is not 1).
         self._in_flight_posts: dict[RequestId, _InFlightPost] = {}
+        self._post_succeeded: anyio.Event | None = None
 
     def _prepare_headers(self) -> dict[str, str]:
         """Build MCP-specific request headers for any outbound HTTP request.
@@ -188,7 +206,7 @@ class StreamableHTTPTransport:
                 return False
             try:
                 message = jsonrpc_message_adapter.validate_json(sse.data, by_name=False)
-                logger.debug(f"SSE message: {message}")
+                logger.debug("SSE message: %s", message)
 
                 # If this is a response and we have original_request_id, replace it
                 if original_request_id is not None and isinstance(message, JSONRPCResponse | JSONRPCError):
@@ -226,8 +244,10 @@ class StreamableHTTPTransport:
         last_event_id: str | None = None
         retry_interval_ms: int | None = None
         attempt: int = 0
+        restarted = False
 
         while attempt < MAX_RECONNECTION_ATTEMPTS:  # pragma: no branch
+            self._post_succeeded = anyio.Event()
             try:
                 if not self.session_id:
                     return
@@ -243,8 +263,12 @@ class StreamableHTTPTransport:
                         # The same GET would be redirected again, so retrying cannot help.
                         logger.warning(f"GET stream not opened: {redirect}")
                         return
+                    if event_source.response.status_code == 405:
+                        logger.debug("GET stream not opened: server does not offer one")
+                        return
                     event_source.response.raise_for_status()
                     logger.debug("GET SSE connection established")
+                    restarted = False
 
                     async for sse in event_source:
                         # Track last event ID for reconnection
@@ -259,11 +283,18 @@ class StreamableHTTPTransport:
                     # Stream ended normally (server closed) - reset attempt counter
                     attempt = 0
 
+            except PerRequestError as exc:
+                logger.debug("GET stream error: %s", exc)  # A traceback could contain tokens.
+                attempt += 1
+                if attempt == MAX_RECONNECTION_ATTEMPTS and not restarted:
+                    await self._post_succeeded.wait()  # Start again when a POST shows that authorization works.
+                    attempt, restarted = 0, True
+                    continue
             except Exception:
                 logger.debug("GET stream error", exc_info=True)
                 attempt += 1
 
-            if attempt >= MAX_RECONNECTION_ATTEMPTS:  # pragma: no cover
+            if attempt >= MAX_RECONNECTION_ATTEMPTS:
                 logger.debug(f"GET stream max reconnection attempts ({MAX_RECONNECTION_ATTEMPTS}) exceeded")
                 return
 
@@ -373,7 +404,11 @@ class StreamableHTTPTransport:
             self.url,
             json=message.model_dump(by_alias=True, mode="json", exclude_unset=True),
             headers=headers,
+            extensions={MESSAGE_KIND_EXTENSION: message_kind(message)},
         ) as response:
+            if self._post_succeeded and response.is_success and "Authorization" in response.request.headers:
+                self._post_succeeded.set()
+
             if response.status_code == 202:
                 logger.debug("Received 202 Accepted")
                 if isinstance(message, JSONRPCRequest):
@@ -397,6 +432,13 @@ class StreamableHTTPTransport:
 
             if response.status_code >= 400:
                 if isinstance(message, JSONRPCRequest):
+                    session_lost = (
+                        response.status_code == 404
+                        # Not `self.session_id`: a caller resumes a session by setting the header on its HTTP client.
+                        and MCP_SESSION_ID in response.request.headers
+                        and headers.get(MCP_PROTOCOL_VERSION_HEADER) not in MODERN_PROTOCOL_VERSIONS
+                    )
+                    metadata = ErrorMetadata(error_type=SessionNotFoundError) if session_lost else None
                     # A spec-correct server may return the JSON-RPC error in the
                     # body at a non-2xx status (e.g. 400 for INVALID_PARAMS, 404
                     # for METHOD_NOT_FOUND). Surface that error rather than the
@@ -409,7 +451,7 @@ class StreamableHTTPTransport:
                                 # The server may have set `id: null` (request rejected before its
                                 # id was parsed); use this request's id so correlation works.
                                 reply = JSONRPCError(jsonrpc="2.0", id=message.id, error=parsed.error)
-                                await ctx.read_stream_writer.send(SessionMessage(reply))
+                                await ctx.read_stream_writer.send(SessionMessage(reply, metadata))
                                 return
                         except (httpx2.StreamError, ValidationError):
                             pass
@@ -424,8 +466,8 @@ class StreamableHTTPTransport:
                             error_data = ErrorData(code=INVALID_REQUEST, message="Session terminated")
                     else:
                         error_data = ErrorData(code=INTERNAL_ERROR, message="Server returned an error response")
-                    session_message = SessionMessage(JSONRPCError(jsonrpc="2.0", id=message.id, error=error_data))
-                    await ctx.read_stream_writer.send(session_message)
+                    reply = JSONRPCError(jsonrpc="2.0", id=message.id, error=error_data)
+                    await ctx.read_stream_writer.send(SessionMessage(reply, metadata))
                 return
 
             if self._is_initialization_request(message):
@@ -456,6 +498,9 @@ class StreamableHTTPTransport:
         try:
             content = await response.aread()
             message = jsonrpc_message_adapter.validate_json(content, by_name=False)
+            if isinstance(message, JSONRPCError):
+                # An error may carry `id: null`; it still answers this POST's request.
+                message = JSONRPCError(jsonrpc="2.0", id=request_id, error=message.error)
             session_message = SessionMessage(message)
             await read_stream_writer.send(session_message)
         except (httpx2.StreamError, ValidationError) as exc:
@@ -472,6 +517,7 @@ class StreamableHTTPTransport:
         """Handle SSE response from the server."""
         last_event_id: str | None = None
         retry_interval_ms: int | None = None
+        cause: Exception | None = None
 
         # The caller (_handle_post_request) only reaches here inside
         # isinstance(message, JSONRPCRequest), so this is always a JSONRPCRequest.
@@ -505,29 +551,82 @@ class StreamableHTTPTransport:
                 ctx.read_stream_writer, original_request_id, f"SSE stream failed: {exc}"
             )
             return
-        except Exception:
-            logger.debug("SSE stream ended", exc_info=True)  # pragma: lax no cover
+        except Exception as exc:
+            logger.debug("SSE stream ended", exc_info=True)
+            cause = self._network_cause(exc)
 
         # Stream ended without response - reconnect if we received an event with ID
         if last_event_id is not None:
             logger.info("SSE stream disconnected, reconnecting...")
-            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms)
+            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, cause=cause)
         else:
             # Not resumable: resolve the waiter, else a listen stream's consumer
             # would hang forever instead of learning the subscription is lost.
             await self._resolve_abandoned_request(
-                ctx.read_stream_writer, original_request_id, "SSE stream ended without a response"
+                ctx.read_stream_writer,
+                original_request_id,
+                "SSE stream ended without a response",
+                error_type=ConnectionClosedError,
+                cause=cause,
             )
 
+    def _network_cause(self, exc: Exception) -> Exception | None:
+        """Return `exc` if it should be the `__cause__` of the request's `ConnectionClosedError`.
+
+        Opt-in, because a cause also stops `mode="auto"` from falling back to `initialize`.
+        """
+        return exc if self._keep_open_on_network_error and isinstance(exc, httpx2.RequestError) else None
+
+    async def _report_send_error(self, ctx: RequestContext, exc: httpx2.RequestError | PerRequestError) -> None:
+        """Fail the request that hit `exc`, or log it for a message that has no caller waiting."""
+        message = ctx.session_message.message
+        if not isinstance(message, JSONRPCRequest):
+            logger.exception("Failed to send a notification or response")
+            return
+        await self._resolve_abandoned_request(
+            ctx.read_stream_writer,
+            message.id,
+            # Not `str(exc)`: it can quote a header value, and a server relays an `MCPError` to its own client.
+            f"HTTP request failed: {type(exc).__name__}",
+            error_type=ConnectionClosedError,
+            cause=exc,
+        )
+
+    async def _report_per_request_error(self, ctx: RequestContext, exc: PerRequestError) -> None:
+        """Fail the request that could not be sent.
+
+        If a response could not be sent, fail every in-flight request, because any of them may depend on it.
+        """
+        kind = message_kind(ctx.session_message.message)
+        if kind == "request":
+            await self._report_send_error(ctx, exc)
+            return
+        logger.error("Failed to send a notification or response: %s", exc)  # A traceback could contain tokens.
+        if kind == "response":
+            reason = "Failed to send a response that the server is waiting for"
+            for request_id, post in list(self._in_flight_posts.items()):
+                post.scope.cancel()
+                await self._resolve_abandoned_request(
+                    ctx.read_stream_writer, request_id, reason, error_type=ConnectionClosedError
+                )
+
     async def _resolve_abandoned_request(
-        self, read_stream_writer: StreamWriter, request_id: RequestId, message: str, *, code: int = CONNECTION_CLOSED
+        self,
+        read_stream_writer: StreamWriter,
+        request_id: RequestId,
+        message: str,
+        *,
+        code: int = CONNECTION_CLOSED,
+        error_type: type[MCPError] | None = None,
+        cause: Exception | None = None,
     ) -> None:
         """Resolve a request whose response can never arrive with a synthesized error.
 
         Best-effort: a closed read stream means the session is tearing down.
         """
         error_data = ErrorData(code=code, message=message)
-        error_msg = SessionMessage(JSONRPCError(jsonrpc="2.0", id=request_id, error=error_data))
+        metadata = ErrorMetadata(error_type=error_type, cause=cause) if error_type is not None else None
+        error_msg = SessionMessage(JSONRPCError(jsonrpc="2.0", id=request_id, error=error_data), metadata)
         try:
             await read_stream_writer.send(error_msg)
         except (anyio.BrokenResourceError, anyio.ClosedResourceError):
@@ -539,6 +638,7 @@ class StreamableHTTPTransport:
         last_event_id: str,
         retry_interval_ms: int | None = None,
         attempt: int = 0,
+        cause: Exception | None = None,
     ) -> None:
         """Reconnect with Last-Event-ID to resume stream after server disconnect."""
         # Only requests reconnect: every caller arrives from a request's response stream.
@@ -550,7 +650,11 @@ class StreamableHTTPTransport:
             # stream) would otherwise hang its caller forever.
             logger.debug(f"Max reconnection attempts ({MAX_RECONNECTION_ATTEMPTS}) exceeded")
             await self._resolve_abandoned_request(
-                ctx.read_stream_writer, original_request_id, "SSE stream ended and reconnection attempts were exhausted"
+                ctx.read_stream_writer,
+                original_request_id,
+                "SSE stream ended and reconnection attempts were exhausted",
+                error_type=ConnectionClosedError,
+                cause=cause,
             )
             return
 
@@ -600,11 +704,12 @@ class StreamableHTTPTransport:
                     ctx.read_stream_writer, original_request_id, f"SSE stream failed: {exc}"
                 )
             else:
-                await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
-        except Exception as e:  # pragma: no cover
+                await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1, cause)
+        except Exception as e:
             logger.debug(f"Reconnection failed: {e}")
+            cause = self._network_cause(e) or cause
             # Try to reconnect again if we still have an event ID
-            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1)
+            await self._handle_reconnection(ctx, last_event_id, retry_interval_ms, attempt + 1, cause)
 
     async def post_writer(
         self,
@@ -632,7 +737,7 @@ class StreamableHTTPTransport:
                     # Check if this is a resumption request
                     is_resumption = bool(metadata and metadata.resumption_token)
 
-                    logger.debug(f"Sending client message: {message}")
+                    logger.debug("Sending client message: %s", message)
 
                     # Handle initialized notification
                     if self._is_initialized_notification(message):
@@ -656,10 +761,17 @@ class StreamableHTTPTransport:
                     )
 
                     async def handle_request_async():
-                        if is_resumption:
-                            await self._handle_resumption_request(ctx)
-                        else:
-                            await self._handle_post_request(ctx)
+                        try:
+                            if is_resumption:
+                                await self._handle_resumption_request(ctx)
+                            else:
+                                await self._handle_post_request(ctx)
+                        except PerRequestError as exc:
+                            await self._report_per_request_error(ctx, exc)
+                        except httpx2.RequestError as exc:
+                            if not self._keep_open_on_network_error:
+                                raise
+                            await self._report_send_error(ctx, exc)
 
                     # If this is a request, start a new task to handle it
                     if isinstance(message, JSONRPCRequest):
@@ -693,20 +805,33 @@ class StreamableHTTPTransport:
             logger.exception("Error in post_writer")
 
     async def terminate_session(self, client: httpx2.AsyncClient) -> None:
-        """Terminate the session by sending a DELETE request."""
+        """Terminate the session by sending a DELETE request.
+
+        Inside an already cancelled scope the request is still sent, but it is abandoned after
+        5 seconds and does not start an interactive OAuth login.
+        """
         if not self.session_id:
             return  # pragma: no cover
 
+        cancelled = anyio.current_effective_deadline() == -math.inf
         try:
             headers = self._prepare_headers()
-            response = await request_within_origin(client, "DELETE", self.url, headers=headers)
+            with anyio.fail_after(_TERMINATION_GRACE_SECONDS if cancelled else None, shield=cancelled):
+                response = await request_within_origin(
+                    client, "DELETE", self.url, headers=headers, extensions={NO_INTERACTIVE_LOGIN: cancelled}
+                )
 
             if response.status_code == 405:
                 logger.debug("Server does not allow session termination")
             elif response.status_code not in (200, 204):
-                logger.warning(f"Session termination failed: {response.status_code}")  # pragma: no cover
-        except Exception as exc:  # pragma: no cover
+                logger.warning(f"Session termination failed: {response.status_code}")
+        except TimeoutError:
+            logger.warning("Session termination timed out")
+        except Exception as exc:
             logger.warning(f"Session termination failed: {exc}")
+
+        # Raise any pending cancellation now: on asyncio, the rest of the transport's cleanup may not raise it.
+        await anyio.lowlevel.checkpoint_if_cancelled()
 
 
 @asynccontextmanager
@@ -716,6 +841,7 @@ async def streamable_http_client(
     http_client: httpx2.AsyncClient | None = None,
     terminate_on_close: bool = True,
     max_sse_event_size: int | None = DEFAULT_MAX_SSE_EVENT_SIZE,
+    keep_open_on_network_error: bool = False,
 ) -> AsyncGenerator[TransportStreams, None]:
     """Client transport for StreamableHTTP.
 
@@ -732,8 +858,13 @@ async def streamable_http_client(
             client's `follow_redirects` setting is not consulted; the SDK's OAuth providers apply the
             same rule to the requests they make.
         terminate_on_close: If True, send a DELETE request to terminate the session when the context exits.
+            Inside an already cancelled scope the request is still sent, and is abandoned after 5 seconds.
         max_sse_event_size: Maximum bytes buffered for one SSE event. None disables the limit.
             JSON responses are not affected.
+        keep_open_on_network_error: If True, the transport stays open after a network error (any
+            `httpx2.RequestError`). A failed request raises `ConnectionClosedError`, and a failed
+            notification or response is logged and dropped. If False, the transport closes, and the
+            `async with` block raises a failed request's error in an `ExceptionGroup`.
 
     Yields:
         Tuple containing:
@@ -751,7 +882,9 @@ async def streamable_http_client(
         # Create default client with recommended MCP timeouts
         client = create_mcp_http_client()
 
-    transport = StreamableHTTPTransport(url, max_sse_event_size=max_sse_event_size)
+    transport = StreamableHTTPTransport(
+        url, max_sse_event_size=max_sse_event_size, keep_open_on_network_error=keep_open_on_network_error
+    )
 
     logger.debug(f"Connecting to StreamableHTTP endpoint: {url}")
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d1663c18edc824c, 90956965ae6a1ca1, af9f398a5a8b679a, 5ce83b1f9d88da62, 0d9b5d13fffc94e5, 8e45827e6d24e8c8, 91dfd0ce98ebb03c]
+  sections: [3d1663c18edc824c, 90956965ae6a1ca1, af9f398a5a8b679a, 5ce83b1f9d88da62, 9f821c10047337d2, 8e45827e6d24e8c8, 91dfd0ce98ebb03c]
   tool: 1
 ---
 # 服務舊版用戶端 {#serving-legacy-clients}
@@ -102,7 +102,7 @@ mcp.run(transport="streamable-http", session_idle_timeout=None, max_sessions=50_
 
 **它只影響舊版路徑。** 請求在讀取 `stateless_http` **之前**就已依版本標頭路由好了，所以現代路徑根本看不到它。`2026-07-28` 連線本來就無工作階段，在兩種值下完全一樣。
 
-**它的代價是那條路徑上的兩個伺服器到用戶端通道。** 只活一次 `POST` 的工作階段，沒有串流讓伺服器推送請求，也沒有獨立串流讓它推送通知。每個伺服器發起的請求都會引發 `NoBackChannelError`：`ctx.elicit()`、已退役的取樣（sampling）與根目錄（roots）呼叫（**[已棄用的功能](../deprecated.md)**），還有，沒錯，`Resolve` 向**舊版**用戶端提問時也一樣。通知甚至連錯誤都沒有，就默默被丟掉。
+**它的代價是那條路徑上的兩個伺服器到用戶端通道。** 只活一次 `POST` 的工作階段，沒有串流讓伺服器推送請求，也沒有獨立串流讓它推送通知（原本用來開啟獨立串流的 `GET` 會得到 `405`）。每個伺服器發起的請求都會引發 `NoBackChannelError`：`ctx.elicit()`、已退役的取樣（sampling）與根目錄（roots）呼叫（**[已棄用的功能](../deprecated.md)**），還有，沒錯，`Resolve` 向**舊版**用戶端提問時也一樣。通知甚至連錯誤都沒有，就默默被丟掉。
 
 !!! note
     `json_response=True` 不是那個開關，但它在**每個**舊版工作階段上都會付出一半同樣的代價：用單一 JSON 本體回應的 `POST` 沒有串流可供請求範圍的通道使用，所以請求途中的 `ctx.elicit()` 會引發同樣的 `NoBackChannelError`，綁在該請求上的通知則被丟掉。工作階段的獨立串流不受影響：不相關的通知照樣送達。

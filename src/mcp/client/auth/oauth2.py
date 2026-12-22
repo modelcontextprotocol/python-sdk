@@ -9,16 +9,18 @@ import logging
 import secrets
 import string
 import time
+import warnings
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, get_args
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from urllib.parse import quote, unquote_plus, urlencode, urljoin, urlparse
 
 import anyio
 import httpx2
 from mcp_types.version import is_version_at_least
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from mcp.client.auth._token_request import raise_if_retry_failed, retry_without_client_id, token_request_headers
 from mcp.client.auth.exceptions import OAuthFlowError, OAuthRegistrationError, OAuthTokenError
 from mcp.client.auth.utils import (
     build_oauth_authorization_server_metadata_discovery_urls,
@@ -42,7 +44,7 @@ from mcp.client.auth.utils import (
     validate_authorization_response_iss,
     validate_metadata_issuer,
 )
-from mcp.shared._httpx_utils import RedirectAwareAuth, redirect_note
+from mcp.shared._httpx_utils import NO_INTERACTIVE_LOGIN, RedirectAwareAuth, redirect_note
 from mcp.shared._request_clock import waiting_on_a_person
 from mcp.shared.auth import (
     AuthorizationCodeResult,
@@ -58,6 +60,7 @@ from mcp.shared.auth_utils import (
     check_resource_allowed,
     resource_url_from_server_url,
 )
+from mcp.shared.exceptions import MCPDeprecationWarning
 from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 
 logger = logging.getLogger(__name__)
@@ -112,6 +115,34 @@ def check_registration_usable(client_info: OAuthClientInformationFull) -> None:
         )
 
 
+def _build_authorization_url(endpoint: str, params: dict[str, str]) -> str:
+    """Add `params` to the endpoint's own query, which is retained as written (RFC 6749 §3.1).
+
+    That section also forbids repeating a parameter, so `params` wins, except for `resource` and `prompt`.
+    """
+    # A hash-routed page reads its parameters from the fragment.
+    page, hash_sign, route = endpoint.rpartition("#")
+    path, _, query = route.partition("?")
+
+    kept: list[str] = []
+    added = dict(params)
+    for pair in filter(None, query.split("&")):
+        name, _, value = map(unquote_plus, pair.partition("="))
+        if name not in params:
+            kept.append(pair)
+        elif name == "resource" and value != params[name]:  # May repeat (RFC 8707 §2).
+            kept.append(pair)
+        elif name == "prompt" and value != "none":  # A list, in which `none` must stand alone (OIDC Core §3.1.2.1).
+            added[name] = " ".join(sorted({*value.split(), params[name]}))
+
+    query = "&".join([*kept, urlencode(added)])
+    return f"{page}{hash_sign}{path}?{query}"
+
+
+def _is_scope_challenge(response: httpx2.Response) -> bool:
+    return response.status_code == 403 and extract_field_from_www_auth(response, "error") == "insufficient_scope"
+
+
 class PKCEParameters(BaseModel):
     """PKCE (Proof Key for Code Exchange) parameters."""
 
@@ -128,7 +159,11 @@ class PKCEParameters(BaseModel):
 
 
 class TokenStorage(Protocol):
-    """Protocol for token storage implementations."""
+    """Protocol for token storage implementations.
+
+    Deprecated: use `OAuthStore` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+    """
 
     async def get_tokens(self) -> OAuthToken | None:
         """Get stored tokens."""
@@ -292,6 +327,9 @@ def _origin_issuer(server_url: str) -> str:
 class OAuthClientProvider(RedirectAwareAuth):
     """OAuth2 authentication for httpx2.
 
+    Deprecated: use `BrowserAuth` or `OAuthApp` from `mcp.client.oauth` instead.
+    See the [migration guide](https://py.sdk.modelcontextprotocol.io/client/oauth-migration/).
+
     Handles OAuth flow with automatic client registration and token storage.
     """
 
@@ -306,12 +344,17 @@ class OAuthClientProvider(RedirectAwareAuth):
         callback_handler: Callable[[], Awaitable[AuthorizationCodeResult]] | None = None,
         client_metadata_url: str | None = None,
         validate_resource_url: Callable[[str, str | None], Awaitable[None]] | None = None,
+        *,
+        select_scopes: Callable[[list[str]], Awaitable[list[str]]] | None = None,
+        generate_state: Callable[[], Awaitable[str]] | None = None,
     ):
         """Initialize OAuth2 authentication.
 
         Args:
             server_url: The MCP server URL.
-            client_metadata: OAuth client metadata for registration.
+            client_metadata: OAuth client metadata for registration. The provider works on its own
+                copy and updates that copy's `scope` when the server answers 401 or 403
+                `insufficient_scope`; use `select_scopes` to choose what is requested.
             storage: Token storage implementation.
             redirect_handler: Handler for authorization redirects.
             callback_handler: Handler for authorization callbacks.
@@ -323,6 +366,13 @@ class OAuthClientProvider(RedirectAwareAuth):
                 Called with (server_url, prm_resource) where prm_resource is the resource
                 from Protected Resource Metadata (or None if not present). If not provided,
                 default validation rejects mismatched resources per RFC 8707.
+            select_scopes: Optional callback that chooses the scopes to request. Awaited before
+                each authorization, step-up included, with the scopes that would otherwise be
+                requested. Returning an empty list omits the `scope` parameter, which leaves the
+                choice to the authorization server.
+            generate_state: Optional callback that returns the `state` for an authorization request,
+                in place of a random one. The value is the flow's CSRF protection, so it must be
+                unguessable and new on every call.
 
         Raises:
             ValueError: If client_metadata_url is provided but not a valid HTTPS URL
@@ -336,13 +386,15 @@ class OAuthClientProvider(RedirectAwareAuth):
 
         self.context = OAuthContext(
             server_url=server_url,
-            client_metadata=client_metadata,
+            client_metadata=client_metadata.model_copy(),
             storage=storage,
             redirect_handler=redirect_handler,
             callback_handler=callback_handler,
             client_metadata_url=client_metadata_url,
         )
+        self._generate_state_callback = generate_state
         self._validate_resource_url_callback = validate_resource_url
+        self._select_scopes_callback = select_scopes
         self._initialized = False
 
     async def _handle_protected_resource_response(self, response: httpx2.Response) -> bool:
@@ -376,6 +428,34 @@ class OAuthClientProvider(RedirectAwareAuth):
                 f"Protected Resource Metadata request failed: {response.status_code}"
             )  # pragma: no cover
 
+    async def _read_oauth_metadata(self, response: httpx2.Response, expected_issuer: str) -> bool:
+        """Validate and keep any authorization server metadata in `response`. Returns True if discovery should stop."""
+        ok, asm = await handle_auth_metadata_response(response)
+        if asm is None:
+            return not ok
+        # SEP-2468 / RFC 8414 §3.3: the metadata must name the expected issuer.
+        # On the legacy path a root issuer rendered with its trailing slash
+        # names the same origin.
+        if self.context.auth_server_url is None and issuers_match(str(asm.issuer), expected_issuer):
+            expected_issuer = str(asm.issuer)
+        validate_metadata_issuer(asm, expected_issuer)
+        self.context.oauth_metadata = asm
+        return True
+
+    async def _read_registration(
+        self, response: httpx2.Response, asm_attempts: list[str]
+    ) -> OAuthClientInformationFull:
+        """Parse a registration response. If no metadata was found, add the discovery attempts to any error."""
+        try:
+            return await handle_registration_response(response)
+        except OAuthRegistrationError as e:
+            if self.context.oauth_metadata is not None:
+                raise
+            raise OAuthRegistrationError(
+                f"No usable authorization server metadata ({', '.join(asm_attempts)}), "
+                f"so registration fell back to /register on the MCP server. {e}"
+            ) from e
+
     async def _perform_authorization(self) -> httpx2.Request:
         """Perform the authorization flow."""
         auth_code, code_verifier = await self._perform_authorization_code_grant()
@@ -387,7 +467,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         if self.context.client_metadata.redirect_uris is None:
             raise OAuthFlowError("No redirect URIs provided for authorization code grant")  # pragma: no cover
         if not self.context.redirect_handler:
-            raise OAuthFlowError("No redirect handler provided for authorization code grant")  # pragma: no cover
+            raise OAuthFlowError("No redirect handler provided for authorization code grant")
         if not self.context.callback_handler:
             raise OAuthFlowError("No callback handler provided for authorization code grant")  # pragma: no cover
 
@@ -402,7 +482,10 @@ class OAuthClientProvider(RedirectAwareAuth):
 
         # Generate PKCE parameters
         pkce_params = PKCEParameters.generate()
-        state = secrets.token_urlsafe(32)
+        if self._generate_state_callback is None:
+            state = secrets.token_urlsafe(32)
+        else:
+            state = await self._generate_state_callback()
 
         auth_params = {
             "response_type": "code",
@@ -417,7 +500,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         if self.context.should_include_resource_param(self.context.protocol_version):
             auth_params["resource"] = self.context.get_resource_url()  # RFC 8707
 
-        if self.context.client_metadata.scope:  # pragma: no branch
+        if self.context.client_metadata.scope:
             auth_params["scope"] = self.context.client_metadata.scope
 
             # OIDC requires prompt=consent when offline_access is requested
@@ -425,12 +508,13 @@ class OAuthClientProvider(RedirectAwareAuth):
             if "offline_access" in self.context.client_metadata.scope.split():
                 auth_params["prompt"] = "consent"
 
-        authorization_url = f"{auth_endpoint}?{urlencode(auth_params)}"
+        authorization_url = _build_authorization_url(auth_endpoint, auth_params)
         with waiting_on_a_person():
             await self.context.redirect_handler(authorization_url)
             result = await self.context.callback_handler()
 
-        if result.state is None or not secrets.compare_digest(result.state, state):
+        # Compared as bytes: `compare_digest` raises `TypeError` for a non-ASCII `str`.
+        if result.state is None or not secrets.compare_digest(result.state.encode(), state.encode()):
             raise OAuthFlowError(f"State parameter mismatch: {result.state} != {state}")
 
         # RFC 9207: validate the authorization-response issuer
@@ -449,6 +533,11 @@ class OAuthClientProvider(RedirectAwareAuth):
             auth_base_url = self.context.get_authorization_base_url(self.context.server_url)
             token_url = urljoin(auth_base_url, "/token")
         return token_url
+
+    def _token_issuer(self) -> str:
+        """Return the authorization server's issuer, or the default token endpoint URL if there is no metadata."""
+        metadata = self.context.oauth_metadata
+        return str(metadata.issuer) if metadata else self._get_token_endpoint()
 
     async def _exchange_token_authorization_code(self, auth_code: str, code_verifier: str) -> httpx2.Request:
         """Build token exchange request for authorization_code flow."""
@@ -471,7 +560,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             token_data["resource"] = self.context.get_resource_url()  # RFC 8707
 
         # Prepare authentication based on preferred method
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
         token_data, headers = self.context.prepare_token_auth(token_data, headers)
 
         return httpx2.Request("POST", token_url, data=token_data, headers=headers)
@@ -495,10 +584,28 @@ class OAuthClientProvider(RedirectAwareAuth):
         if token_response.scope is None:
             token_response.scope = self.context.client_metadata.scope
 
-        # Store tokens in context
-        self.context.current_tokens = token_response
-        self.context.update_token_expiry(token_response)
-        await self.context.storage.set_tokens(token_response)
+        await self._store_tokens(token_response)
+
+    async def _store_tokens(self, tokens: OAuthToken) -> None:
+        """Keep newly issued tokens, bound to the server that issued them and the client they were issued to."""
+        tokens.bound_issuer = self._token_issuer()
+        tokens.bound_client_id = self.context.client_info.client_id if self.context.client_info else None
+        self.context.current_tokens = tokens
+        self.context.update_token_expiry(tokens)
+        await self.context.storage.set_tokens(tokens)
+
+    def _may_refresh(self) -> bool:
+        """Whether there is a refresh token, and a refresh would send it to its issuer with the same client ID."""
+        tokens, client_info = self.context.current_tokens, self.context.client_info
+        if tokens is None or client_info is None or not self.context.can_refresh_token():
+            return False
+        if tokens.bound_issuer is None:
+            # Discovery discards refresh tokens without `bound_issuer`, so this case is for applications
+            # that set `oauth_metadata` themselves.
+            return self.context.oauth_metadata is not None
+        return tokens.bound_client_id == client_info.client_id and issuers_match(
+            tokens.bound_issuer, self._token_issuer()
+        )
 
     async def _refresh_token(self) -> httpx2.Request:
         """Build token refresh request."""
@@ -508,12 +615,7 @@ class OAuthClientProvider(RedirectAwareAuth):
         if not self.context.client_info or not self.context.client_info.client_id:
             raise OAuthTokenError("No client info available")  # pragma: no cover
 
-        if self.context.oauth_metadata and self.context.oauth_metadata.token_endpoint:
-            token_url = str(self.context.oauth_metadata.token_endpoint)
-        else:
-            auth_base_url = self.context.get_authorization_base_url(self.context.server_url)
-            token_url = urljoin(auth_base_url, "/token")
-
+        token_url = self._get_token_endpoint()
         refresh_data: dict[str, str] = {
             "grant_type": "refresh_token",
             "refresh_token": self.context.current_tokens.refresh_token,
@@ -525,7 +627,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             refresh_data["resource"] = self.context.get_resource_url()  # RFC 8707
 
         # Prepare authentication based on preferred method
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        headers = token_request_headers()
         refresh_data, headers = self.context.prepare_token_auth(refresh_data, headers)
 
         return httpx2.Request("POST", token_url, data=refresh_data, headers=headers)
@@ -551,9 +653,7 @@ class OAuthClientProvider(RedirectAwareAuth):
             if token_response.refresh_token is None and prior is not None:
                 token_response.refresh_token = prior.refresh_token
 
-            self.context.current_tokens = token_response
-            self.context.update_token_expiry(token_response)
-            await self.context.storage.set_tokens(token_response)
+            await self._store_tokens(token_response)
 
             return True
         except ValidationError:  # pragma: no cover
@@ -566,6 +666,25 @@ class OAuthClientProvider(RedirectAwareAuth):
         self.context.current_tokens = await self.context.storage.get_tokens()
         self.context.client_info = await self.context.storage.get_client_info()
         self._initialized = True
+
+    def _discard_credentials_not_for(self, expected_issuer: str) -> None:
+        # SEP-2352: stored credentials are bound to the issuer that registered them.
+        # Decided before any metadata is fetched: if the expected issuer is a different
+        # server, drop them (and the old tokens) so the flow re-registers instead of
+        # presenting another server's credentials.
+        if self.context.client_info is not None and not credentials_match_issuer(
+            self.context.client_info, expected_issuer, self.context.client_metadata_url
+        ):
+            logger.debug("Authorization server changed; discarding bound credentials and re-registering")
+            self.context.client_info = None
+            self.context.clear_tokens()
+            # Any cached AS metadata is for the old server; drop it so a failed
+            # rediscovery cannot leak the old registration/token endpoints into the flow.
+            self.context.oauth_metadata = None
+
+        # Without `bound_issuer`, the refresh token could be from a different authorization server.
+        if (tokens := self.context.current_tokens) and tokens.bound_issuer is None:
+            self.context.current_tokens = tokens.model_copy(update={"refresh_token": None})
 
     def _add_auth_header(self, request: httpx2.Request) -> None:
         """Add authorization header to request if we have valid tokens."""
@@ -588,8 +707,16 @@ class OAuthClientProvider(RedirectAwareAuth):
         if not prm_resource:
             return  # pragma: no cover
         default_resource = resource_url_from_server_url(self.context.server_url)
-        if not check_resource_allowed(requested_resource=default_resource, configured_resource=prm_resource):
+        if check_resource_allowed(requested_resource=default_resource, configured_resource=prm_resource):
+            return
+
+        # Parsing the metadata dropped any default port, so try without ours. Use the parser that sends
+        # the request: `AnyHttpUrl` can read a different host from a URL with a backslash.
+        normalized_url = str(httpx2.URL(default_resource))
+        if not check_resource_allowed(requested_resource=normalized_url, configured_resource=prm_resource):
             raise OAuthFlowError(f"Protected resource {prm_resource} does not match expected {default_resource}")
+        # Keep the spelling that matched, so that `get_resource_url` selects the metadata's resource.
+        self.context.server_url = normalized_url
 
     def _select_authorization_server(self, advertised: list[str]) -> str:
         """Which of the servers listed in protected resource metadata to use: the first (the list is never empty)."""
@@ -601,6 +728,43 @@ class OAuthClientProvider(RedirectAwareAuth):
         the 2025-03-26 well-known URL is built from (RFC 8414 §3.3)."""
         return self.context.auth_server_url or _origin_issuer(self.context.server_url)
 
+    def _check_authorization_server(self) -> None:
+        """Raise if the discovered authorization server must not be used; by default any may be."""
+
+    def _warn_on_scope_fallback(self, challenge: httpx2.Response) -> None:
+        """Warn if the authorization server's whole `scopes_supported` list is about to be requested."""
+        if self._select_scopes_callback is not None:
+            return
+        mcp_server_scope = get_client_metadata_scopes(
+            extract_scope_from_www_auth(challenge), self.context.protected_resource_metadata
+        )
+        if mcp_server_scope is None and self.context.oauth_metadata and self.context.oauth_metadata.scopes_supported:
+            host = urlparse(self.context.server_url).hostname  # the rest of the URL may hold credentials
+            warnings.warn(
+                f"The MCP server at {host} lists no scopes, so the OAuth client is falling back to every scope the "
+                "authorization server lists. This fallback is deprecated and will be removed in 3.0; pass a "
+                "`select_scopes` callback that returns the scopes you need.",
+                MCPDeprecationWarning,
+            )
+
+    async def _apply_select_scopes(self, scope: str | None) -> str | None:
+        """Return the scopes that the `select_scopes` callback chooses, or `scope` if there is no callback."""
+        if self._select_scopes_callback is None:
+            return scope
+        with waiting_on_a_person():
+            selected = await self._select_scopes_callback(scope.split() if scope else [])
+        # Remove duplicates: on a step-up the callback receives the scopes it added earlier and may add them again.
+        return " ".join(dict.fromkeys(selected)) or None
+
+    def _step_up_declined(self, offered_scope: str | None) -> bool:
+        """Whether `select_scopes` left out an offered scope and chose none that the current token lacks."""
+        tokens = self.context.current_tokens
+        selected = set((self.context.client_metadata.scope or "").split())
+        if tokens is None or selected.issuperset((offered_scope or "").split()):
+            return False
+        # `offline_access` gives no access to the resource, and a token response may not list it.
+        return selected <= {*(tokens.scope or "").split(), "offline_access"}
+
     async def _auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         """The OAuth flow proper; `async_auth_flow` drives it (see `RedirectAwareAuth`)."""
         async with self.context.lock:
@@ -610,10 +774,12 @@ class OAuthClientProvider(RedirectAwareAuth):
             # Capture protocol version from request headers
             self.context.protocol_version = request.headers.get(MCP_PROTOCOL_VERSION_HEADER)
 
-            if not self.context.is_token_valid() and self.context.can_refresh_token():
+            if not self.context.is_token_valid() and self._may_refresh():
                 # Try to refresh token
                 refresh_request = await self._refresh_token()
                 refresh_response = yield refresh_request
+                if retry := await retry_without_client_id(refresh_request, refresh_response):
+                    refresh_response = yield retry
 
                 if not await self._handle_refresh_response(refresh_response):
                     # Refresh failed, need full re-authentication
@@ -624,16 +790,18 @@ class OAuthClientProvider(RedirectAwareAuth):
 
             response = yield request
 
-            step_up = (
-                response.status_code == 403 and extract_field_from_www_auth(response, "error") == "insufficient_scope"
-            )
+            # Machine-to-machine providers have no redirect handler, so they can still get a new token.
+            may_authorize = not request.extensions.get(NO_INTERACTIVE_LOGIN) or self.context.redirect_handler is None
 
-            if response.status_code == 401 or step_up:
+            step_up = _is_scope_challenge(response)
+
+            if may_authorize and (response.status_code == 401 or step_up):
                 # Perform full OAuth flow
                 try:
                     # Read before discovery, which may clear the tokens: on a restart the stored
                     # token's scope is the only record of what was granted (see Step 3).
                     granted_scope = self.context.current_tokens.scope if self.context.current_tokens else None
+                    asm_attempts: list[str] = []
 
                     # OAuth flow must be inline due to generator constraints.
                     # Steps 1-2 run on every 401. A scope step-up reuses the metadata discovered earlier
@@ -676,22 +844,7 @@ class OAuthClientProvider(RedirectAwareAuth):
                                 )
 
                         expected_issuer = self._expected_issuer()
-
-                        # SEP-2352: stored credentials are bound to the issuer that registered them.
-                        # Decided before any metadata is fetched: if the expected issuer is a different
-                        # server, drop them (and the old tokens) so the flow re-registers instead of
-                        # presenting another server's credentials.
-                        if self.context.client_info is not None and not credentials_match_issuer(
-                            self.context.client_info, expected_issuer, self.context.client_metadata_url
-                        ):
-                            logger.debug(
-                                "Authorization server changed; discarding bound credentials and re-registering"
-                            )
-                            self.context.client_info = None
-                            self.context.clear_tokens()
-                            # Any cached AS metadata is for the old server; drop it so a failed
-                            # rediscovery cannot leak the old registration/token endpoints into Step 4.
-                            self.context.oauth_metadata = None
+                        self._discard_credentials_not_for(expected_issuer)
 
                         asm_discovery_urls = build_oauth_authorization_server_metadata_discovery_urls(
                             self.context.auth_server_url, self.context.server_url
@@ -701,39 +854,53 @@ class OAuthClientProvider(RedirectAwareAuth):
                         for url in asm_discovery_urls:  # pragma: no branch
                             oauth_metadata_request = create_oauth_metadata_request(url)
                             oauth_metadata_response = yield oauth_metadata_request
+                            redacted_url = oauth_metadata_request.url.copy_with(userinfo=b"")
+                            asm_attempts.append(f"HTTP {oauth_metadata_response.status_code} from {redacted_url}")
 
-                            ok, asm = await handle_auth_metadata_response(oauth_metadata_response)
-                            if not ok:
+                            if await self._read_oauth_metadata(oauth_metadata_response, expected_issuer):
                                 break
-                            if ok and asm:
-                                # SEP-2468 / RFC 8414 §3.3: the metadata must name the expected issuer.
-                                # On the legacy path a root issuer rendered with its trailing slash
-                                # names the same origin.
-                                if self.context.auth_server_url is None and issuers_match(
-                                    str(asm.issuer), expected_issuer
-                                ):
-                                    expected_issuer = str(asm.issuer)
-                                validate_metadata_issuer(asm, expected_issuer)
-                                self.context.oauth_metadata = asm
-                                break
-                            else:
-                                logger.debug(f"OAuth metadata discovery failed: {url}")
+                            logger.debug(f"OAuth metadata discovery failed: {url}")
+
+                    # Try the refresh token before asking the user. It cannot widen scope, so a step-up skips it.
+                    if (
+                        not step_up
+                        and "refresh_token" in self.context.client_metadata.grant_types
+                        and self._may_refresh()
+                    ):
+                        refresh_request = await self._refresh_token()
+                        refresh_response = yield refresh_request
+                        if retry := await retry_without_client_id(refresh_request, refresh_response):
+                            refresh_response = yield retry
+
+                        if await self._handle_refresh_response(refresh_response):
+                            self._add_auth_header(request)
+                            response = yield request
+                            step_up = _is_scope_challenge(response)
+                            if response.status_code != 401 and not step_up:
+                                return
+                        else:
+                            # The failure may be temporary, so the next request reads storage again.
+                            self._initialized = False
 
                     # Step 3: Apply scope selection strategy
+                    # Check the issuer first. The check discards another issuer's metadata, which a later
+                    # refresh would use if the code below returned or raised before the check ran.
+                    self._check_authorization_server()
+                    self._warn_on_scope_fallback(response)
                     challenged_scope = get_client_metadata_scopes(
                         extract_scope_from_www_auth(response),
                         self.context.protected_resource_metadata,
                         self.context.oauth_metadata,
                         self.context.client_metadata.grant_types,
                     )
-                    if step_up:
-                        # SEP-2350: union previously requested scopes with the newly challenged ones so
-                        # escalating one operation keeps the others' grants, folding in the granted
-                        # scope read above since client_metadata.scope is not reloaded on a restart.
-                        prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)
-                        self.context.client_metadata.scope = union_scopes(prior_scope, challenged_scope)
-                    else:
-                        self.context.client_metadata.scope = challenged_scope
+                    # SEP-2350: union previously requested scopes with the newly challenged ones so
+                    # escalating one operation keeps the others' grants, folding in the granted
+                    # scope read above since client_metadata.scope is not reloaded on a restart.
+                    prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)
+                    scope = union_scopes(prior_scope, challenged_scope) if step_up else challenged_scope
+                    self.context.client_metadata.scope = await self._apply_select_scopes(scope)
+                    if step_up and self._step_up_declined(scope):
+                        return
 
                     # Step 4: Register client or use URL-based client ID (CIMD)
                     if not self.context.client_info:
@@ -761,7 +928,7 @@ class OAuthClientProvider(RedirectAwareAuth):
                                 self.context.oauth_metadata, self.context.client_metadata, fallback_base
                             )
                             registration_response = yield registration_request
-                            client_information = await handle_registration_response(registration_response)
+                            client_information = await self._read_registration(registration_response, asm_attempts)
                             check_registration_usable(client_information)
                             # Only record the issuer when the registration above actually targeted
                             # the discovered AS — either via its published registration_endpoint,
@@ -782,8 +949,15 @@ class OAuthClientProvider(RedirectAwareAuth):
                             await self.context.storage.set_client_info(client_information)
 
                     # Step 5: Perform authorization and complete token exchange
-                    token_response = yield await self._perform_authorization()
+                    token_request = await self._perform_authorization()
+                    token_response = yield token_request
+                    if retry := await retry_without_client_id(token_request, token_response):
+                        retry_response = yield retry
+                        await raise_if_retry_failed(token_response, retry_response)
+                        token_response = retry_response
                     await self._handle_token_response(token_response)
+                    # A failed refresh sets this to False, but reloading from storage now could lose the new tokens.
+                    self._initialized = True
                 except Exception:
                     logger.exception("OAuth flow error")
                     raise

@@ -61,6 +61,7 @@ from mcp_types import Role as SamplingRole
 # Bind the `mcp.types` submodule on the package, as v1's `from .types import
 # ...` did, so `import mcp` followed by `mcp.types.Tool` keeps working.
 from . import types as types
+from ._method import Method
 from .client._input_required import InputRequiredRoundsExceededError
 from .client.client import Client
 from .client.session import ClientSession
@@ -68,7 +69,14 @@ from .client.session_group import ClientSessionGroup
 from .client.stdio import StdioServerParameters, stdio_client
 from .server.session import ServerSession
 from .server.stdio import stdio_server
-from .shared.exceptions import MCPDeprecationWarning, MCPError, UrlElicitationRequiredError
+from .shared.exceptions import (
+    ConnectionClosedError,
+    MCPDeprecationWarning,
+    MCPError,
+    RequestTimeoutError,
+    SessionNotFoundError,
+    UrlElicitationRequiredError,
+)
 from .shared.uri_template import InvalidUriTemplate, UriTemplate
 
 __all__ = [
@@ -81,6 +89,7 @@ __all__ = [
     "ClientSession",
     "ClientSessionGroup",
     "CompleteRequest",
+    "ConnectionClosedError",
     "CreateMessageRequest",
     "CreateMessageResult",
     "CreateMessageResultWithTools",
@@ -105,12 +114,14 @@ __all__ = [
     "LoggingMessageNotification",
     "MCPDeprecationWarning",
     "MCPError",
+    "Method",
     "Notification",
     "PingRequest",
     "ProgressNotification",
     "PromptsCapability",
     "ReadResourceRequest",
     "ReadResourceResult",
+    "RequestTimeoutError",
     "Resource",
     "ResourcesCapability",
     "ResourceUpdatedNotification",
@@ -127,6 +138,7 @@ __all__ = [
     "ServerRequest",
     "ServerResult",
     "ServerSession",
+    "SessionNotFoundError",
     "SetLevelRequest",
     "StdioServerParameters",
     "StopReason",

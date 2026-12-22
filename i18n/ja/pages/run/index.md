@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 9fd2357154a5b7e7, 9adc400e8c88e854, 318893ad8e2e9924, 6b63ab96b34476c0]
+  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 17ccf3dcf2e8574d, 2d59658a4d32e47c, 318893ad8e2e9924, 6b63ab96b34476c0]
   tool: 1
 ---
 # サーバーの実行 {#running-your-server}
@@ -70,6 +70,7 @@ Inspector は本物のホストとまったく同じことをします。`server
 * `host` / `port`：待ち受ける場所です。デフォルトは `127.0.0.1` と `8000` です。
 * `streamable_http_path`：MCP エンドポイントの場所です。デフォルトは `/mcp` です。
 * `json_response=True`：各 POST に SSE ストリームではなく単一の JSON ボディで応答します。このボディにはレスポンスしか入る余地がありません。そのため、リクエストの途中でクライアントを呼び返すツール（`ctx.elicit()` やサンプリング）は、この区間で `NoBackChannelError` を送出します。進行中の呼び出しに紐づく通知（`ctx.report_progress()` による進捗や呼び出しごとのログメッセージ）は破棄されますが、独立した `GET` ストリームは無関係な通知を引き続き運びます。
+* `json_cancel_on_disconnect=True`：`json_response=True` と併用すると、デフォルトの SSE モードと同じように、`2026-07-28` のクライアントが切断したときにハンドラーをキャンセルします。**[キャンセル](../handlers/cancellation.md)** を参照してください。
 * `stateless_http=True`：リクエストごとに新しいトランスポートを作り、セッションを追跡しません。
 * `max_request_body_size`：受け付けるリクエストボディの最大サイズ（バイト単位）です。デフォルトは 4 MiB で、これより大きいリクエストはパースやセッション作成の前に HTTP 413 を受け取ります。正当な MCP メッセージがこのサイズを超える場合にだけ引き上げてください。
 * `session_idle_timeout`：レガシーセッションが処理中のものを何も持たないまま待機できる秒数で、これを過ぎるとサーバーがセッションを閉じます。デフォルトは 1800 です。`None` で無効になります。[セッションの存続期間と上限](legacy-clients.md#session-lifetime-and-limits) を参照してください。
@@ -93,7 +94,7 @@ Inspector は本物のホストとまったく同じことをします。`server
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level`：`MCPServer(...)` が構築された瞬間に `logging.basicConfig()` に渡されます。これは**ルート**ロガーを設定するため、SDK のロガーだけでなく自分のロガーのレベルも決まります。デフォルトは `"INFO"` です。
+* `log_level`：`MCPServer(...)` が構築された瞬間に `logging.basicConfig()` に渡されます。これは**ルート**ロガーを設定するため、SDK のロガーだけでなく自分のロガーのレベルも決まります。デフォルトは `"INFO"` です。ロギングを自分で設定するには `None` を渡してください（**[ロギング](../handlers/logging.md#the-level)** を参照）。
 * `debug`：HTTP トランスポートが組み立てる Starlette アプリに転送されます。デフォルトは `False` です。
 
 どちらも `mcp.settings` に載り、実行時に読み出せます。

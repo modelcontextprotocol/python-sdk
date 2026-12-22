@@ -3,6 +3,7 @@
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    INVALID_PARAMS,
     INVALID_REQUEST,
     CreateMessageRequestParams,
     CreateMessageResult,
@@ -17,9 +18,11 @@ from mcp_types import (
 )
 from pydantic import FileUrl
 
-from docs_src.client_callbacks import tutorial001, tutorial002, tutorial003, tutorial004
+from docs_src.client_callbacks import tutorial001, tutorial002, tutorial003, tutorial004, tutorial005
 from mcp import Client, MCPError
 from mcp.client import ClientRequestContext
+from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("error::mcp.MCPDeprecationWarning")]
@@ -102,6 +105,38 @@ async def test_each_callback_declares_its_own_capability() -> None:
     ) as client:
         result = await client.call_tool("client_features")
     assert result.structured_content == {"result": ["elicitation", "sampling", "roots"]}
+
+
+async def test_a_form_only_client_answers_a_form() -> None:
+    """tutorial001+005: declaring only form mode still gets the card issued."""
+    async with Client(
+        tutorial001.mcp,
+        mode="legacy",
+        elicitation_callback=tutorial005.handle_elicitation,
+        elicitation_capabilities=tutorial005.FORM_ONLY,
+    ) as client:
+        result = await client.call_tool("issue_card")
+    assert result.content == [TextContent(type="text", text="Card issued to Ada Lovelace.")]
+
+
+async def test_a_form_only_client_refuses_a_url() -> None:
+    """tutorial005: a server that sends a URL anyway gets the error the page shows."""
+    mcp = MCPServer("Library")
+
+    @mcp.tool()
+    async def pay_fine(ctx: Context) -> None:
+        await ctx.elicit_url("Pay your fine.", url="https://pay.example.com", elicitation_id="fine-1")
+
+    async with Client(
+        mcp,
+        mode="legacy",
+        elicitation_callback=tutorial005.handle_elicitation,
+        elicitation_capabilities=tutorial005.FORM_ONLY,
+    ) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("pay_fine")
+    assert exc_info.value.error.code == INVALID_PARAMS
+    assert exc_info.value.error.message == snapshot("Elicitation mode 'url' not supported")
 
 
 async def test_the_modern_in_memory_path_has_no_back_channel() -> None:

@@ -180,6 +180,29 @@ async def test_configured_scope_is_sent_regardless_of_server_advertised_scopes()
     assert provider.last_assertion_params.scopes == ["mcp"]
 
 
+@requirement("client-auth:token-request:accept-json")
+async def test_identity_assertion_provider_asks_for_a_json_token_response() -> None:
+    """The jwt-bearer token request asks for JSON (SDK-defined)."""
+    recorded, on_request = record_requests()
+    provider = InMemoryAuthorizationServerProvider()
+    preregister_confidential_client(provider)
+    server = Server("guarded", on_list_tools=list_tools)
+    auth = identity_assertion_provider(InMemoryTokenStorage())
+
+    with anyio.fail_after(5):
+        async with connect_with_oauth(
+            server,
+            provider=provider,
+            settings=auth_settings(identity_assertion_enabled=True),
+            auth=auth,
+            on_request=on_request,
+        ) as (client, _):
+            await client.list_tools()
+
+    [token_req] = find(recorded, "POST", "/token")
+    assert token_req.headers.get("accept") == "application/json"
+
+
 @requirement("client-auth:identity-assertion:assertion-callback")
 async def test_assertion_callback_receives_issuer_audience_and_resource() -> None:
     """The assertion_provider gets the AS issuer as audience and the MCP resource identifier."""

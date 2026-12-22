@@ -11,7 +11,7 @@ uv run --frozen pytest tests/interaction/
 ```
 
 The whole suite is in-process and event-driven — including the streamable HTTP, SSE, and OAuth
-flows — with a single subprocess test for stdio.
+flows — with subprocess tests only for stdio.
 
 ## Ground rules
 
@@ -33,7 +33,7 @@ flows — with a single subprocess test for stdio.
   quiescence is deterministic. The HTTP and OAuth tests drive the Starlette
   app in-process through the suite's streaming ASGI bridge (`transports/_bridge.py`), which
   delivers each response chunk as the server produces it — full duplex, but still no sockets,
-  threads, or subprocesses anywhere outside the one stdio test.
+  threads, or subprocesses anywhere outside the stdio tests.
 
 ## Layout
 

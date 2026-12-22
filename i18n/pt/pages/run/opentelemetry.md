@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, d0d853376f162c06, b6368643fcc1c8d8, 902e33e17564a607]
+  sections: [bc0227014724fa49, 15738c2f7fd67d86, a2c17bbe3f707e2f, abfa71661ff3b256, 23a901c7a62ffe95, 902e33e17564a607]
   tool: 1
 ---
 # OpenTelemetry {#opentelemetry}
@@ -82,23 +82,25 @@ Se a mensagem recebida não carrega contexto de trace, por exemplo uma requisiç
 não é o SDK, o span do servidor simplesmente fica sob o span que já estiver ativo no servidor, em
 vez de iniciar um trace órfão novo.
 
+Uma chamada de ferramenta que falha aparece nas duas pontas. Quando o resultado tem `is_error=True`,
+tanto o span do cliente quanto o do servidor recebem status de erro, com `error.type` definido como `"tool_error"`.
+
 ## Desligando {#turning-it-off}
 
 O rastreamento é um middleware, o primeiro da lista do seu servidor. Se você quer mesmo um servidor
 que não emite spans, retire-o:
 
-```python
-from mcp.server._otel import OpenTelemetryMiddleware
-
-mcp._lowlevel_server.middleware[:] = [
-    m for m in mcp._lowlevel_server.middleware if not isinstance(m, OpenTelemetryMiddleware)
-]
+```python title="server.py" hl_lines="4"
+--8<-- "docs_src/opentelemetry/tutorial002.py"
 ```
 
 !!! warning
-    Esse import tem um underscore inicial, e isso é de propósito. A classe é provisória, do mesmo
-    jeito que [`Server.middleware`](../advanced/middleware.md) é provisório, então o caminho de
-    import é algo que você deve esperar que mude. Você quase nunca precisa disso: sem um exporter
+    Essa linha remove o primeiro middleware, seja ele qual for, então execute-a uma única vez, logo
+    depois de criar o servidor. Executá-la de novo remove, sem avisar, o middleware que
+    [protege o `requestState`](../handlers/multi-round-trip.md#protecting-requeststate).
+
+    A [lista de middlewares](../advanced/middleware.md) é provisória, então é de se esperar
+    que ela mude. Você quase nunca precisa disso: sem um exporter
     instalado os spans são gratuitos, então a resposta habitual é deixá-los ligados e não instalar
     um exporter.
 

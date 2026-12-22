@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Ресурси {#resources}
@@ -132,7 +132,10 @@ result.contents  # [TextResourceContents(uri="users://42/profile", text="User 42
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`), які реєструють
     через `mcp.add_resource(...)`.
 
-Клієнт також може **підписатися** на ресурс і отримувати сповіщення про його зміни; це клієнтська половина історії, і описана вона на сторінці **[Клієнт](../client/index.md)**.
+    Клас `HttpResource` очікує JSON, тож оголосіть `mime_type` (наприклад, `image/png`), коли він завантажує
+    двійковий файл.
+
+Клієнт також може **підписатися** на ресурс і отримувати сповіщення про його зміни; це вже справа клієнта, і докладніше про неї — на сторінці **[Клієнт](../client/index.md)**.
 
 ## Підсумки {#recap}
 

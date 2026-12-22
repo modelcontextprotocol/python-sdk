@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [b50152f05c81e786, b302059b22fb7cb4, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
+  sections: [b50152f05c81e786, e84df0575231038e, 85682a1bf561243a, 53fc48838eb6837a, b24190e0842786ec, 85f93e150fc9b240]
   tool: 1
 ---
 # Der Context {#the-context}
@@ -35,10 +35,9 @@ Das ist der Teil, den du verinnerlichen solltest. Hier ist das Eingabeschema, da
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"}
+    "query": {"type": "string"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -58,7 +57,7 @@ Das Formular für `search_books` hat ein einziges Feld `query`. Rufe es mit `dun
 [request 3] Found 3 books matching 'dune'.
 ```
 
-Die Zahl ist die Nummer des Requests, der es zufällig war. Rufe das Tool noch einmal auf, und sie ändert sich: Jeder Request bekommt seinen eigenen `Context`.
+Die Zahl hängt davon ab, welcher Request gerade an der Reihe war. Rufe das Tool noch einmal auf, und sie ändert sich: Jeder Request bekommt seinen eigenen `Context`.
 
 ## Was er dir bietet {#what-it-gives-you}
 

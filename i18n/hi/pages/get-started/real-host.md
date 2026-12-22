@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3c4f2f06b4e978b6, 51ea5fbcb0e93563, 32d8808606ffdae0, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, fe55370fd931815b]
+  sections: [3c4f2f06b4e978b6, c19295e0bc661208, 42a1b91c5c3a0d4a, 2eb57992049671d9, 1ba83e9af37cc1b4, 4822586344b08d9e, 1c93afef72478992, b6b448f9eddd51dc, 9fdda52dc8e0d1bd, b64b1378f6e24ba8]
   tool: 1
 ---
 # असली host से connect करना {#connect-to-a-real-host}
@@ -18,10 +18,10 @@ translation:
 दो tools और एक resource, एक ही file में। इस file की तीन बातें नीचे के हर host के लिए मायने रखती हैं:
 
 * बिना arguments के `mcp.run()` **stdio** server शुरू करता है: यह block होता है, stdin पर protocol messages पढ़ता है और stdout पर लिखता है। इस page का हर host यही transport बोलता है। host आपकी file को child process के रूप में शुरू करता है और उन दोनों pipes का मालिक होता है, इसीलिए connect करना हमेशा बस "यह रहा command" ही होता है। आप कभी port नहीं चुनते, और किसी port पर कुछ listen नहीं करता।
-* `run()` `if __name__ == "__main__":` के नीचे है। नीचे की हर चीज़ इस file को execute करने के बजाय **import** करती है, इसलिए बिना guard वाला `run()` module के load होते ही server शुरू कर देता।
+* `run()` `if __name__ == "__main__":` के नीचे है। `mcp run` और `mcp install` इस file को execute करने के बजाय **import** करते हैं, इसलिए बिना guard वाला `run()` module के load होते ही server शुरू कर देता।
 * server object module-level global है जिसका नाम `mcp` है। `mcp run` इसी नाम को ढूँढता है (`server` और `app` भी चलते हैं)। कोई और नाम रखें तो उसे साफ़-साफ़ बताना होगा: `mcp run server.py:bookshop`।
 
-इस page पर Python की यह आख़िरी line है। यहाँ से नीचे सब host configuration है।
+host को बस इतना ही Python चाहिए। बाकी सब configuration है।
 
 ## Launch command {#the-launch-command}
 
@@ -43,10 +43,10 @@ uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py
 !!! note "यह page local setup की बात है"
     यहाँ की हर चीज़ आपके server को उसी machine पर चलाती है जिस पर host है: host आपकी
     file को stdio पर launch करता है। निजी या एक ही machine वाले tool के लिए यह बिल्कुल सही है। जिन
-    लोगों के पास आपकी file **नहीं** है, उन्हें server देने के लिए आप command नहीं, **URL** देते हैं: वही
-    `mcp` object, Streamable HTTP पर serve किया हुआ। **[अपना server चलाना](../run/index.md)**
-    वह फ़ैसला एक table में रखता है, और **[Deploy और scale](../run/deploy.md)** वहाँ से
-    असली hostname तक का रास्ता है।
+    लोगों के पास आपकी file **नहीं** है, उन्हें server देने के लिए **[उसे PyPI पर publish करें](#publish-to-pypi)**,
+    या उसी `mcp` object को Streamable HTTP पर serve करें और उन्हें **URL** दें।
+    **[अपना server चलाना](../run/index.md)** में transports की तुलना है, और
+    **[Deploy और scale](../run/deploy.md)** में server को असली hostname पर चलाने का तरीका है।
 
     और host किसी application से ज़्यादा कुछ नहीं जिसके अंदर MCP client हो, इसलिए आपका अपना
     Python भी host की भूमिका निभा सकता है: **[Client transports](../client/transports.md)** इसी
@@ -171,12 +171,54 @@ Claude Desktop हर server का अलग log रखता है: `mcp-serv
 
 इन तीनों के आगे कुछ भी हो, तो **[Troubleshooting](../troubleshooting.md)** वाला page देखें।
 
+## PyPI पर publish करना {#publish-to-pypi}
+
+दूसरे लोग आपका server अपनी machines पर चला सकें, इसके लिए उसे Python package के रूप में publish करें।
+
+project बनाएँ, और `bookshop-mcp` की जगह ऐसा नाम लिखें जो PyPI पर पहले से किसी ने न लिया हो:
+
+```bash
+uv init --package --python 3.11 bookshop-mcp
+cd bookshop-mcp
+uv add "mcp>=2,<3"
+```
+
+users को आपकी lockfile नहीं मिलती, इसलिए `<3` को रहने दें। इससे SDK का कोई नया major version आपके server को break नहीं कर पाता।
+
+`__init__.py` में जो कुछ है उसकी जगह अपना server लिखें, और `main` नाम के function से `mcp.run()` call करें:
+
+```python title="src/bookshop_mcp/__init__.py" hl_lines="12-13"
+--8<-- "docs_src/real_host/tutorial002.py"
+```
+
+`main` का सादा `def` होना ज़रूरी है, भले ही आपके tools `async` हों।
+
+`if __name__ == "__main__":` block की ज़रूरत नहीं है, क्योंकि uv पहले ही ऐसा command जोड़ चुका है जो `main` को call करता है:
+
+```toml title="pyproject.toml"
+[project.scripts]
+bookshop-mcp = "bookshop_mcp:main"
+```
+
+!!! tip
+    अगर आप अपने server को [MCP Registry](https://modelcontextprotocol.io/registry/package-types#pypi-packages) में भी list करना चाहते हैं,
+    तो build करने से पहले README में `mcp-name:` line जोड़ें। registry इसी से जाँचती है कि package आपका ही है।
+
+[package को build और publish करें](https://docs.astral.sh/uv/guides/package/)। इसके बाद जिसके पास भी uv installed है, वह इसे अपने launch command के रूप में इस्तेमाल कर सकता है:
+
+```bash
+uvx <your-package>
+```
+
+`uvx` PyPI से package install करता है और उसी नाम वाला command चलाता है, इसलिए एक का नाम बदलें तो दूसरे का भी बदलें।
+
 ## सारांश {#recap}
 
 * **host** (Claude Desktop, कोई IDE) एक MCP client चलाता है जो आपके server को stdio पर child process के रूप में launch करता है। connect करने का मतलब है उसे एक launch command देना।
 * वह command है `uv run --with "mcp[cli]" mcp run /absolute/path/to/server.py`: कोई venv activate नहीं करना, किसी भी directory से चलता है।
 * **Claude Desktop** वह इकलौता host है जिसे `mcp install` आपके लिए configure करता है। यह वही command (साथ में `uv` का absolute path, `--frozen`, और आपके install किए हुए version का exact pin) `claude_desktop_config.json` में लिख देता है, ताकि आपको कभी न लिखना पड़े।
 * **Claude Code** के लिए `claude mcp add bookshop -- <launch command>`। **Cursor** के लिए `mcpServers` के नीचे `.cursor/mcp.json`। **VS Code** के लिए `servers` के नीचे `.vscode/mcp.json`, हर entry में एक `type`।
+* stdio server को share करने के लिए उसे PyPI पर publish करें। तब उसका launch command `uvx <your-package>` हो जाता है।
 * हर जगह absolute paths, config edit करने के बाद host को restart करें, और SDK के अलावा किसी को stdout पर न लिखने दें।
 
 इस page का हर host उसी एक file से, उसी एक command से connect हुआ। वह file क्या **expose** कर सकती है, यही बाकी docs हैं: **[Tools](../servers/tools.md)**, **[Resources](../servers/resources.md)**, और stdio के अलावा हर transport **[अपना server चलाना](../run/index.md)** में।

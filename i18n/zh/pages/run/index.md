@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 9fd2357154a5b7e7, 9adc400e8c88e854, 318893ad8e2e9924, 6b63ab96b34476c0]
+  sections: [fea8d769ff9edeba, ce8e2ad42f29ef71, 0d705efb19cf99c2, 17ccf3dcf2e8574d, 2d59658a4d32e47c, 318893ad8e2e9924, 6b63ab96b34476c0]
   tool: 1
 ---
 # 运行服务器 {#running-your-server}
@@ -69,6 +69,7 @@ Inspector 做的事和真实宿主完全一样：它把 `server.py` 作为子进
 * `host` / `port`：监听的位置。默认 `127.0.0.1` 和 `8000`。
 * `streamable_http_path`：MCP 端点所在的路径。默认 `/mcp`。
 * `json_response=True`：用单个 JSON 正文回应每个 POST，而不是 SSE 流。这个正文只容得下响应本身，别的什么都放不下，所以在请求中途回调客户端的工具（`ctx.elicit()`、采样（sampling））会在这一段抛出 `NoBackChannelError`；与进行中的调用绑定的通知（`ctx.report_progress()` 的进度、每次调用的日志消息）会被丢弃；独立的 `GET` 流仍然承载与之无关的通知。
+* `json_cancel_on_disconnect=True`：与 `json_response=True` 搭配使用，在 `2026-07-28` 客户端断开连接时取消处理函数，和默认的 SSE 模式一样。见 **[取消](../handlers/cancellation.md)**。
 * `stateless_http=True`：每个请求一个全新的传输，不跟踪会话。
 * `max_request_body_size`：接受的最大请求正文大小，单位为字节。默认 4 MiB；更大的请求在解析或创建会话之前就会收到 HTTP 413。只有当合法的 MCP 消息确实超过这个大小时才调高它。
 * `session_idle_timeout`：旧版会话在没有任何进行中请求的情况下可以闲置多少秒，之后服务器会关闭它。默认 1800。`None` 表示禁用。见[会话生存期与限制](legacy-clients.md#session-lifetime-and-limits)。
@@ -92,7 +93,7 @@ Inspector 做的事和真实宿主完全一样：它把 `server.py` 作为子进
 --8<-- "docs_src/run/tutorial003.py"
 ```
 
-* `log_level`：在构造 `MCPServer(...)` 的那一刻传给 `logging.basicConfig()`。它配置的是**根** logger，所以也会设置你自己的 logger 的级别，而不只是 SDK 的。默认 `"INFO"`。
+* `log_level`：在构造 `MCPServer(...)` 的那一刻传给 `logging.basicConfig()`。它配置的是**根** logger，所以也会设置你自己的 logger 的级别，而不只是 SDK 的。默认 `"INFO"`。要自己配置日志记录，就传入 `None`（见 **[日志记录](../handlers/logging.md#the-level)**）。
 * `debug`：转发给 HTTP 传输构建的 Starlette 应用。默认 `False`。
 
 两者都落在 `mcp.settings` 上，可以在运行时读回。

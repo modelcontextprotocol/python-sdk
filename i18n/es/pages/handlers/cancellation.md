@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, 18392e805dde6717, c30d50df43f9b55c]
+  sections: [07968345fdc0b84e, 4ea8416db9efa0dc, 336a7b4c5d0a4578, c6d338e9b9509bef, 19f961d60f3f6840]
   tool: 1
 ---
 # Cancelación {#cancellation}
@@ -50,11 +50,17 @@ Funciona igual sobre stdio y Streamable HTTP. Con el `Client` de este SDK, aband
     en una conexión `2026-07-28` y `stateless_http=True` en una heredada. Ahí el handler se ejecuta
     hasta el final, haya hecho lo que haya hecho el cliente.
 
+Para mantener las respuestas JSON sin perder la cancelación, añade `json_cancel_on_disconnect=True`:
+
+```python
+mcp.run(transport="streamable-http", json_response=True, json_cancel_on_disconnect=True)
+```
+
 ## Resumen {#recap}
 
 * Cuando el cliente abandona una llamada, el SDK cancela el handler: herramienta, prompt o recurso.
 * `async def`: limpia en un `finally` y pon la limpieza con esperas asíncronas dentro de `anyio.move_on_after(seconds, shield=True)`.
 * `def` simple: llama a `anyio.from_thread.check_cancelled()` entre unidades de trabajo, o la herramienta se ejecuta hasta el final. Un `finally` simple hace la limpieza.
-* `json_response=True` (conexiones modernas) y `stateless_http=True` (las heredadas) desactivan la cancelación.
+* `json_response=True` (conexiones modernas) y `stateless_http=True` (las heredadas) desactivan la cancelación. En las conexiones modernas, `json_cancel_on_disconnect=True` la vuelve a activar.
 
 El progreso y la cancelación son cosa de una herramienta en ejecución y de *quien la llama*. Las líneas que registra para *ti*, la persona que opera el servidor, son un canal distinto: **[Registro de logs](logging.md)**.

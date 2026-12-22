@@ -30,9 +30,11 @@ from mcp_types import (
     ClientCapabilities,
     CreateMessageRequest,
     CreateMessageResult,
+    ElicitationCapability,
     ElicitRequest,
     ElicitResult,
     EmptyResult,
+    FormElicitationCapability,
     Implementation,
     InitializeRequestParams,
     ListRootsRequest,
@@ -119,6 +121,13 @@ def _typed(model: type[_ModelT], raw: Any) -> _ModelT | None:
         return model.model_validate(raw, by_name=False)
     except ValidationError:
         return None
+
+
+def _declares(have: BaseModel | None, want: BaseModel) -> bool:
+    """Whether `have` is present, along with every sub-capability set on `want` at any depth."""
+    return have is not None and all(
+        _declares(getattr(have, name, None), sub) for name, sub in want if isinstance(sub, BaseModel)
+    )
 
 
 def _notification_params(payload: dict[str, Any] | None, meta: Meta | None) -> dict[str, Any] | None:
@@ -455,8 +464,7 @@ class Connection:
 
         Returns `False` when no capabilities have been recorded.
         """
-        # TODO(L53): redesign - mirrors v1 ServerSession.check_client_capability
-        # verbatim for parity.
+        # TODO(L53): redesign - mirrors v1 ServerSession.check_client_capability.
         if self.client_capabilities is None:
             return False
         have = self.client_capabilities
@@ -465,14 +473,16 @@ class Connection:
                 return False
             if capability.roots.list_changed and not have.roots.list_changed:
                 return False
-        if capability.sampling is not None:
-            if have.sampling is None:
+        if capability.sampling is not None and not _declares(have.sampling, capability.sampling):
+            return False
+        if capability.elicitation is not None:
+            modes = have.elicitation
+            if modes is not None and modes.form is None and modes.url is None:
+                # The spec reads an empty `elicitation`, which predates modes, as form only.
+                modes = ElicitationCapability(form=FormElicitationCapability())
+            if not _declares(modes, capability.elicitation):
                 return False
-            if capability.sampling.context is not None and have.sampling.context is None:
-                return False
-            if capability.sampling.tools is not None and have.sampling.tools is None:
-                return False
-        if capability.elicitation is not None and have.elicitation is None:
+        if capability.tasks is not None and not _declares(have.tasks, capability.tasks):
             return False
         if capability.experimental is not None:
             if have.experimental is None:

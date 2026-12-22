@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d65c098f37f5b6c3, dd0c2724d6f2877e, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 2b984a3bf37a0ddd]
+  sections: [d65c098f37f5b6c3, 9ef9903ccd3b0b75, 6835bb3570c6714c, d30d3c20168b88b2, f5ef38dad59d6f76, 6e38a699ba57fbdf, 71289c4149309860, 2b984a3bf37a0ddd]
   tool: 1
 ---
 # 提示詞 {#prompts}
@@ -60,13 +60,13 @@ SDK 讀取的三樣東西和工具一樣：
 提示詞的一生就這樣：依名稱列出、需要時算繪、丟進聊天裡。
 
 !!! check
-    `required` 會在函式執行前就強制檢查。算繪 `review_code` 時不給 `code`，請求本身就會以 JSON-RPC 錯誤（錯誤碼 `-32603`）失敗：
+    `required` 會在函式執行前就強制檢查。算繪 `review_code` 時不給 `code`，請求本身就會以 JSON-RPC 錯誤（錯誤碼 `-32602`，Invalid params）失敗：
 
     ```text
-    mcp.shared.exceptions.MCPError: Internal server error
+    mcp.shared.exceptions.MCPError: Missing required arguments: {'code'}
     ```
 
-    這裡沒有工具那種可以交回給模型的錯誤結果，因為根本沒有模型參與：呼叫會直接引發例外。原因（`Missing required arguments: {'code'}`）會記在伺服器記錄裡。
+    這裡沒有工具那種可以交回給模型的錯誤結果，因為根本沒有模型參與：呼叫會直接引發例外。從錯誤碼就能分辨是缺少必填引數，還是內部錯誤。
 
 ### 試試看 {#try-it}
 
@@ -183,6 +183,16 @@ uv run mcp dev server.py
 * `mcp.add_prompt(Prompt.from_function(fn, name=..., description=...))` 註冊函式的效果和 `@mcp.prompt()` 完全一樣，`mcp.remove_prompt(name)` 則是反過來。`add_prompt` 遇到同名的既有項目會保留而不覆寫，所以這個工具會先移除舊的，讓儲存變成取代。`prompts/list` 會立即反映變更。
 * `await ctx.notify_prompts_changed()` 把 `notifications/prompts/list_changed` 送給每個在 `subscriptions/listen` 串流上監聽的 `2026-07-28` 用戶端（**[訂閱](../handlers/subscriptions.md)**）。呼叫端是 2026 之前的用戶端時，`await ctx.session.send_prompt_list_changed()` 會把通知送給它（**[服務舊版用戶端](../run/legacy-clients.md)**）。兩個都呼叫；沒有人可通知時，各自什麼都不做。
 * 收到通知的用戶端會再呼叫一次 `prompts/list`。在 Python 的 `Client` 裡寫成 `async with client.listen(prompts_list_changed=True) as sub:`，會產出 `PromptsListChanged` 事件。
+
+## 給用戶端的中繼資料 {#metadata-for-the-client}
+
+用戶端可能想知道提示詞的更多資訊，例如該顯示在哪個分類底下。用 `meta=` 傳入即可：
+
+```python title="server.py" hl_lines="6"
+--8<-- "docs_src/prompts/tutorial007.py"
+```
+
+這個字典會放在提示詞的 `prompts/list` 項目裡，以 `_meta` 送出。Python 用戶端則透過 `prompt.meta` 讀取。
 
 ## 重點回顧 {#recap}
 

@@ -52,6 +52,36 @@ class MCPError(Exception):
         return self.message
 
 
+class RequestTimeoutError(MCPError):
+    """Raised when a request's read timeout elapses before its response arrives.
+
+    The peer may still have acted on the request. The code is `REQUEST_TIMEOUT`;
+    an error response from the peer with that code is a plain `MCPError`.
+    """
+
+
+class ConnectionClosedError(MCPError):
+    """Raised when the connection, or the stream carrying a response, closes before the response arrives.
+
+    The peer may still have acted on the request. The code is `CONNECTION_CLOSED`;
+    an error response from the peer with that code is a plain `MCPError`.
+
+    Over Streamable HTTP, by default, a request only raises this if its response had started streaming (SSE).
+    For any other network error, the `async with` block raises the `httpx2` error in an `ExceptionGroup`.
+    With `keep_open_on_network_error=True` the request raises `ConnectionClosedError` in both cases,
+    with any `httpx2` error as its `__cause__`.
+    """
+
+
+class SessionNotFoundError(MCPError):
+    """Raised when a Streamable HTTP server returns HTTP 404 for a request that has a session ID.
+
+    The server no longer has the session, so connect again to start a new one.
+    Only protocol versions before 2026-07-28 have sessions.
+    The code and message vary from server to server.
+    """
+
+
 class NoBackChannelError(MCPError):
     """Raised when a server-initiated request has no channel that can deliver it.
 

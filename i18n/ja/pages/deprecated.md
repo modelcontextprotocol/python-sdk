@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, c3d1099701156881, e185a1b8e53669f6]
+  sections: [4c1dea378b2b1bf7, 01262a123ad9501d, 429db5b574a2ac08, e2d0d273fbd2d74b, 64ab0331e868f3d4, 6c8878ce2d1f6d56, 55bf58577cc512cc, d1337ebb3de71db1, c7e581242422e076]
   tool: 1
 ---
 # 非推奨の機能 {#deprecated-features}
@@ -130,17 +130,24 @@ API はこれだけです。メソッドごとのスイッチはありません�
 | 非推奨 | 代わりにすること |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | `FuncMetadata.validate_arguments()` を呼んでから `FuncMetadata.call_fn()` を呼びます。これを呼んでいたのは、`FuncMetadata` を直接扱うコード（たとえば独自の `Tool` サブクラス）だけです。 |
+| ツール、プロンプト、リソーステンプレートでの `*args` や位置専用パラメーター、またはツールやプロンプトでの `**kwargs` | SDK は引数を名前で渡すので、各引数を通常の名前付きパラメーターとして宣言してください。`*args, **kwargs` がデコレーターに由来する場合は、そのデコレーターで `functools.wraps` を使ってください。ツールの関数を実行時に生成する場合は、その関数の `__signature__` を設定してください。3.0 では、登録時に `InvalidSignature` を送出します。 |
 | `validate_token_resource=` を指定しない `AuthSettings(resource_server_url=...)` | 指定してください。`True` にすると、ベリファイアーが `resource_server_url` 向けに発行されたと報告しないベアラートークンをサーバーが拒否します。`False` は、ベリファイアーがトークンのオーディエンスを自分で検証することを表します（**[認可](run/authorization.md#a-token-verifier)** を参照）。未指定の場合は `False` として振る舞います。3.0 では、`resource_server_url` が設定されているときは常に `True` がデフォルトになります。 |
-| `issuer=` を指定しない `ClientCredentialsOAuthProvider(...)` または `PrivateKeyJWTOAuthProvider(...)` | 資格情報を発行した認可サーバーを指す `issuer=` を渡してください（**[OAuth クライアントの作成](client/oauth-clients.md#machine-to-machine)** を参照）。指定しないと、どの認可サーバーが資格情報を受け取るかを MCP サーバーが決めることになります。3.0 ではこのキーワードが必須になります。 |
+| `issuer=` を指定しない `ClientCredentialsOAuthProvider(...)` または `PrivateKeyJWTOAuthProvider(...)` | 資格情報を発行した認可サーバーを指す `issuer=` を渡してください（**[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)** を参照）。指定しないと、どの認可サーバーが資格情報を受け取るかを MCP サーバーが決めることになります。3.0 ではこのキーワードが必須になります。 |
+| `MCPServer(dependencies=...)` | これを読み取るのは `mcp dev` と `mcp install` だけです。代わりに、これらのコマンドに `--with pandas` を渡すか、`--with-editable .` を渡してプロジェクトとその依存関係をインストールしてください。サーバーを共有するには、パッケージ化してください（**[PyPI に公開する](get-started/real-host.md#publish-to-pypi)** を参照）。 |
+| MCP サーバーがスコープを何も指定しないときに、認可サーバーが列挙するすべてのスコープへ OAuth クライアントがフォールバックする動作 | 必要なスコープを名前で指定して返す `select_scopes=` コールバックを渡してください（**[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)** を参照）。3.0 では、このコールバックにも認可サーバーのリストは渡されなくなります。自分の MCP サーバーであれば、代わりにサーバー側で `scopes_supported` と `resource_server_url` を設定してください（**[認可](run/authorization.md#optional-scopes)** を参照）。 |
+
+## 非推奨の OAuth プロバイダー {#deprecated-oauth-providers}
+
+`OAuthClientProvider` をはじめとする `mcp.client.auth` のプロバイダーは非推奨で、後継は `mcp.client.oauth` です。これらのプロバイダーは引き続き動作し、この非推奨については警告も出ません。**[OAuthClientProvider からの移行](client/oauth-migration.md)** を参照してください。
 
 ## まとめ {#recap}
 
-* 2026-07-28 の仕様は、**ルート**、サーバー起点の**サンプリング**、プロトコルの**ロギング**を非推奨にし（いずれも [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)）、**進捗**をサーバーからクライアントへの方向に限定し、**`ping`** を削除します。
+* 2026-07-28 の仕様は、**ルート**、サーバー起点の**サンプリング**、プロトコルの**ロギング**を非推奨にします（いずれも [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577)）。また、**進捗**をサーバーからクライアントへの方向に限定し、**`ping`** を削除します。
 * 「代わりにすること」の列が次の行き先を示しています。サンプリングとルートには **[マルチラウンドトリップリクエスト](handlers/multi-round-trip.md)**、ロギングには **[ロギング](handlers/logging.md)**、進捗には **[進捗](handlers/progress.md)** です。`ping` には何も必要ありません。
 * 非推奨は勧告にすぎません。通信上の変更はなく、2026 年より前のセッションに対してはすべてが引き続き動作します。そして目に見える `MCPDeprecationWarning` が出ます（`UserWarning` なので、デフォルトで有効です）。
 * サンプリングとルートにはさらに、2026-07-28 のセッションにはないバックチャネルが必要です。現行仕様の接続では警告を出し、そのあと例外を送出します。
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` でカテゴリ全体を黙らせます。pytest で `"error::mcp.MCPDeprecationWarning"` を指定すれば、テストの失敗に変わります。
-* [SDK 独自の非推奨](#deprecated-sdk-helpers)も同じルールに従います。今は警告を出し、3.0 で古い形式がなくなります。
+* [非推奨の SDK ヘルパー](#deprecated-sdk-helpers)も同じルールに従います。今は警告を出し、3.0 で古い形式がなくなります。
 * 新しいコードは、これらのどれの上にも築くべきではありません。
 
-このドキュメントのほかのページはすべて、現行の API を扱っています。
+特に断りがない限り、このドキュメントのほかのページはすべて、現行の API を扱っています。

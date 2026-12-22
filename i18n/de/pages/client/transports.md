@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [9cac816674181eb0, 5619e950d206e6c8, 40b4916d82eaf1d4, 10d151f2cc75317f, 3d0832f39b0d7059, 92742ba36533633d, 991c10e47fda2636]
+  sections: [9cac816674181eb0, eb2a7808a8afd6c5, 6993a30c9078a642, 10d151f2cc75317f, 5d4728457f10bbe0, 92742ba36533633d, 2d24a863ee28313e]
   tool: 1
 ---
 # Client-Transporte {#client-transports}
@@ -33,7 +33,9 @@ Das ist der ganze Produktions-Client. `Client` packt die URL für dich in `strea
 
 ### Einen eigenen `httpx2.AsyncClient` mitbringen {#bring-your-own-httpx2asyncclient}
 
-Sobald du einen `Authorization`-Header, ein Cookie, einen Proxy, mTLS oder ein anderes Timeout brauchst, baust du den `httpx2.AsyncClient` selbst und übergibst ihn an `streamable_http_client`:
+Für ein Token oder OAuth genügt `Client(url, auth=...)`: siehe **[OAuth](oauth.md)**.
+
+Sobald du eigene Header, ein Cookie, einen Proxy, mTLS oder ein anderes Timeout brauchst, baust du den `httpx2.AsyncClient` selbst und übergibst ihn an `streamable_http_client`:
 
 ```python title="client.py" hl_lines="8-13"
 --8<-- "docs_src/client_transports/tutorial003.py"
@@ -70,21 +72,54 @@ dieselbe Option an `StreamableHttpParameters`.
 
 !!! warning
     `streamable_http_client` nahm früher `headers=` und `timeout=` direkt entgegen. Das tut er nicht mehr:
-    Seine Parameter sind `url`, `http_client`, `terminate_on_close` und `max_sse_event_size`. Greifst du aus
-    Gewohnheit zu `headers=`, bekommst du:
+    Seine Parameter sind `url`, `http_client`, `terminate_on_close`, `max_sse_event_size` und
+    [`keep_open_on_network_error`](index.md#network-errors). Greifst du aus Gewohnheit zu `headers=`, bekommst du:
 
     ```text
     TypeError: streamable_http_client() got an unexpected keyword argument 'headers'
     ```
 
-    Header, Authentifizierung, Proxys und Timeouts leben auf dem einen `httpx2.AsyncClient`, den du übergibst.
+    Header, Authentifizierung, Proxys und Timeouts gehören auf den einen `httpx2.AsyncClient`, den du übergibst.
     `max_sse_event_size` gilt dagegen für die SSE-Reader des MCP-Transports.
 
 !!! info
     `httpx2` behält die vertraute `httpx`-API bei. Wenn du `httpx` kennst, weißt du hier also bereits, wie Auth,
     Proxys, Event-Hooks, Retries und Verbindungslimits gehen. Das SDK fügt nichts hinzu und nimmt
     nichts weg – außer bei der [Behandlung von Redirects](#redirects). Hier dockt auch OAuth an:
-    `httpx2.AsyncClient(auth=OAuthClientProvider(...))`. Der ganze Ablauf steht in **[OAuth-Clients](oauth-clients.md)**.
+    `httpx2.AsyncClient(auth=BrowserAuth(...))`. Der ganze Ablauf steht in **[OAuth](oauth.md)**.
+
+### Ein eigenes Token für jede Person {#a-different-token-for-each-user}
+
+Wenn deine Anwendung einen Server im Namen vieler Personen aufruft, gib jeder Person ihren eigenen `Client`. Die Clients können sich trotzdem einen **Verbindungspool** teilen, einen `httpx2.AsyncHTTPTransport`:
+
+```python title="client.py" hl_lines="9-10 17"
+--8<-- "docs_src/client_transports/tutorial006.py"
+```
+
+Die Requests von Alice enthalten ihr Token, die von Bob seines. Jeder neue `Client` kostet ein paar zusätzliche Requests. Halte ihn also offen, solange für diese Person Aufrufe anstehen. Wie du diese Tokens beziehst und erneuerst, steht in **[OAuth für viele Personen](oauth-many-users.md)**.
+
+* Hier gehört `async with` an den **Pool**, nicht an jeden einzelnen `httpx2.AsyncClient`. Schließt du irgendeinen `httpx2.AsyncClient`, schließt du damit den gemeinsamen Pool, und das unterbricht die Aufrufe aller Personen.
+* `verify=`, `proxy=` und `limits=` gehören an den Pool. Mit `transport=` ignoriert `httpx2` die Variablen `HTTP_PROXY` und `HTTPS_PROXY`. Übergib `proxy=` also selbst, wenn du einen Proxy brauchst.
+* Ein Server aus der Zeit vor 2026 kann für jeden verbundenen `Client` eine Verbindung offen halten. Deshalb hebt das Beispiel das Standardlimit des Pools von 100 Verbindungen auf.
+
+!!! warning
+    Tausche auf einem gemeinsam genutzten `Client` keine Tokens aus. Er hat nur einen **[Cache](caching.md)**, und der Cache
+    beachtet keine Header: Eine Ressource, die für Alice gelesen wurde, kann an Bob ausgeliefert werden.
+
+### Header pro Request {#per-request-headers}
+
+Ändert sich der Wert eines Headers von Aufruf zu Aufruf, etwa bei einer Korrelations-ID, lege den Wert in einer `ContextVar` ab und füge ihn in einem **Request-Hook** hinzu:
+
+```python title="client.py" hl_lines="9 12-14 18 24"
+--8<-- "docs_src/client_transports/tutorial007.py"
+```
+
+Der Hook sieht die Kontextvariablen **des Tasks, von dem der Aufruf stammt**. Beide Bestellungen teilen sich einen `Client`, und jede sendet ihre eigene `X-Correlation-ID`. Wenn dein Web-Framework bereits eine Request-ID in einer `ContextVar` ablegt, lies diese aus.
+
+!!! tip
+    Wenn nur der MCP-Server den Wert braucht, ist kein Header nötig. Übergib beim Aufruf
+    `meta={"com.example/order": "order-1"}`, und der Handler findet den Wert in
+    `ctx.request_context.meta`. Das funktioniert mit jedem Transport.
 
 ### Redirects {#redirects}
 
@@ -107,6 +142,14 @@ Das gilt für jeden `httpx2.AsyncClient`, den du übergibst: Seine Einstellung `
     Das behebst du auf dem Server (**[Bereitstellen und skalieren](../run/deploy.md#behind-a-tls-terminating-proxy)**)
     oder indem du genau die `https://…/`-URL verwendest, die die Meldung vorschlägt.
 
+### Die Session beenden {#ending-the-session}
+
+Bei Protokollversionen vor `2026-07-28` kann ein Server eine Session für deinen Client vorhalten. Verlässt du den `async with`-Block, wird sie mit einem `DELETE`-Request beendet.
+
+Das passiert auch dann, wenn ein Cancel Scope wie `anyio.fail_after()` den Block unterbricht. In diesem Fall wartet der Client höchstens 5 Sekunden darauf, dass der Server antwortet.
+
+Um den Request zu überspringen und die Session offen zu lassen, übergib `terminate_on_close=False` an `streamable_http_client`.
+
 ## stdio {#stdio}
 
 Ein **stdio**-Server ist ein Subprozess. Der Client startet ihn, schreibt JSON-RPC in seine stdin und liest JSON-RPC aus seiner stdout. So betreibt ein Desktop-Host einen Server auf deinem Rechner: Ein Host *ist* dieser Code plus eine UI, und **[Mit einem echten Host verbinden](../get-started/real-host.md)** zeigt dieselbe Beziehung von der Seite des Hosts, als Konfigurationsdatei.
@@ -121,6 +164,8 @@ Beim Eintreten in den Block wird der Prozess gestartet. Beim Verlassen wird der 
 
 Die stderr des Kindprozesses landet in deiner. Um sie woandershin zu leiten, baust du den Transport selbst mit `stdio_client` (aus `mcp`) und übergibst stattdessen diesen: `Client(stdio_client(server, errlog=log_file))`.
 
+Enthält ein Ergebnis Bytes, die kein gültiges UTF-8 sind, bekommst du an ihrer Stelle das Ersetzungszeichen (`U+FFFD`). Soll der Aufruf stattdessen einen `MCPError` auslösen, setze `encoding_error_handler="strict"` an den `StdioServerParameters`. Verwendet der Server eine andere Kodierung, setze `encoding` entsprechend.
+
 !!! warning
     Der Kindprozess erbt **nicht** deine Umgebung. Er bekommt eine minimale Allow-List (`HOME`, `LOGNAME`,
     `PATH`, `SHELL`, `TERM` und `USER` auf POSIX), damit nichts Sensibles in einen Prozess durchsickert, den du
@@ -128,6 +173,8 @@ Die stderr des Kindprozesses landet in deiner. Um sie woandershin zu leiten, bau
 
     Ein Server, der einen API-Key braucht, findet ihn dort nicht. Übergib ihn explizit mit `env=`; diese
     Variablen werden über die Allow-List gelegt. Genau das tut `BOOKSHOP_API_KEY` oben.
+
+Unter Windows enthält die Allow-List Systemvariablen wie `PATH`, `SYSTEMROOT` und `PROGRAMDATA`. Windows unterscheidet bei Variablennamen nicht zwischen Groß- und Kleinschreibung, daher ersetzt ein `Path` in `env=` den gesamten geerbten `PATH`.
 
 ## Im Speicher {#in-memory}
 
@@ -145,6 +192,12 @@ Dieselbe Form dient zugleich als Embedding-API: Eine Anwendung, die den Server s
 
 `sse_client(url)` aus `mcp.client.sse` ist der HTTP-Transport, den Streamable HTTP abgelöst hat. Pack ihn genauso ein, `Client(sse_client("http://localhost:8000/sse"))`, um mit einem Server zu sprechen, der ihn noch verwendet – und bau nichts Neues darauf.
 
+Jede Nachricht vom Server kommt als einzelnes Event an, das standardmäßig auf 1 MiB begrenzt ist. Ein größeres beendet die Session: Der `async with`-Block endet mit einer `ExceptionGroup`, die einen `httpx2.SSEError` enthält, der das Limit nennt.
+
+Wenn du größere Ergebnisse erwartest, übergib `max_sse_event_size` (in Bytes) an `sse_client`. Bei einem Server, dem du vertraust, kannst du das Limit mit `None` aufheben.
+
+Um das Limit in einer `ClientSessionGroup` zu ändern, öffne die betreffende Verbindung selbst und füge sie mit [`connect_with_session`](session-groups.md#adding-and-removing-servers) hinzu.
+
 ## Das `Transport`-Protokoll {#the-transport-protocol}
 
 Für `Client` ist alles oben Genannte dasselbe.
@@ -154,8 +207,9 @@ Ein **Transport** ist ein beliebiger asynchroner Kontextmanager, der ein `(read,
 ## Zusammenfassung {#recap}
 
 * `Client("http://.../mcp")` (eine URL) verbindet über Streamable HTTP, den Produktions-Transport.
-* Header, Auth, Proxys und Timeouts gehören auf einen `httpx2.AsyncClient`, den du an `streamable_http_client(url, http_client=...)` übergibst. Es gibt kein Keyword `headers=`.
+* `Client(url, auth=...)` fügt Authentifizierung hinzu. Header, Proxys und Timeouts gehören auf einen `httpx2.AsyncClient`, den du an `streamable_http_client(url, http_client=...)` übergibst. Es gibt kein Keyword `headers=`.
 * Verwende `streamable_http_client(url, max_sse_event_size=...)`, um das Byte-Limit für jedes SSE-Event zu ändern.
+* Jede Person bekommt ihren eigenen `Client`, und die Clients können sich einen Verbindungspool teilen. Verwende einen `httpx2`-Request-Hook, um Header pro Request zu setzen.
 * Redirects wird nur innerhalb des eigenen Origins der URL gefolgt (ein Trailing-Slash-`307`/`308`), plus `http`→`https` auf demselben Host. Alles andere schlägt mit `Redirect to … not followed` fehl; konfiguriere die endgültige URL.
 * stdio ist `Client(StdioServerParameters(...))`. Pack es nur dann selbst in `stdio_client(...)` ein, wenn du die stderr des Kindprozesses umleiten willst.
 * Der Subprozess bekommt eine Umgebung per Allow-List, nicht deine; `env=` ergänzt sie.

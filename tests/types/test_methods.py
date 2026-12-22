@@ -12,7 +12,7 @@ import pydantic
 import pytest
 from mcp_types import methods
 from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 # Transcribed from each schema's ClientRequest/ServerRequest/ClientNotification/
 # ServerNotification unions, minus the tasks/* family (extensions register those).
@@ -452,6 +452,42 @@ def test_elicit_result_surface_accepts_null_content_values_at_every_version_that
         surface.model_validate({"action": "accept", "content": {"name": "x", "age": None}})
     for surface in (v2025.ElicitResult, v2026.ElicitResult):
         surface.model_validate({"action": "accept", "content": {"name": "x", "age": None}})
+
+
+def test_elicit_result_bounds_multi_select_list_length() -> None:
+    """SDK-defined: `ElicitResult.content` bounds multi-select list length across wire parse paths."""
+    accepted = methods.parse_client_result(
+        "elicitation/create", "2025-11-25", {"action": "accept", "content": {"tags": ["a"] * 1000}}
+    )
+    assert isinstance(accepted, types.ElicitResult)
+    assert accepted.content == {"tags": ["a"] * 1000}
+
+    with pytest.raises(ValidationError):
+        methods.parse_client_result(
+            "elicitation/create", "2025-11-25", {"action": "accept", "content": {"tags": ["a"] * 1001}}
+        )
+
+    modern_accepted = methods.parse_client_request(
+        "tools/call",
+        "2026-07-28",
+        {
+            "_meta": META_TRIPLE,
+            "name": "ask",
+            "inputResponses": {"k": {"action": "accept", "content": {"tags": ["a"] * 1000}}},
+        },
+    )
+    assert isinstance(modern_accepted, types.CallToolRequest)
+
+    with pytest.raises(ValidationError):
+        methods.parse_client_request(
+            "tools/call",
+            "2026-07-28",
+            {
+                "_meta": META_TRIPLE,
+                "name": "ask",
+                "inputResponses": {"k": {"action": "accept", "content": {"tags": ["a"] * 1001}}},
+            },
+        )
 
 
 def test_discovery_capabilities_preserve_nested_json_values() -> None:
@@ -1048,3 +1084,32 @@ def test_importing_the_module_builds_no_adapters_and_identical_rows_share_one():
     # Identical row values at another version: no new adapters.
     fresh.parse_server_result("ping", "2024-11-05", {})
     assert fresh._adapter.cache_info().currsize == 2
+
+
+def test_client_request_validation_fails_fast_on_invalid_collection_elements():
+    """SDK-defined: invalid collection elements stop at the first failure so error count does not scale with input."""
+    small_list: dict[str, Any] = {
+        "name": "x",
+        "arguments": {},
+        "inputResponses": {"a": {"role": "assistant", "content": [{}] * 2, "model": "m"}},
+    }
+    large_list: dict[str, Any] = {
+        "name": "x",
+        "arguments": {},
+        "inputResponses": {"a": {"role": "assistant", "content": [{}] * 100, "model": "m"}},
+    }
+
+    with pytest.raises(pydantic.ValidationError) as small_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", small_list)
+    with pytest.raises(pydantic.ValidationError) as large_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", large_list)
+    assert len(large_exc.value.errors()) == len(small_exc.value.errors())
+
+    small_dict: dict[str, Any] = {"name": "x", "arguments": {}, "inputResponses": {f"k{i}": {} for i in range(2)}}
+    large_dict: dict[str, Any] = {"name": "x", "arguments": {}, "inputResponses": {f"k{i}": {} for i in range(100)}}
+
+    with pytest.raises(pydantic.ValidationError) as small_dict_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", small_dict)
+    with pytest.raises(pydantic.ValidationError) as large_dict_exc:
+        methods.validate_client_request("tools/call", "2026-07-28", large_dict)
+    assert len(large_dict_exc.value.errors()) == len(small_dict_exc.value.errors())

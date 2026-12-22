@@ -1,4 +1,4 @@
-"""Low-level stdio server for the interaction suite's subprocess test."""
+"""Low-level stdio server for the interaction suite's subprocess tests."""
 
 import sys
 import warnings

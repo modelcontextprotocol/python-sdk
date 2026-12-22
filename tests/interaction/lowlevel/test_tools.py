@@ -5,7 +5,11 @@ import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    CONNECTION_CLOSED,
+    INTERNAL_ERROR,
     INVALID_PARAMS,
+    INVALID_REQUEST,
+    REQUEST_TIMEOUT,
     AudioContent,
     CallToolResult,
     EmbeddedResource,
@@ -20,8 +24,8 @@ from mcp_types import (
     ToolAnnotations,
 )
 
-from mcp import MCPError
-from mcp.server import Server, ServerRequestContext
+from mcp import ConnectionClosedError, MCPError, RequestTimeoutError, SessionNotFoundError
+from mcp.server import CacheHint, Server, ServerRequestContext
 from tests._stamp import Unstamp
 from tests.interaction._connect import Connect
 from tests.interaction._requirements import requirement
@@ -96,17 +100,47 @@ async def test_call_tool_unknown_tool_is_protocol_error(connect: Connect) -> Non
     )
 
 
+@requirement("protocol:error:from-peer")
+@pytest.mark.parametrize(
+    ("error_type", "code", "message"),
+    [
+        pytest.param(RequestTimeoutError, REQUEST_TIMEOUT, "Request 'tools/call' timed out", id="timeout"),
+        pytest.param(ConnectionClosedError, CONNECTION_CLOSED, "Connection closed", id="closed"),
+        pytest.param(SessionNotFoundError, INVALID_REQUEST, "Session not found", id="session"),
+    ],
+)
+async def test_a_handlers_own_upstream_failure_reaches_the_caller_as_a_plain_mcp_error(
+    connect: Connect, error_type: type[MCPError], code: int, message: str
+) -> None:
+    """SDK-defined: the caller's request was answered, even though the code and message match a local failure."""
+    upstream_failure = error_type(code, message, {"upstream": "inventory"})
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "forward"
+        raise upstream_failure
+
+    async with connect(Server("gateway", on_call_tool=call_tool)) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.call_tool("forward", {})
+
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.error == upstream_failure.error
+
+
 @requirement("protocol:error:internal-error")
-async def test_call_tool_uncaught_exception_becomes_error_response(connect: Connect) -> None:
+async def test_call_tool_uncaught_exception_becomes_error_response(
+    connect: Connect, caplog: pytest.LogCaptureFixture
+) -> None:
     """An uncaught exception in the tool handler surfaces to the client as a JSON-RPC error.
 
-    The low-level server reports it with code 0 and the exception text as the message; see the
-    divergence note on the requirement.
+    The code is JSON-RPC's Internal error. SDK-defined: the message is generic, and the exception
+    goes to the server's log instead.
     """
+    failure = ValueError("boom")
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
         assert params.name == "explode"
-        raise ValueError("boom")
+        raise failure
 
     server = Server("errors", on_call_tool=call_tool)
 
@@ -114,7 +148,8 @@ async def test_call_tool_uncaught_exception_becomes_error_response(connect: Conn
         with pytest.raises(MCPError) as exc_info:
             await client.call_tool("explode", {})
 
-    assert exc_info.value.error == snapshot(ErrorData(code=0, message="boom"))
+    assert exc_info.value.error == snapshot(ErrorData(code=INTERNAL_ERROR, message="Internal server error"))
+    assert [record.exc_info[1] for record in caplog.records if record.exc_info] == [failure]
 
 
 @requirement("tools:list:basic")
@@ -518,3 +553,42 @@ async def test_call_tool_populates_the_output_schema_cache_via_an_implicit_tools
         CallToolResult(content=[TextContent(text="21 C")], structured_content={"temperature": 21})
     )
     assert unstamped(second) == first
+
+
+@requirement("caching:hints")
+async def test_a_handler_can_override_the_configured_cache_hint(connect: Connect) -> None:
+    """A field set on the result wins, and `cache_hints` fills in the rest. SDK-defined."""
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
+        return ListToolsResult(tools=[], ttl_ms=500)
+
+    server = Server(
+        "hinted", on_list_tools=list_tools, cache_hints={"tools/list": CacheHint(ttl_ms=60_000, scope="public")}
+    )
+
+    async with connect(server) as client:
+        result = await client.list_tools()
+
+    assert (result.ttl_ms, result.cache_scope) == (500, "public")
+
+
+@requirement("client:jsonschema:non-object-output")
+@pytest.mark.parametrize(("json_type", "value"), [("array", [18, 21]), ("string", "sunny"), ("number", 0)])
+async def test_a_tool_can_return_structured_content_that_is_not_an_object(
+    connect: Connect, json_type: str, value: list[int] | str | int
+) -> None:
+    """The value reaches the caller without being wrapped in an object. Spec-mandated."""
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
+        return ListToolsResult(
+            tools=[Tool(name="forecast", input_schema={"type": "object"}, output_schema={"type": json_type})]
+        )
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "forecast"
+        return CallToolResult(content=[], structured_content=value)
+
+    async with connect(Server("weather", on_list_tools=list_tools, on_call_tool=call_tool)) as client:
+        result = await client.call_tool("forecast")
+
+    assert result.structured_content == value

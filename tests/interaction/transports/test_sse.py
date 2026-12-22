@@ -88,3 +88,31 @@ async def test_post_for_an_unknown_session_is_rejected() -> None:
             "/messages/", params={"session_id": uuid4().hex}, json={"jsonrpc": "2.0", "method": "ping", "id": 1}
         )
     assert (response.status_code, response.text) == snapshot((404, "Could not find session"))
+
+
+@requirement("transport:sse:post:invalid-request-id")
+async def test_post_of_a_request_with_a_null_id_is_rejected() -> None:
+    """The spec forbids a null request id; answering it 400 is SDK-defined. The typed API cannot send one."""
+    app, _ = build_sse_app(Server("legacy"))
+    http = httpx2.AsyncClient(transport=StreamingASGITransport(app, cancel_on_close=False), base_url=BASE_URL)
+    session_ids: list[str] = []
+
+    def httpx_client_factory(
+        headers: dict[str, str] | None = None,
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
+    ) -> httpx2.AsyncClient:
+        return http
+
+    transport = sse_client(
+        f"{BASE_URL}/sse", httpx_client_factory=httpx_client_factory, on_session_created=session_ids.append
+    )
+    with anyio.fail_after(5):
+        async with Client(transport, mode="legacy"):
+            response = await http.post(
+                "/messages/",
+                params={"session_id": session_ids[0]},
+                json={"jsonrpc": "2.0", "method": "ping", "id": None},
+            )
+
+    assert (response.status_code, response.text) == snapshot((400, "Could not parse message"))

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [72f9c964769076dd, 9a2c14e10935b515, 235299eb78ab12d7, 8aee1e78c8237fb8, 9bd86acd4112138f, 55343cb7f250dc7b]
+  sections: [72f9c964769076dd, 9a2c14e10935b515, c11ec0d072ee64a2, 8aee1e78c8237fb8, 9f93bb5fd4e10d86, 35e248e8c3c85e19, 55343cb7f250dc7b]
   tool: 1
 ---
 # 自動完成 {#completions}
@@ -39,7 +39,7 @@ translation:
 * 回傳 `Completion(values=[...])`，沒有東西可建議時回傳 `None`。
 
 !!! tip
-    `argument.value` 是使用者已輸入的前綴。SDK **不會**替你過濾：放進 `values` 的是什麼，UI 就顯示什麼。`startswith` 要自己寫。
+    `argument.value` 是使用者已輸入的前綴。SDK **不會**替你過濾。`startswith` 要自己寫。
 
 ### 試試看 {#try-it}
 
@@ -107,8 +107,11 @@ result.completion.values  # ['python-sdk', 'typescript-sdk', 'inspector']
 
 拿掉 `context_arguments=`，同樣的呼叫會回傳 `[]`。處理函式在知道 owner 之前，沒辦法知道該建議哪些儲存庫。
 
-!!! info
-    `Completion` 也接受 `total=` 和 `has_more=`。當 `values` 只是更長清單的一部分時設定它們，UI 就能顯示「還有 200 個」。大多數處理函式用不到。
+## 長清單 {#long-lists}
+
+一個回應最多只能放 **100 個值**，所以要把最符合的排在前面。如果回傳 300 個，SDK 會送出前 100 個，並附上 `total=300` 和 `has_more=True`，UI 就能顯示「還有 200 個」。
+
+如果是自己縮短清單（例如在查詢裡加上 `LIMIT`），就在 `Completion` 上設定 `has_more=True`；知道總數的話，也一併設定 `total=`。
 
 ## 重點回顧 {#recap}
 

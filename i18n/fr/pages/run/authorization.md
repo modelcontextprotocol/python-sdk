@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [d62c13457fc4a534, 80e73abaca6e0652, 128a492d18295f64, 14ad3bc7904036bb, 54a6697833fcc1d9, fe1626fdd5aad1da, 811d083c1da8bcf6]
+  sections: [af8b459d2fd1f994, 80e73abaca6e0652, a5315d109c7b363d, e8c66530f48f7b22, 54a6697833fcc1d9, 6788d41d9204b7ed, 7f1509248a4837f4, 6d72268df19466e0]
   tool: 1
 ---
 # Autorisation {#authorization}
@@ -9,7 +9,7 @@ Sur Streamable HTTP, votre serveur MCP est un service web ordinaire, et vous le 
 
 En termes OAuth, votre serveur est un **serveur de ressources**. Il ne connecte jamais personne et n’émet jamais de jeton. Il fait une seule chose : examiner l’en-tête `Authorization` de chaque requête et décider si le jeton qu’il contient est valable.
 
-Cette page traite du côté serveur. Un client qui découvre votre serveur d’autorisation et récupère le jeton, c’est **[Clients OAuth](../client/oauth-clients.md)**.
+Cette page traite du côté serveur. Pour un client qui découvre votre serveur d’autorisation et récupère le jeton, consultez **[OAuth](../client/oauth.md)**.
 
 ## Les trois parties {#the-three-parties}
 
@@ -34,7 +34,7 @@ Le SDK n’a aucun avis sur ce à quoi ressemble un jeton valide. C’est vous q
 `AuthSettings` est la face publique de votre serveur de ressources :
 
 * `issuer_url` : le serveur d’autorisation qui émet vos jetons.
-* `resource_server_url` : l’URL publique de ce point de terminaison MCP. Elle désigne *quelle* ressource un jeton vise, et c’est là que réside le document de découverte.
+* `resource_server_url` : l’URL publique de ce point de terminaison MCP. Elle indique à *quelle* ressource un jeton est destiné, et le SDK s’en sert pour construire l’URL des [métadonnées de ressource protégée](#discovery) (Protected Resource Metadata).
 * `required_scopes` : chaque jeton doit tous les porter.
 * `validate_token_resource` : refuser tout jeton dont `AccessToken.resource` n’est pas `resource_server_url`. Le laisser non défini alors que `resource_server_url` est défini produit un avertissement (`MCPDeprecationWarning`) et se comporte comme `False` ; la version 3.0 fait de `True` la valeur par défaut pour les serveurs de ressources.
   * Activez-le lorsque votre serveur d’autorisation lie les jetons à la `resource` demandée par le client, que les clients MCP envoient toujours. Gardez dans `resource_server_url` l’URL exacte à laquelle les clients se connectent.
@@ -72,18 +72,20 @@ Faites un `GET` sur ce chemin well-known et vous obtenez les **métadonnées de 
 C’est grâce à ce document qu’un client qui n’a jamais entendu parler de votre serveur trouve son chemin : il lit `authorization_servers` et s’y rend pour obtenir un jeton. Vous n’en avez rien écrit.
 
 !!! check
-    Appelez `/mcp` sans jeton (ou avec un jeton pour lequel votre vérificateur a renvoyé `None`) et la requête
-    est arrêtée à la porte :
+    Appelez `/mcp` sans jeton et le serveur rejette la requête :
 
     ```text
     HTTP/1.1 401 Unauthorized
-    WWW-Authenticate: Bearer error="invalid_token", error_description="Authentication required", resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
+    WWW-Authenticate: Bearer resource_metadata="http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp"
 
     {"error": "invalid_token", "error_description": "Authentication required"}
     ```
 
     Rien n’a été analysé et aucun outil n’a été exécuté. Et ce pointeur `resource_metadata` dans `WWW-Authenticate` est
     ce qui rend la découverte automatique : 401 -> document de métadonnées -> serveur d’autorisation -> jeton -> nouvelle tentative.
+
+    Un jeton pour lequel votre vérificateur a renvoyé `None` donne le même 401, avec en plus `error="invalid_token"` dans
+    l’en-tête. Un jeton valide sans `notes:read` donne un 403, et `scope="notes:read"` indique au client quoi demander.
 
 !!! warning
     Rien de tout cela ne protège `stdio`. Un tube n’a pas d’en-tête `Authorization`, donc `token_verifier` n’y est
@@ -109,6 +111,27 @@ Appelez `whoami` avec `Authorization: Bearer alice-token` et le modèle lit :
 alice (scopes: notes:read)
 ```
 
+## Scopes facultatifs {#optional-scopes}
+
+Lorsqu’un client se connecte, il demande les scopes qui figurent dans vos métadonnées de ressource protégée. Par défaut, ce sont vos `required_scopes`.
+
+Pour annoncer un scope sans l’exiger à chaque requête, définissez **`scopes_supported`** :
+
+```python title="server.py" hl_lines="30-31 40-42"
+--8<-- "docs_src/authorization/tutorial003.py"
+```
+
+Les clients demandent désormais les deux scopes, et le serveur continue d’accepter un jeton qui ne porte que `notes:read`. Le SDK ne vérifie que `required_scopes` ; l’outil `add_note` vérifie donc lui-même la présence de `notes:write`.
+
+Le SDK place `scopes_supported` dans les métadonnées de ressource protégée, ainsi que dans l’en-tête `WWW-Authenticate` d’un 401 ou d’un 403, sous la forme `scope="notes:read notes:write"`.
+
+Le SDK n’ajoute pas `required_scopes` à votre liste ; incluez-y donc les scopes qu’un client doit demander pour obtenir un jeton que votre serveur accepte. Et veillez à ce que la liste reste courte : les clients demandent **tous** les scopes qu’elle contient.
+
+!!! tip
+    Un même scope peut porter un nom différent dans chaque liste. Avec Microsoft Entra, un client demande
+    `api://<app-id>/read` et obtient un jeton avec le scope `read`. Placez le nom long dans
+    `scopes_supported` et le nom court dans `required_scopes`.
+
 ## La moitié que le SDK ne fait pas {#the-half-the-sdk-doesnt-do}
 
 Le SDK vous donne la moitié serveur de ressources : vérifier, annoncer, refuser. Il ne vous donne ni page de connexion, ni écran de consentement, ni jeton.
@@ -119,6 +142,14 @@ Pour voir les trois parties en action, lancez `examples/servers/simple-auth/` de
     Il existe un second argument de constructeur, `auth_server_provider=`, qui embarque un serveur d’autorisation
     complet dans votre serveur MCP. Il est antérieur à la séparation AS/RS autour de laquelle la spécification
     d’autorisation MCP est construite. Les nouveaux serveurs ne devraient pas y recourir.
+
+    Sur ce serveur embarqué, un client qui s’enregistre avec `token_endpoint_auth_method="none"` est un
+    **client public** et ne reçoit aucun secret. Un client qui omet la méthode se voit attribuer
+    `client_secret_post`, ainsi qu’un secret qu’il doit envoyer.
+
+    Si vous utilisez déjà `auth_server_provider=` et annoncez un nouveau scope, ajoutez ce scope au champ `scope`
+    de tous les clients stockés par votre fournisseur, sinon leurs connexions échouent avec `invalid_scope`. Si vous définissez
+    `ClientRegistrationOptions.valid_scopes`, ajoutez-y aussi ce scope, sinon l’enregistrement échoue.
 
 Un serveur d’autorisation peut aussi accepter l’assertion signée d’un fournisseur d’identité d’entreprise à la place d’un utilisateur qui valide un écran de consentement, et le SDK prend en charge les deux côtés de cet échange. Ce mode d’octroi (grant), et le client qui le présente, c’est **[Assertion d’identité](../client/identity-assertion.md)**.
 
@@ -131,4 +162,4 @@ Un serveur d’autorisation peut aussi accepter l’assertion signée d’un fou
 * `get_access_token()` dans n’importe quel gestionnaire indique qui appelle.
 * L’autorisation est une affaire de HTTP. `stdio` et le client de test en mémoire ne la voient jamais.
 
-La moitié client (découvrir votre serveur d’autorisation et récupérer le jeton pour vous), c’est **[Clients OAuth](../client/oauth-clients.md)**. Et un client qui *affirme* une identité au lieu d’en demander une à un utilisateur, c’est **[Assertion d’identité](../client/identity-assertion.md)**.
+La moitié client (découvrir votre serveur d’autorisation et récupérer le jeton pour vous) est décrite dans **[OAuth](../client/oauth.md)**. Et un client qui *affirme* une identité au lieu d’en demander une à un utilisateur, c’est **[Assertion d’identité](../client/identity-assertion.md)**.

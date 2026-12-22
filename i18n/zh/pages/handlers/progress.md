@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 52d6009a07e770ea, 8534d8dbb4053a70, 2e9aff14d3a882c0]
+  sections: [5315262fe26b33e1, 9d8e98840f1b78f0, 14771456553b8b84, 8534d8dbb4053a70, 2e9aff14d3a882c0]
   tool: 1
 ---
 # 进度 {#progress}
@@ -54,7 +54,7 @@ anyio.run(main)
 回调是一个 `async` 函数，接收的正是服务器报告的内容：`progress`、`total`、`message`。
 
 !!! info
-    无论交给 `Client` 的是什么——像这里这样的 URL、`StdioServerParameters`，还是测试里的服务器对象——`progress_callback` 都是同一个参数。不过，走真实传输方式时要留意时序。每条通知都是单独送达的，和响应各走各的，所以 `call_tool` 已经返回之后，一个慢的回调可能还在运行。只有进程内的测试连接会以内联方式运行回调，并保证每条报告都先送达。
+    无论交给 `Client` 的是什么——像这里这样的 URL、`StdioServerParameters`，还是测试里的服务器对象——`progress_callback` 都是同一个参数。不过，走真实传输方式时要留意时序。每条通知都是单独送达的，和响应各走各的，所以较慢的回调可能[重叠执行](#keep-updates-in-order)，也可能在 `call_tool` 返回之后还在运行。只有进程内的测试连接会以内联方式运行回调，并保证每条报告都先送达。
 
 ### 试一试 {#try-it}
 
@@ -87,6 +87,19 @@ Imported https://example.com/b.json (2.0/2.0)
     ```
 
     没有错误，没有警告，结果相同。`report_progress` **在调用方没有请求进度时是空操作**，所以可以无条件地报告，永远不用操心有没有人在听。
+
+### 让更新保持有序 {#keep-updates-in-order}
+
+客户端不会等上一个回调结束再启动下一个。如果回调里要等待某个操作，比如写数据库，较早的更新就可能最后才完成，覆盖掉较新的更新。
+
+用一把锁让回调逐个运行：
+
+```python title="client.py" hl_lines="12 15 19"
+--8<-- "docs_src/progress/tutorial003.py"
+```
+
+* 在回调里，等待其他任何操作之前先获取锁。这样更新就会按到达的顺序执行。
+* 在 `call_tool` 之后再获取一次锁，等剩余的更新完成，这样 `Done` 就会最后保存。
 
 ## 不知道总量时 {#when-you-dont-know-the-total}
 

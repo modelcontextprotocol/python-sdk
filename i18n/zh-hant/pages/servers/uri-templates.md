@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [4a7033e1ed8ad602, 55dcbfff0c6271bf, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
+  sections: [4a7033e1ed8ad602, 9930d446db19aec5, 317f4256a650cab6, 4b6c4a845438abc7, f98b46bafbee4acd]
   tool: 1
 ---
 # URI 範本與路徑安全 {#uri-templates-and-path-safety}
@@ -62,6 +62,12 @@ translation:
 | `{?key}`     | `?key=value`          | `"value"`               |
 | `{?a,b}`     | `?a=1&b=2`            | `"1"`, `"2"`            |
 | `{/path*}`   | `/a/b/c`              | `["a", "b", "c"]`       |
+
+### 重音符號與空格 {#accents-and-spaces}
+
+有些用戶端在送出 URI 之前會先做百分比編碼，所以註冊的內容也能以編碼後的形式比對成功。`books://café/{isbn}` 能處理 `books://café/978`，也能處理 `books://caf%C3%A9/978`。固定的 URI 也一樣，除非 `books://{+path}` 這類範本先比對到它。
+
+如果是透過比較 URI 來限制存取，請列出允許的 URI。封鎖某個 URI 並不會連帶封鎖它的百分比編碼形式。
 
 ### 剖析器會拒絕什麼 {#what-the-parser-rejects}
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Ressourcen {#resources}
@@ -132,7 +132,10 @@ Dieselbe Regel gilt für alles andere, was JSON-serialisierbar ist: eine Liste, 
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`), die du
     mit `mcp.add_resource(...)` registrierst.
 
-Ein Client kann eine Ressource außerdem **abonnieren** und benachrichtigt werden, wenn sie sich ändert; das ist die Client-Hälfte der Geschichte, und sie steht in **[Der Client](../client/index.md)**.
+    `HttpResource` geht von JSON aus. Deklariere also den `mime_type` (etwa `image/png`), wenn die
+    Ressource eine Binärdatei abruft.
+
+Ein Client kann eine Ressource außerdem **abonnieren** und benachrichtigt werden, wenn sie sich ändert; dieser Teil betrifft den Client und steht in **[Der Client](../client/index.md)**.
 
 ## Zusammenfassung {#recap}
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [ebef1e7a0df854f4, 7e16449f66e7dfd6, eeb0682f7d2a1079, 5713f0196a34e6e7, 0e844597859e4248, 3a97d9195ddcc92e, 1da08c483e59c141, 84702cc6e0a1fd42, 8dee7a31c86ffc5c, 83a5bce168ef23d7]
+  sections: [ebef1e7a0df854f4, b1aa415b6f2db4b9, f8038e1a3b88c92a, c997859861234b17, 0e844597859e4248, 3a97d9195ddcc92e, 1da08c483e59c141, 84702cc6e0a1fd42, 7f12d8f0741608dd, e93eb763aa5b74ef, 8dee7a31c86ffc5c, fbe03c12d8dab140]
   tool: 1
 ---
 # Le client {#the-client}
@@ -35,21 +35,21 @@ Cela le sert à l’adresse `http://localhost:8000/mcp`. Le client est un progra
 
 `Client` prend un seul argument positionnel et déduit le transport de son type :
 
-* Une chaîne d’URL (`Client("http://localhost:8000/mcp")`) : Streamable HTTP, le transport derrière lequel vous déployez.
+* Une chaîne d’URL (`Client("http://localhost:8000/mcp")`) : Streamable HTTP, le transport derrière lequel vous déployez. Si le serveur exige un jeton, ajoutez `auth=` (voir **[OAuth](oauth.md)**).
 * Un `StdioServerParameters` : la commande à lancer comme **sous-processus** local, avec laquelle le client dialogue via son stdin et son stdout.
 * Un **transport** : tout ce sur quoi vous pouvez faire `async with ... as (read, write)`, comme `streamable_http_client(url, http_client=...)` autour de votre propre client HTTP.
 * Une instance de `MCPServer` (ou du `Server` bas niveau) : connexion **dans le processus**, sans sous-processus ni port. Celle-ci sert aux tests, et **[Tests](../get-started/testing.md)** s’appuie dessus.
 
-Tout le reste de cette page est identique pour les quatre. Les en-têtes, les sous-processus, les délais d’expiration et le protocole `Transport` ont leur propre page : **[Transports côté client](transports.md)**.
+Tout le reste de cette page est identique pour les quatre. Les en-têtes, les sous-processus, les délais d’expiration HTTP et le protocole `Transport` ont leur propre page : **[Transports côté client](transports.md)**.
 
 ### Ce que porte un client connecté {#whats-on-a-connected-client}
 
 Quatre propriétés en lecture seule, renseignées dès que vous entrez dans le bloc :
 
 * `client.server_info` : l’identité du serveur, ou `None` pour un serveur de génération 2026 qui n’en déclare pas (les serveurs python-sdk le font par défaut). Ici, `server_info.name` vaut `"Bookshop"` et `server_info.version` est ce que le serveur déclare.
-* `client.server_capabilities` : ce que le serveur sait faire (`tools`, `resources`, `prompts`, `completions`, ...). Une capacité que le serveur n’a pas vaut `None`.
+* `client.server_capabilities` : ce que le serveur sait faire (`tools`, `resources`, `prompts`, `completions`…). Une capacité que le serveur n’a pas vaut `None`. Les capacités pour lesquelles `ServerCapabilities` n’a pas de champ, comme `events` de MCP Events, se trouvent dans `client.server_capabilities.model_extra`.
 * `client.protocol_version` : la version du protocole sur laquelle les deux côtés se sont mis d’accord. Ici, c’est `"2026-07-28"`.
-* `client.instructions` : la chaîne `instructions=` du serveur, ou `None` s’il n’en a pas défini.
+* `client.instructions` : la chaîne `instructions=` du serveur, ou `None` s’il n’en a pas défini (voir **[Instructions du serveur](../servers/tools.md#server-instructions)**).
 
 Vous n’avez jamais choisi de version du protocole. Par défaut, le `Client` sonde le serveur et se rabat sur la poignée de main (handshake) classique avec les plus anciens, si bien qu’un seul client fonctionne avec un serveur de n’importe quelle génération. Lorsque vous avez besoin de contrôler cela, tous les détails sont dans **[Versions du protocole](../protocol-versions.md)**.
 
@@ -77,11 +77,10 @@ et `tool.input_schema` est le JSON Schema que le serveur a dérivé des annotati
 {
   "type": "object",
   "properties": {
-    "query": {"title": "Query", "type": "string"},
-    "limit": {"default": 10, "title": "Limit", "type": "integer"}
+    "query": {"type": "string"},
+    "limit": {"default": 10, "type": "integer"}
   },
-  "required": ["query"],
-  "title": "search_booksArguments"
+  "required": ["query"]
 }
 ```
 
@@ -105,7 +104,7 @@ Le second outil, `lookup_book`, a été enregistré sans `title=`, donc son `too
 Le `lookup_book` du serveur renvoie un `Book` Pydantic. Voici ce que voit le client :
 
 ```python
-result.content             # [TextContent(type='text', text='{\n  "title": "Dune",\n  "author": "Frank Herbert",\n  "year": 1965\n}')]
+result.content             # [TextContent(type='text', text='{"title":"Dune","author":"Frank Herbert","year":1965}')]
 result.structured_content  # {'title': 'Dune', 'author': 'Frank Herbert', 'year': 1965}
 result.is_error            # False
 ```
@@ -123,6 +122,10 @@ C’est pourquoi `main` restreint le type avec `isinstance(block, TextContent)` 
 `structured_content` est la valeur de retour de l’outil au format JSON, conforme au `output_schema` déclaré par l’outil. Pas d’analyse de chaînes, pas de devinettes.
 
 Quand les deux sont présents, ils disent volontairement deux fois la même chose : `content` est pour un modèle, `structured_content` pour du code. D’où vient la moitié structurée, et comment la contrôler, c’est le sujet de la page **[Sortie structurée](../servers/structured-output.md)**.
+
+`call_tool` vérifie que `structured_content` est conforme au `output_schema` et lève une `RuntimeError` si ce n’est pas le cas. Si vous n’avez pas encore listé l’outil, la méthode envoie une requête `tools/list` pour obtenir le schéma.
+
+Pour vous passer de cette vérification et de cette requête, utilisez `Client(url, validate_tool_results=False)`. C’est utile quand le schéma d’un serveur n’est plus à jour, ou quand vous ne faites que relayer les résultats.
 
 ### `is_error` : si l’outil a échoué {#is_error-whether-the-tool-failed}
 
@@ -146,8 +149,8 @@ Un outil qui lève une exception ne lève **rien** dans votre client. Il revient
 !!! warning
     `is_error=True` couvre plus que vos propres `raise`. Demandez un outil que le serveur n’a même pas
     (`call_tool("does_not_exist", {})`) et rien n’est levé. Vous obtenez la même forme en retour :
-    `is_error=True` avec `Unknown tool: does_not_exist` dans `content`. Une méthode de `Client` ne lève
-    `MCPError` que lorsque le serveur répond par une **erreur** JSON-RPC au lieu d’un résultat, et
+    `is_error=True` avec `Unknown tool: does_not_exist` dans `content`. Une méthode de `Client` lève
+    `MCPError` lorsque le serveur répond par une **erreur** JSON-RPC au lieu d’un résultat, et
     **[Gérer les erreurs](../servers/handling-errors.md)** explique quand un serveur produit l’une ou l’autre.
 
 ## Ressources {#resources}
@@ -212,6 +215,61 @@ Chaque méthode `list_*` accepte un argument nommé `cursor=` et chaque résulta
 
 La fonction `list_all_tools` est correcte face à n’importe quel serveur. `MCPServer` renvoie tout en une seule page, donc `next_cursor` vaut `None` et la boucle s’exécute une fois, ce qui explique que la plupart du code ne l’écrive jamais. Les serveurs qui paginent réellement, et les règles auxquelles obéissent les curseurs, sont dans **[Pagination](../advanced/pagination.md)**.
 
+## Délais d’expiration {#timeouts}
+
+Par défaut, un appel n’a **aucune limite de durée**. Si un outil se bloque, `call_tool` continue d’attendre.
+
+Fixez une limite avec `read_timeout_seconds` :
+
+```python title="client.py" hl_lines="8 10 15"
+--8<-- "docs_src/client/tutorial008.py"
+```
+
+* Sur le `Client`, c’est la durée pendant laquelle chaque requête attend sa réponse. Ici, `30` secondes.
+* Sur `call_tool`, ce paramètre remplace cette limite pour un seul appel. La recherche dispose de `120` secondes.
+* Une fois le délai écoulé, l’appel lève `RequestTimeoutError` avec un message comme `Request 'tools/call' timed out`. Le client reste utilisable.
+
+Les notifications de progression ne réinitialisent pas le délai d’expiration : prévoyez-le donc assez long pour couvrir tout l’appel.
+
+À l’expiration du délai, le client annule aussi la requête, mais l’outil peut quand même aller jusqu’au bout. Faites donc attention avant de relancer un outil qui modifie quelque chose. La page **[Annulation](../handlers/cancellation.md)** explique ce qui se passe côté serveur.
+
+!!! info
+    Le client HTTP a son propre délai d’expiration en lecture, de 300 secondes lorsque vous passez une URL. Ce délai repart de zéro
+    chaque fois que le serveur envoie des données, y compris des messages keep-alive. Si votre serveur peut rester plus longtemps sans rien envoyer,
+    augmentez aussi `timeout=` sur **[votre propre `httpx2.AsyncClient`](transports.md#bring-your-own-httpx2asyncclient)**.
+
+## Erreurs de délai d’expiration, de connexion et de session {#timeout-connection-and-session-errors}
+
+`RequestTimeoutError` est l’une des trois exceptions, toutes importées depuis `mcp`, qui vous indiquent ce qui est arrivé à la requête :
+
+* `RequestTimeoutError` : le délai `read_timeout_seconds` est écoulé. Vous pouvez continuer à utiliser le client.
+* `ConnectionClosedError` : un serveur stdio s’est arrêté, ou un flux SSE ouvert a pris fin, avant l’arrivée de la réponse. Vous pouvez choisir de recevoir aussi cette exception pour d’autres [erreurs réseau](#network-errors).
+* `SessionNotFoundError` : le serveur n’a plus votre session (seules les connexions HTTP de génération 2025 en ont une), généralement parce qu’il a redémarré ou que la session a expiré. Sortez du bloc `async with` et connectez-vous avec un nouveau `Client`.
+
+Toutes trois sont des sous-classes de `MCPError` : interceptez-les donc en premier.
+
+Vérifiez la **classe** de l’exception, pas `error.code`. Un serveur peut utiliser les mêmes codes pour ses propres erreurs, qui arrivent alors sous la forme d’une simple `MCPError`.
+
+!!! warning
+    L’outil a pu s’exécuter même si vous n’avez reçu aucune réponse. Ne relancez un appel que s’il peut être répété sans risque.
+
+### Erreurs réseau {#network-errors}
+
+En Streamable HTTP, une connexion interrompue ou refusée ferme **tout le client**, sauf si le serveur avait commencé à envoyer sa réponse en flux. L’erreur propre à `httpx2` sort du bloc `async with` dans un `ExceptionGroup` : interceptez-la donc autour du bloc avec `except* httpx2.TransportError`.
+
+Pour qu’une erreur réseau ne fasse échouer que l’appel concerné, passez `keep_open_on_network_error=True` :
+
+```python title="client.py" hl_lines="10 15"
+--8<-- "docs_src/client/tutorial009.py"
+```
+
+* L’appel lève `ConnectionClosedError`, avec l’erreur `httpx2` dans son attribut `__cause__`.
+* Le client reste ouvert. Les autres appels se poursuivent, et vous pouvez en lancer de nouveaux.
+* Aucune nouvelle tentative n’a lieu. Si le client ne parvient pas à envoyer le résultat d’une [fonction de rappel](callbacks.md) (callback), le serveur continue de l’attendre : définissez donc aussi un [délai d’expiration](#timeouts).
+* Si la connexion ne peut pas être établie, `async with` lève tout de même une exception. Interceptez-la avec `except* ConnectionClosedError`.
+
+Si vous [construisez le transport vous-même](transports.md#bring-your-own-httpx2asyncclient), passez plutôt cet argument nommé à `streamable_http_client`.
+
 ## Dans les tests {#in-tests}
 
 Chaque `client.py` de cette page a atteint `server.py` en HTTP. Dans un test, vous vous passez du réseau et donnez à `Client` l’objet serveur lui-même : `from server import mcp`, puis `Client(mcp)`. Pas de processus, pas de port, et chaque méthode ci-dessus fonctionne de la même façon.
@@ -227,5 +285,8 @@ Il existe un drapeau du constructeur conçu pour cela : `Client(mcp, raise_excep
 * `content` est une union de types de blocs ; restreignez le type avec `isinstance` avant de lire.
 * `list_resources` / `list_resource_templates` / `read_resource`, `list_prompts` / `get_prompt` et `complete` complètent la liste des verbes.
 * Chaque `list_*` accepte `cursor=` ; bouclez jusqu’à ce que `next_cursor` vaille `None`.
+* Un appel n’a aucune limite de durée tant que vous ne définissez pas `read_timeout_seconds`, sur le `Client` ou sur un seul `call_tool`.
+* `RequestTimeoutError`, `ConnectionClosedError` et `SessionNotFoundError` sont des sous-classes de `MCPError` : interceptez-les donc avant `MCPError`.
+* Avec `keep_open_on_network_error=True`, une erreur réseau fait échouer un seul appel au lieu de fermer le client.
 
 Ce qu’un serveur peut demander au *client*, et la façon d’y répondre, c’est **[Fonctions de rappel du client](callbacks.md)**.

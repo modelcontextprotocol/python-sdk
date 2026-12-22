@@ -3,7 +3,7 @@ construction, and `call_tool` drives claim resolvers transparently against real 
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Literal, assert_type, cast
 
 import anyio
@@ -14,8 +14,10 @@ from mcp_types import CallToolResult, Result, TextContent
 from mcp_types.version import LATEST_MODERN_VERSION
 from pydantic import BaseModel
 
+from mcp import StdioServerParameters
 from mcp.client import ClaimContext, ClientExtension, NotificationBinding, ResultClaim, advertise
 from mcp.client.client import Client
+from mcp.client.oauth import AuthorizationRequiredError
 from mcp.client.session import ClientRequestContext, ClientSession, _CallToolResultAdapter
 from mcp.server import Server, ServerRequestContext
 from mcp.server.context import CallNext, HandlerResult
@@ -61,8 +63,8 @@ class _VoucherExtension(ClientExtension):
 class _SessionExtension(ClientExtension):
     identifier = "com.example/session"
 
-    def bind(self, session: ClientSession) -> ClientSession:
-        return session
+    def bind(self, client: Client) -> ClientSession:
+        return client.session
 
 
 class _VoucherIssuer(Extension):
@@ -180,6 +182,22 @@ async def test_extension_returns_a_custom_extensions_typed_binding() -> None:
         assert bound is client.session
 
 
+async def test_extension_api_keeps_its_state_and_is_not_shared_between_clients() -> None:
+    """SDK-defined: `bind` is called once for each client."""
+
+    class Basket(ClientExtension):
+        identifier = "com.example/basket"
+
+        def bind(self, client: Client) -> list[str]:
+            return []
+
+    server, extensions = _add_server(), [Basket()]
+
+    async with Client(server, extensions=extensions) as first, Client(server, extensions=extensions) as second:
+        first.extension(Basket).append("tea")
+        assert (first.extension(Basket), second.extension(Basket)) == (["tea"], [])
+
+
 async def test_extension_rejects_an_unregistered_type() -> None:
     """SDK-defined: a client cannot bind an extension it did not register."""
     async with Client(_add_server()) as client:
@@ -194,6 +212,48 @@ def test_extension_requires_a_connected_client() -> None:
     with pytest.raises(RuntimeError) as exc_info:
         client.extension(_SessionExtension)
     assert str(exc_info.value) == snapshot("Client must be used within an async context manager")
+
+
+class _Uploads(ClientExtension):
+    identifier = "com.example/uploads"
+    requires_extensions = ["com.example/storage"]
+    requires_capabilities = ["elicitation"]
+    registered: Mapping[str, Mapping[str, Any]] | None = None
+
+    def on_extensions_registered(self, extensions: Mapping[str, Mapping[str, Any]]) -> None:
+        self.registered = extensions
+
+
+async def _unused_elicitation(context: ClientRequestContext, params: types.ElicitRequestParams) -> types.ElicitResult:
+    raise NotImplementedError
+
+
+async def test_extension_can_require_and_see_an_extension_listed_after_it() -> None:
+    """SEP-3371: dependencies do not depend on order, and setup code can tell what is registered."""
+    uploads, settings = _Uploads(), {"region": "eu"}
+    extensions = [uploads, advertise("com.example/storage", settings)]
+
+    async with Client(_add_server(), extensions=extensions, elicitation_callback=_unused_elicitation):
+        assert uploads.registered == {"com.example/uploads": {}, "com.example/storage": settings}
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        ("com.example/other", snapshot("Extension 'com.example/uploads' requires the 'com.example/storage' extension")),
+        ("com.example/storage", snapshot("Extension 'com.example/uploads' requires the 'elicitation' capability")),
+    ],
+)
+async def test_unmet_requirement_stops_the_client_before_it_connects(other: str, expected: str) -> None:
+    """SEP-3371: the error names the extension and the requirement, and the extension does not run."""
+    uploads = _Uploads()
+    client = Client(StdioServerParameters(command="never-launched"), extensions=[uploads, advertise(other)])
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await client.__aenter__()
+
+    assert str(exc_info.value) == expected
+    assert uploads.registered is None
 
 
 def test_one_extension_claiming_a_tag_twice_reads_as_one_owner() -> None:
@@ -451,6 +511,22 @@ async def test_resolver_product_gets_the_direct_paths_output_schema_revalidation
     assert str(exc_info.value) == snapshot("Tool issue has an output schema but did not return structured content")
 
 
+async def test_resolver_product_is_returned_unchecked_when_validation_is_off() -> None:
+    """SDK-defined: `validate_tool_results=False` covers a resolver's product as well as a direct result."""
+    product = CallToolResult(content=[TextContent(text="unstructured")])
+
+    async def resolve(claimed: VoucherResult, ctx: ClaimContext) -> CallToolResult:
+        return product
+
+    server = _structured_voucher_server()
+
+    with anyio.fail_after(5):
+        async with Client(server, extensions=[_VoucherExtension(resolve)], validate_tool_results=False) as client:
+            result = await client.call_tool("issue", {})
+
+    assert result is product
+
+
 async def test_resolver_error_result_is_returned_not_raised() -> None:
     """An `isError` resolver product skips output-schema revalidation and comes back as-is."""
 
@@ -499,6 +575,21 @@ async def test_resolver_exception_propagates_untouched() -> None:
             await client.call_tool("issue", {})
 
     assert exc_info.value is refusal
+
+
+async def test_resolver_oauth_error_says_that_the_tool_was_called() -> None:
+    """SDK-defined: a caller that got `AuthorizationRequiredError` would authorize and run the tool again."""
+    error = AuthorizationRequiredError("No tokens", reason="no_tokens")
+
+    async def resolve(claimed: VoucherResult, ctx: ClaimContext) -> CallToolResult:
+        raise error
+
+    async with Client(_voucher_server(), extensions=[_VoucherExtension(resolve)]) as client:
+        with anyio.fail_after(5), pytest.raises(RuntimeError) as exc_info:
+            await client.call_tool("issue", {})
+
+    assert str(exc_info.value) == snapshot("Tool issue was called, but its result could not be fetched: No tokens")
+    assert exc_info.value.__cause__ is error
 
 
 # Unclaimed results with extensions present

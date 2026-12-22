@@ -15,12 +15,15 @@ from pydantic import (
     ConfigDict,
     Field,
     FileUrl,
+    GetCoreSchemaHandler,
     TypeAdapter,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
+from pydantic_core import CoreSchema
 from typing_extensions import TypedDict
 
+from mcp_types._wire_base import enable_collection_fail_fast
 from mcp_types.jsonrpc import RequestId
 
 DEFAULT_NEGOTIATED_VERSION: Final[str] = "2025-03-26"
@@ -46,6 +49,10 @@ class MCPModel(BaseModel):
     """Base class for all MCP protocol types."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: type[BaseModel], handler: GetCoreSchemaHandler) -> CoreSchema:
+        return enable_collection_fail_fast(handler(source))
 
 
 Meta: TypeAlias = dict[str, Any]
@@ -2024,11 +2031,11 @@ class ElicitResult(Result):
     - "cancel": User dismissed without making an explicit choice
     """
 
-    content: dict[str, str | int | float | bool | list[str] | None] | None = None
+    content: dict[str, str | int | float | bool | Annotated[list[str], Field(max_length=1000)] | None] | None = None
     """
     The submitted form data, only present when action is "accept" in form mode.
     Contains values matching the requested schema. Values can be strings, integers, floats,
-    booleans, arrays of strings, or null.
+    booleans, arrays of up to 1,000 strings, or null.
     For URL mode, this field is omitted.
     """
 

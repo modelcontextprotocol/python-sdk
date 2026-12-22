@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [28221886b198784f, f88ea1f1614f3a1d, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
+  sections: [28221886b198784f, 5d818b225df03626, 2e76f5cb9df15042, ce926d686730b6d0, 3be24f8ad8bb5ab9, aaf489e944ecf5d1, f25a7f860e579ecb, 697b01d95080880d]
   tool: 1
 ---
 # 部署与扩展 {#deploy-scale}
@@ -26,9 +26,12 @@ translation:
 --8<-- "docs_src/deploy/tutorial001.py"
 ```
 
-* `allowed_hosts` 的条目是精确字符串：`"mcp.example.com"` 匹配不带端口的 `Host` 头，`"mcp.example.com:*"` 匹配任意端口。两个都要列上。
+* `allowed_hosts` 的条目必须精确匹配，但不区分大小写：`"mcp.example.com"` 匹配不带端口的 `Host` 头，`"mcp.example.com:*"` 匹配任意端口。两个都要列上。
 * `allowed_origins` 只对浏览器有意义，因为别的客户端不发 `Origin`。它是 **[添加到现有应用](asgi.md)** 中 CORS 配置在服务器端的对应项。
-* 如果前面有一个已经控制 `Host` 头的反向代理，直接关掉这项检查才是诚实的配置：`TransportSecuritySettings(enable_dns_rebinding_protection=False)`。
+* 浏览器扩展的源在每次安装时都可能不同，所以 `allowed_origins` 也接受整个 scheme：`"moz-extension://*"` 会放行所有 Firefox 扩展。这种写法不适用于 `http` 或 `https`。网站的源要逐个列出，例如 `"https://app.example.com"`。
+* 如果前面有一个已经控制 `Host` 头的反向代理，就关掉这项检查：把 `allowed_hosts=` 换成 `validate_host=False`。`Origin` 仍会照常检查。
+* `validate_origin=False` 只关掉 `Origin` 检查。规范要求服务器校验 `Origin`，所以关掉之后你必须自己校验。否则，只要服务器的 CORS 配置宽松又没有认证，任何网站都能调用它的工具。
+* 如果已经有别的组件在检查这两个头，可以用 `enable_dns_rebinding_protection=False` 把两项检查都关掉。
 * 传一个非 localhost 的 `host=`（例如 `host="mcp.example.com"`）并**不会**把该主机名加入白名单。它只是让 localhost 默认值不再触发防护，结果是所有 Host 和 Origin 都被接受。想表达什么，就用 `transport_security=` 明确说出来。
 
 !!! check

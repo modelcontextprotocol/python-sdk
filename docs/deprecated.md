@@ -136,8 +136,15 @@ These are not spec changes, only SDK usage with a better replacement. They warn 
 | Deprecated | What you do instead |
 |---|---|
 | `FuncMetadata.call_fn_with_arg_validation()` | `FuncMetadata.validate_arguments()` and then `FuncMetadata.call_fn()`. Only code that drives `FuncMetadata` directly (a custom `Tool` subclass, say) ever called it. |
+| `*args` or a positional-only parameter on a tool, prompt or resource template, or `**kwargs` on a tool or prompt | Declare each argument as an ordinary named parameter, because the SDK passes them by name. If `*args, **kwargs` comes from a decorator, have it use `functools.wraps`; if you generate a tool's function at runtime, set its `__signature__`. 3.0 raises `InvalidSignature` at registration. |
 | `AuthSettings(resource_server_url=...)` without `validate_token_resource=` | Set it: `True` has the server refuse bearer tokens your verifier does not report as issued for `resource_server_url`, `False` says your verifier checks the token's audience itself (see **[Authorization](run/authorization.md#a-token-verifier)**). Unset behaves as `False`; 3.0 makes `True` the default whenever `resource_server_url` is set. |
-| `ClientCredentialsOAuthProvider(...)` or `PrivateKeyJWTOAuthProvider(...)` without `issuer=` | Pass `issuer=` naming the authorization server that issued the credentials (see **[Writing OAuth clients](client/oauth-clients.md#machine-to-machine)**). Without it the MCP server decides which authorization server receives them; 3.0 makes the keyword required. |
+| `ClientCredentialsOAuthProvider(...)` or `PrivateKeyJWTOAuthProvider(...)` without `issuer=` | Pass `issuer=` naming the authorization server that issued the credentials (see **[OAuthClientProvider](client/oauth-clients.md#machine-to-machine)**). Without it the MCP server decides which authorization server receives them; 3.0 makes the keyword required. |
+| `MCPServer(dependencies=...)` | Only `mcp dev` and `mcp install` read it. Give them `--with pandas` instead, or `--with-editable .` to install your project and its dependencies. To share your server, package it (see **[Publish to PyPI](get-started/real-host.md#publish-to-pypi)**). |
+| An OAuth client falling back to every scope the authorization server lists when the MCP server doesn't specify any scopes | Pass a `select_scopes=` callback that returns the scopes you need by name (see **[OAuthClientProvider](client/oauth-clients.md#choosing-scopes)**); in 3.0 the callback won't receive the authorization server's list either. If the MCP server is yours, set `scopes_supported` and `resource_server_url` there instead (see **[Authorization](run/authorization.md#optional-scopes)**). |
+
+## Deprecated OAuth providers
+
+`OAuthClientProvider` and the other providers in `mcp.client.auth` are deprecated, and `mcp.client.oauth` replaces them. They still work, and this deprecation doesn't emit a warning. See **[Migrating from OAuthClientProvider](client/oauth-migration.md)**.
 
 ## Recap
 
@@ -146,7 +153,7 @@ These are not spec changes, only SDK usage with a better replacement. They warn 
 * Deprecated is advisory: no wire changes, everything keeps working against pre-2026 sessions, and you get a visible `MCPDeprecationWarning` (a `UserWarning`, so it is on by default).
 * Sampling and roots additionally need a back-channel that a 2026-07-28 session does not have. On a modern connection they warn and then they raise.
 * `warnings.filterwarnings("ignore", category=MCPDeprecationWarning)` silences the whole category; `"error::mcp.MCPDeprecationWarning"` in pytest turns it into a test failure.
-* The [SDK-level deprecations](#deprecated-sdk-helpers) follow the same rule: they warn now, and 3.0 drops the old form.
+* The [deprecated SDK helpers](#deprecated-sdk-helpers) follow the same rule: they warn now, and 3.0 drops the old form.
 * New code should not be built on any of these.
 
-Every other page in these docs teaches the current API.
+Every other page in these docs teaches the current API, unless it says otherwise.

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, 38552ea228b0a04f]
+  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, f18045abed4c9456]
   tool: 1
 ---
 # Testen {#testing}
@@ -103,8 +103,8 @@ Lass es in Tests eingeschaltet. In Produktionscode hat es keine Bedeutung.
     `Client(mcp)` verbindet sich im selben Prozess und ist standardmäßig **generationsneutral** (era-neutral): Er prüft den Server und
     wählt den passenden Protokollpfad. Lege `mode="legacy"` fest, wenn dein Test Legacy-spezifische
     Semantik prüft (Push von Sampling oder Elicitation – Rückfrage bei der Person am Host –, `message_handler`), und lass `raise_exceptions=True`
-    dort weg: Eine Legacy-Verbindung bereinigt von vornherein nie, und das Flag löst den
-    Fehler erneut in der Server-Task aus statt in deinem Test.
+    dort weg: Auf einer Legacy-Verbindung löst das Flag den
+    Fehler erneut in der Server-Task aus statt in deinem Test. Die echte Exception steht im Log des Servers, das pytest ausgibt, wenn ein Test fehlschlägt.
 
 Diese eine Zeile ist auch der Grund, warum diese Dokumentation dir versprechen kann, dass ihre Beispiele funktionieren: Jede
 Beispieldatei wird von der Test-Suite des SDK selbst ausgeführt, fast alle über genau diesen

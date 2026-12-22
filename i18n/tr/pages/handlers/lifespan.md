@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [f3ca8ac5f90f2dfa, 48e478ef7bd688b1, 563346d4d5804933, 52ac6a7734d6f581]
+  sections: [f3ca8ac5f90f2dfa, 0be77463695168e9, 563346d4d5804933, 52ac6a7734d6f581]
   tool: 1
 ---
 # Lifespan {#lifespan}
@@ -31,16 +31,15 @@ Lifespan **bir kez** çalışır. Sunucu başladığında (ilk istekten önce) i
 
 ### Modelin gördüğü {#what-the-model-sees}
 
-Yeni bir şey yok. `ctx` bir **Context** parametresidir; bu yüzden SDK onu enjekte eder ve girdi şemasına hiç ulaşmaz:
+Yeni bir şey yok. `ctx` bir **Context** parametresidir; bu yüzden onu SDK enjekte eder ve parametre girdi şemasına hiç ulaşmaz:
 
 ```json
 {
   "type": "object",
   "properties": {
-    "genre": {"title": "Genre", "type": "string"}
+    "genre": {"type": "string"}
   },
-  "required": ["genre"],
-  "title": "count_booksArguments"
+  "required": ["genre"]
 }
 ```
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 8fe4eef576db17ed, 0d0d1ed43e3d0a53]
+  sections: [09df998c2a799f78, 0cf131146d16d4f9, 4e6b91e3f8025346, 82f1c9900d8de04e, 0d0d1ed43e3d0a53]
   tool: 1
 ---
 # Recursos {#resources}
@@ -132,7 +132,10 @@ El `mime_type` lo declaras tú, y es `text/plain` por defecto. El SDK nunca insp
     `BinaryResource`, `FileResource`, `HttpResource`, `DirectoryResource`) que registras
     con `mcp.add_resource(...)`.
 
-Un cliente también puede **suscribirse** a un recurso y recibir una notificación cuando cambie; esa es la mitad de la historia que le toca al cliente y vive en **[El cliente](../client/index.md)**.
+    `HttpResource` supone que el contenido es JSON, así que declara el `mime_type` (por ejemplo, `image/png`) cuando descargue
+    un archivo binario.
+
+Un cliente también puede **suscribirse** a un recurso y recibir una notificación cuando cambie; esa es la parte que le toca al cliente y se explica en **[El cliente](../client/index.md)**.
 
 ## Resumen {#recap}
 

@@ -1,11 +1,11 @@
 ---
 translation:
-  sections: [a91322c46111d16d, 8e6fd6d6f59bb568, 7cf38181f6c99fd5, 37804d4fb36d6302, 1034c653c0bcf1b0]
+  sections: [9e64816667711e57, 8e6fd6d6f59bb568, 3e5343c02cd7cac1, 0782682bf6ef9124, 1034c653c0bcf1b0]
   tool: 1
 ---
 # 身分斷言 {#identity-assertion}
 
-一般的 OAuth provider（**[OAuth 用戶端](oauth-clients.md)**）一開始會先問 MCP 伺服器一個問題：「你信任哪一個授權伺服器？」答案指向哪裡它就跟到哪裡，接著要嘛有人登入，要嘛用預先共享的密鑰代替。
+一般的 OAuth provider（**[OAuth](oauth.md)**）一開始會先問 MCP 伺服器一個問題：「你信任哪一個授權伺服器？」答案指向哪裡它就跟到哪裡，接著要嘛有人登入，要嘛用預先共享的密鑰代替。
 
 企業兩者都不想交給每台伺服器各自決定。它早就有一個身分提供者（Okta、Microsoft Entra ID，或你自己的）；使用者今天早上就已經登入過了；而且安全團隊希望只在這一個地方決定誰能存取什麼。[SEP-990](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/990)，也就是 **Enterprise-Managed Authorization** 擴充功能，把決定權移到那裡。IdP 會簽署一個短效的 JWT，**Identity Assertion JWT Authorization Grant**，簡稱 **ID-JAG**：宣告**這位使用者**透過**這個用戶端**可以存取**這台 MCP 伺服器**。用戶端拿它換一個普通的存取權杖。沒有瀏覽器、沒有同意畫面、沒有動態註冊。
 
@@ -24,7 +24,10 @@ translation:
 
 ## 用戶端 {#the-client}
 
-**`IdentityAssertionOAuthProvider`** 位於 `mcp.client.auth.extensions.identity_assertion`。和 **[OAuth 用戶端](oauth-clients.md)** 裡的每個 provider 一樣，它是一個 `httpx2.Auth`：建立一個，放到 `auth=`，再把 `httpx2.AsyncClient` 交給傳輸。
+!!! warning "已棄用"
+    `IdentityAssertionOAuthProvider` 已棄用，但仍然可以運作。新的程式碼請改用 [`OAuthApp` 搭配 `jwt_bearer` 授權類型](oauth-customising.md#exchanging-a-jwt-for-a-token)。更新現有程式碼的做法請見[遷移指南](oauth-migration.md#identity-assertion)。
+
+**`IdentityAssertionOAuthProvider`** 位於 `mcp.client.auth.extensions.identity_assertion`。和 **[OAuthClientProvider](oauth-clients.md)** 一樣，它是一個 `httpx2.Auth`：建立一個，放到 `auth=`，再把 `httpx2.AsyncClient` 交給傳輸。
 
 ```python title="client.py" hl_lines="49-50 53-61"
 --8<-- "docs_src/identity_assertion/tutorial001.py"
@@ -32,7 +35,7 @@ translation:
 
 從下往上讀。
 
-* `main()` 就是標準 OAuth 用戶端的 `main()`（**[OAuth 用戶端](oauth-clients.md)**），一行都沒改。重點正是這個：一旦 provider 存在，下游沒有任何東西知道權杖是哪一種授權類型產生的。
+* `main()` 就是標準 OAuth 用戶端的 `main()`（**[OAuthClientProvider](oauth-clients.md)**），一行都沒改。重點正是這個：一旦 provider 存在，下游沒有任何東西知道權杖是哪一種授權類型產生的。
 * 這個 provider 接收其他 provider 無法自行探索到的東西：有人事先向授權伺服器**預先註冊**好的 `client_id` 和 `client_secret`、該授權伺服器的 `issuer`，以及 `assertion_provider`，一個依需求回傳全新 ID-JAG 的非同步回呼。
 * `storage` 是同一個 `TokenStorage` 協定。只會呼叫那兩個權杖方法；這裡沒有動態註冊，所以沒有 `client_info` 需要記住。
 
@@ -70,13 +73,13 @@ translation:
 2. **斷言。** await 你的 `assertion_provider`。
 3. **交換。** 把 `jwt-bearer` 授權 POST 到權杖端點，儲存 `OAuthToken`，然後帶著 `Authorization: Bearer ...` 重送你原本的請求。
 
-`WWW-Authenticate` 指名 `insufficient_scope` 的 `403`，會用你的 `scope` 和被質疑的 scope 的聯集，再跑一次步驟 2 和 3。（`scope` 永遠只是請求；這一頁的授權伺服器只核發 ID-JAG 上寫的，其他一概不給。）整個過程裡沒有任何更新權杖：存取權杖過期時，下一個 `401` 會簽發一個全新的 ID-JAG 再交換一次，而**那**正是 IdP 握在手上的控制桿。失敗和 **[OAuth 用戶端](oauth-clients.md)** 其他部分一樣是那兩個例外：探索和驗證用 `OAuthFlowError`，權杖端點拒絕時則是它的子類別 `OAuthTokenError`。
+`WWW-Authenticate` 指名 `insufficient_scope` 的 `403`，會用你的 `scope` 和該回應所要求 scope 的聯集，再執行一次步驟 2 和 3。（`scope` 永遠只是請求；這一頁的授權伺服器只核發 ID-JAG 上寫的，其他一概不給。）整個過程裡沒有任何更新權杖：存取權杖過期時，下一個 `401` 會簽發一個全新的 ID-JAG 再交換一次，而**那**正是 IdP 握在手上的控制桿。失敗時引發的兩種例外和 **[OAuthClientProvider](oauth-clients.md)** 相同：探索和驗證用 `OAuthFlowError`，權杖端點拒絕時則是它的子類別 `OAuthTokenError`。
 
 ## 授權伺服器 {#the-authorization-server}
 
 大多數時候你到這裡就停了。MCP 授權伺服器是別人的產品，接受 ID-JAG 是它要開啟的設定，而 SDK 在 [SEP-990](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/990) 裡負責的那一半，就是上面的用戶端。
 
-SDK 也可以自己**當**授權伺服器：`create_auth_routes` 以任何 Starlette 應用程式都能掛載的清單形式回傳授權伺服器的路由，儲存庫裡的 `examples/servers/simple-auth/` 就是這樣跑起一個的。SEP-990 在這個介面上加了一個旗標和一個方法：
+SDK 也可以自己**當**授權伺服器：`create_auth_routes` 以任何 Starlette 應用程式都能掛載的清單形式回傳授權伺服器的路由，儲存庫裡的 `examples/servers/simple-auth/` 就是這樣執行授權伺服器的。SEP-990 在這個介面上加了一個旗標和一個方法：
 
 ```python title="auth_server.py" hl_lines="48-50 105-107"
 --8<-- "docs_src/identity_assertion/tutorial002.py"
@@ -84,7 +87,7 @@ SDK 也可以自己**當**授權伺服器：`create_auth_routes` 以任何 Starl
 
 * `identity_assertion_enabled=True` 管控一切。關閉時（這是預設），即使你實作了 hook，`/token` 也會以 `unsupported_grant_type` 回應這種授權類型，中繼資料也不會提到它。開啟時，中繼資料會多出 `jwt-bearer` 授權類型，並在 `authorization_grant_profiles_supported` 裡列出 `urn:ietf:params:oauth:grant-profile:id-jag`，也就是擴充功能用來宣傳支援的欄位。（這個 SDK 的用戶端從不讀它：它只為一個 issuer 佈建，直接開口問就是了。）
 * **`exchange_identity_assertion`** 就是那個 hook。在它執行之前，SDK 已經驗證了用戶端、拒絕了公開用戶端，也拒絕了註冊資料裡沒列出這種授權類型的用戶端。你會拿到一個 `IdentityAssertionParams`（原始的 `assertion`、請求的 `scopes` 和 `resource`），回傳一個普通的 `OAuthToken`。
-* 拒絕公開用戶端是 SDK 的政策，不是規格的要求。內建的伺服器只用共享密鑰驗證用戶端：它不支援 `private_key_jwt`，也還不會解析 Client ID Metadata Document（[#1801](https://github.com/modelcontextprotocol/python-sdk/issues/1801)），所以以這種文件識別的用戶端在這裡無法使用這種授權類型。想採用不同政策的部署，可以把 `create_auth_routes` 回傳的 `/token` 路由換成自己的。
+* 拒絕公開用戶端是 SDK 的政策，不是規格的要求。內建的伺服器只用共享密鑰驗證用戶端：它不支援 `private_key_jwt`，也不會解析 Client ID Metadata Document（[#1801](https://github.com/modelcontextprotocol/python-sdk/issues/1801)），所以以這種文件識別的用戶端在這裡無法使用這種授權類型。想採用不同政策的部署，可以把 `create_auth_routes` 回傳的 `/token` 路由換成自己的。
 * 動態用戶端註冊無條件拒絕這種授權類型，所以這裡的 `get_client` 提供的是手動佈建的用戶端。ID-JAG 用戶端沒辦法靠自己註冊而存在。
 * 這個類別有一半是拒絕。`OAuthAuthorizationServerProvider` 是**整個**授權伺服器，所以它也要求授權碼流程；同時讓使用者登入的伺服器會真的實作那些，而這一台只有一扇門。
 

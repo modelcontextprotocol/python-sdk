@@ -1,8 +1,7 @@
 """Discover an extension's capability entry, call its tool, then send its vendor method."""
 
-from typing import Literal
-
 import mcp.types as types
+from mcp import Method
 from mcp.client import Client, advertise
 from mcp.types import TextContent
 from stories._harness import Target, run_client
@@ -15,13 +14,11 @@ class SearchParams(types.RequestParams):
     limit: int = 3
 
 
-class SearchRequest(types.Request[SearchParams, Literal["com.example/search"]]):
-    method: Literal["com.example/search"] = "com.example/search"
-    params: SearchParams
-
-
 class SearchResult(types.Result):
     items: list[str]
+
+
+SEARCH = Method("com.example/search", SearchParams, SearchResult)
 
 
 async def main(target: Target, *, mode: str = "auto") -> None:
@@ -42,9 +39,7 @@ async def main(target: Target, *, mode: str = "auto") -> None:
         assert isinstance(result.content[0], TextContent)
         assert result.content[0].text == "mcp-suggestion", result.content[0].text
 
-        # Vendor methods drop one layer to `client.session` (see custom_methods/).
-        request = SearchRequest(params=SearchParams(query="mcp", limit=3))
-        found = await client.session.send_request(request, SearchResult)
+        found = await client.request(SEARCH, SearchParams(query="mcp", limit=3))
         assert found.items == ["mcp-0", "mcp-1", "mcp-2"], found
 
 

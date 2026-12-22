@@ -14,13 +14,26 @@ import httpx2
 import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
-from mcp_types import INVALID_REQUEST, CallToolResult, ErrorData, ListToolsResult, TextContent, Tool
+from mcp_types import (
+    CONNECTION_CLOSED,
+    INTERNAL_ERROR,
+    INVALID_REQUEST,
+    METHOD_NOT_FOUND,
+    CallToolResult,
+    ErrorData,
+    ListToolsResult,
+    TextContent,
+    Tool,
+)
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from mcp import MCPError
+from mcp import ConnectionClosedError, MCPError, SessionNotFoundError
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server import Server, ServerRequestContext
+from mcp.server import MCPServer, Server, ServerRequestContext
+from mcp.shared.message import ClientMessageMetadata
 from tests.interaction._connect import BASE_URL, NO_DNS_REBINDING_PROTECTION, client_via_http, mounted_app
 from tests.interaction._requirements import requirement
 from tests.interaction.transports._bridge import StreamingASGITransport
@@ -161,12 +174,7 @@ async def test_concurrent_tool_calls_each_open_a_post_stream_and_receive_their_o
 @requirement("client-transport:http:sse-405-tolerated")
 @requirement("client-transport:http:terminate-405-ok")
 async def test_client_tolerates_405_on_get_and_delete() -> None:
-    """A 405 on the standalone GET stream or the closing DELETE does not fail the connection.
-
-    The GET-stream task swallows the failure and schedules a reconnect that the closing cancel
-    interrupts before it ever sleeps the full default delay; the DELETE 405 is logged and ignored.
-    Neither surfaces to the caller.
-    """
+    """A 405 on the standalone GET stream or the closing DELETE does not fail the connection."""
     server = _tooled_server()
     real_app = server.streamable_http_app(transport_security=NO_DNS_REBINDING_PROTECTION)
 
@@ -243,10 +251,425 @@ async def test_a_404_mid_session_surfaces_as_a_session_terminated_error() -> Non
         transport = streamable_http_client(f"{BASE_URL}/mcp", http_client=http_client)
         with anyio.fail_after(5):  # pragma: no branch
             async with Client(transport, mode="legacy") as client:  # pragma: no branch
-                with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                with pytest.raises(SessionNotFoundError) as exc_info:  # pragma: no branch
                     await client.list_tools()
 
     assert exc_info.value.error == snapshot(ErrorData(code=INVALID_REQUEST, message="Session terminated"))
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_a_session_the_server_has_ended_raises_session_not_found_and_a_new_client_recovers() -> None:
+    """SDK-defined: the 404 raises `SessionNotFoundError`, carrying the error from the response body."""
+    requests: list[httpx2.Request] = []
+
+    async def record(request: httpx2.Request) -> None:
+        requests.append(request)
+
+    with anyio.fail_after(5):
+        async with mounted_app(_tooled_server(), on_request=record) as (http, _):
+            async with client_via_http(http) as client:
+                before = await client.list_tools()
+                await http.delete("/mcp", headers={"mcp-session-id": requests[-1].headers["mcp-session-id"]})
+                with pytest.raises(SessionNotFoundError) as exc_info:
+                    await client.list_tools()
+
+            async with client_via_http(http) as client:  # pragma: no branch
+                after = await client.list_tools()
+
+    assert exc_info.value.error == snapshot(ErrorData(code=INVALID_REQUEST, message="Session not found"))
+    assert after == before
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_a_404_for_a_request_without_a_session_id_is_a_plain_mcp_error() -> None:
+    """SDK-defined: a stateless server issues no session ID, so there is no session to have lost."""
+
+    async def misroute(request: httpx2.Request) -> None:
+        if b"tools/list" in request.content:
+            request.url = request.url.copy_with(path="/missing")
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), stateless_http=True, on_request=misroute) as (http, _),
+            client_via_http(http) as client,
+        ):
+            with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                await client.list_tools()
+
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.error == snapshot(ErrorData(code=METHOD_NOT_FOUND, message="Not Found"))
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_a_404_at_2026_is_a_plain_mcp_error_even_with_a_session_id_header() -> None:
+    """SDK-defined: 2026-07-28 has no sessions, so the server ignores the header and its 404 means an unknown method."""
+    statuses: list[int] = []
+
+    async def record(response: httpx2.Response) -> None:
+        statuses.append(response.status_code)
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), headers={"mcp-session-id": "forwarded"}, on_response=record) as (http, _),
+            Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http), mode="2026-07-28") as client,
+        ):
+            with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                await client.list_prompts()
+
+    assert statuses == [404]
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.code == METHOD_NOT_FOUND
+
+
+@requirement("client-transport:http:404-surfaces")
+async def test_another_http_error_within_a_session_is_a_plain_mcp_error() -> None:
+    """SDK-defined: only a 404 means the session is gone, though the server's 406 carries the same error code."""
+
+    async def spoil_accept_header(request: httpx2.Request) -> None:
+        if b"tools/list" in request.content:
+            request.headers["accept"] = "text/html"
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), on_request=spoil_accept_header) as (http, _),
+            client_via_http(http) as client,
+        ):
+            with pytest.raises(MCPError) as exc_info:  # pragma: no branch
+                await client.list_tools()
+
+    assert type(exc_info.value) is MCPError
+    assert exc_info.value.code == INVALID_REQUEST
+
+
+@requirement("protocol:error:connection-closed")
+async def test_a_response_stream_that_ends_before_the_response_raises_connection_closed() -> None:
+    """SDK-defined: ending the session mid-call closes the call's SSE stream with no response on it."""
+    started = anyio.Event()
+    requests: list[httpx2.Request] = []
+
+    async def record(request: httpx2.Request) -> None:
+        requests.append(request)
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "block"
+        started.set()
+        await anyio.Event().wait()
+        raise NotImplementedError
+
+    async def end_session(http: httpx2.AsyncClient) -> None:
+        await started.wait()
+        await http.delete("/mcp", headers={"mcp-session-id": requests[-1].headers["mcp-session-id"]})
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(Server("blocker", on_call_tool=call_tool), on_request=record) as (http, _),
+            client_via_http(http) as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(end_session, http)
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("block", {})
+            assert exc_info.value.error == snapshot(
+                ErrorData(code=CONNECTION_CLOSED, message="SSE stream ended without a response")
+            )
+
+
+@requirement("protocol:error:connection-closed")
+async def test_a_response_stream_that_cannot_be_resumed_raises_connection_closed() -> None:
+    """SDK-defined: the server had accepted the call, so 404s while resuming it are not `SessionNotFoundError`."""
+    resumable = anyio.Event()
+
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> CallToolResult:
+        assert params.name == "block"
+        assert ctx.close_sse_stream is not None
+        # Once the client has seen an event, it has an ID to resume from.
+        await ctx.session.report_progress(1)
+        await resumable.wait()
+        await ctx.close_sse_stream()
+        await anyio.Event().wait()
+        raise NotImplementedError
+
+    server = Server("blocker", on_call_tool=call_tool)
+
+    async def on_progress(progress: float, total: float | None, message: str | None) -> None:
+        resumable.set()
+
+    async def lose_session(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            request.headers["mcp-session-id"] = "unknown"
+
+    app = mounted_app(server, event_store=SequencedEventStore(), retry_interval=0, on_request=lose_session)
+    with anyio.fail_after(5):
+        async with app as (http, _), client_via_http(http) as client:
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("block", {}, progress_callback=on_progress)
+            assert exc_info.value.error == snapshot(
+                ErrorData(code=CONNECTION_CLOSED, message="SSE stream ended and reconnection attempts were exhausted")
+            )
+
+
+def _keep_open_client(http: httpx2.AsyncClient, mode: str) -> Client:
+    return Client(
+        streamable_http_client(f"{BASE_URL}/mcp", http_client=http, keep_open_on_network_error=True), mode=mode
+    )
+
+
+@requirement("client-transport:http:network-error")
+async def test_by_default_a_network_error_comes_out_of_the_client_block() -> None:
+    """SDK-defined: the documented `except* httpx2.TransportError` around the block depends on this."""
+
+    async def drop(request: httpx2.Request) -> None:
+        if b"tools/list" in request.content:
+            raise httpx2.ReadError("reset")
+
+    with anyio.fail_after(5):
+        async with mounted_app(_tooled_server(), on_request=drop) as (http, _):
+            transport = streamable_http_client(f"{BASE_URL}/mcp", http_client=http)
+            with pytest.RaisesGroup(httpx2.ReadError, flatten_subgroups=True):  # pragma: no branch
+                async with Client(transport) as client:  # pragma: no branch
+                    await client.list_tools()
+
+
+@requirement("client-transport:http:network-error")
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_keep_open_on_network_error_fails_one_call_and_leaves_the_others_running(mode: str) -> None:
+    """SDK-defined: that call raises from the `httpx2` error with no retry, and another call in flight completes."""
+    dropped: list[httpx2.Request] = []
+    started = anyio.Event()
+    release = anyio.Event()
+    reset = httpx2.ReadError("reset")
+    server = MCPServer("flaky")
+
+    @server.tool()
+    async def slow() -> str:
+        started.set()
+        await release.wait()
+        return "done"
+
+    async def drop(request: httpx2.Request) -> None:
+        if b"prompts/list" in request.content:
+            dropped.append(request)
+            raise reset
+
+    async def lose_a_call(client: Client) -> None:
+        await started.wait()
+        with pytest.raises(ConnectionClosedError) as exc_info:
+            await client.list_prompts()
+        assert exc_info.value.error == snapshot(
+            ErrorData(code=CONNECTION_CLOSED, message="HTTP request failed: ReadError")
+        )
+        assert exc_info.value.__cause__ is reset
+        assert len(dropped) == 1
+        release.set()
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(server, on_request=drop) as (http, _),
+            _keep_open_client(http, mode) as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(lose_a_call, client)
+            result = await client.call_tool("slow", {})
+            assert result.structured_content == {"result": "done"}
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_response_body_that_cannot_be_decoded_leaves_the_client_open() -> None:
+    """SDK-defined: `DecodingError` counts as a network error, though it is not a `TransportError`."""
+
+    async def mislabel(response: httpx2.Response) -> None:
+        if b"tools/call" in response.request.content:
+            response.headers["content-encoding"] = "gzip"
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), json_response=True, on_response=mislabel) as (http, _),
+            _keep_open_client(http, "auto") as client,
+        ):
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.call_tool("echo", {"text": "hi"})
+            assert isinstance(exc_info.value.__cause__, httpx2.DecodingError)
+            assert [tool.name for tool in (await client.list_tools()).tools] == ["echo"]
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_network_error_while_resuming_a_request_leaves_the_client_open() -> None:
+    """SDK-defined: a resumed request is a GET, and fails like a POST. Only the session takes a resumption token."""
+    reset = httpx2.ReadError("reset")
+
+    async def drop(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            raise reset
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), on_request=drop) as (http, _),
+            _keep_open_client(http, "legacy") as client,
+        ):
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.session.send_request(
+                    types.ListToolsRequest(), ListToolsResult, metadata=ClientMessageMetadata(resumption_token="1")
+                )
+            assert exc_info.value.__cause__ is reset
+            assert [tool.name for tool in (await client.list_tools()).tools] == ["echo"]
+
+
+@requirement("client-transport:http:network-error")
+async def test_network_errors_that_no_caller_is_waiting_for_leave_the_client_open() -> None:
+    """SDK-defined: the caller gives up, then its cancellation notification and its POST both fail."""
+    caller = anyio.CancelScope()
+    notification_failed = anyio.Event()
+    post_failed = anyio.Event()
+
+    async def black_hole(request: httpx2.Request) -> None:
+        if b"tools/call" in request.content:
+            caller.cancel()
+            await notification_failed.wait()
+            post_failed.set()
+            raise httpx2.ConnectTimeout("timed out")
+        if b"notifications/cancelled" in request.content:
+            notification_failed.set()
+            raise httpx2.ConnectTimeout("timed out")
+
+    async def abandoned_call(client: Client) -> None:
+        with caller:
+            await client.call_tool("echo", {"text": "hi"})
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(_tooled_server(), on_request=black_hole) as (http, _),
+            _keep_open_client(http, "legacy") as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(abandoned_call, client)
+            await post_failed.wait()
+            assert [tool.name for tool in (await client.list_tools()).tools] == ["echo"]
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_network_error_on_the_discover_probe_does_not_fall_back_to_initialize() -> None:
+    """SDK-defined: connecting fails, where falling back would downgrade a 2026 server over one lost request."""
+    methods: list[str] = []
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        methods.append(json.loads(request.content)["method"])
+        raise httpx2.ConnectError("refused")
+
+    with anyio.fail_after(5):
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(refuse)) as http:
+            with pytest.RaisesGroup(ConnectionClosedError, flatten_subgroups=True):  # pragma: no branch
+                async with _keep_open_client(http, "auto"):
+                    raise NotImplementedError
+
+    assert methods == ["server/discover"]
+
+
+class _CutStream(httpx2.AsyncByteStream):
+    """A response's body, with `error` raised in place of its last chunk."""
+
+    def __init__(self, response: httpx2.Response, error: Exception) -> None:
+        assert isinstance(response.stream, httpx2.AsyncByteStream)
+        self._body = response.stream
+        self._error = error
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        chunks = [chunk async for chunk in self._body]
+        yield b"".join(chunks[:-1])
+        raise self._error
+
+    async def aclose(self) -> None:
+        await self._body.aclose()
+
+
+@requirement("client-transport:http:network-error")
+@pytest.mark.parametrize("resumption", ["unsupported", "rejected", "unreachable"])
+async def test_a_call_whose_response_stream_is_lost_raises_from_the_last_network_error(resumption: str) -> None:
+    """SDK-defined: the cause is the error that broke the stream, or a later one hit while resuming it."""
+    reset = httpx2.ReadError("reset")
+    refused = httpx2.ConnectError("refused")
+
+    async def cut(response: httpx2.Response) -> None:
+        if b"tools/list" in response.request.content:
+            response.stream = _CutStream(response, reset)
+
+    async def fail_resume(request: httpx2.Request) -> None:
+        if "last-event-id" in request.headers:
+            if resumption == "unreachable":
+                raise refused
+            request.headers["mcp-session-id"] = "unknown"
+
+    store = None if resumption == "unsupported" else SequencedEventStore()
+    app = mounted_app(_tooled_server(), event_store=store, retry_interval=0, on_request=fail_resume, on_response=cut)
+    with anyio.fail_after(5):
+        async with app as (http, _), _keep_open_client(http, "legacy") as client:
+            with pytest.raises(ConnectionClosedError) as exc_info:
+                await client.list_tools()
+            assert exc_info.value.__cause__ is (refused if resumption == "unreachable" else reset)
+
+
+@requirement("client-transport:http:network-error")
+async def test_a_lost_discover_stream_fails_the_connect_only_with_keep_open_on_network_error() -> None:
+    """SDK-defined: the setting treats it like any lost probe, and the default falls back to `initialize`."""
+
+    async def cut(response: httpx2.Response) -> None:
+        if b"server/discover" in response.request.content:
+            # This SDK answers the probe with JSON, but a server may stream it.
+            response.headers["content-type"] = "text/event-stream"
+            response.stream = _CutStream(response, httpx2.ReadError("reset"))
+
+    with anyio.fail_after(5):
+        async with mounted_app(_tooled_server(), on_response=cut) as (http, _):
+            async with Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http)) as client:
+                assert client.protocol_version == "2025-11-25"
+            with pytest.RaisesGroup(ConnectionClosedError, flatten_subgroups=True):  # pragma: no branch
+                async with _keep_open_client(http, "auto"):
+                    raise NotImplementedError
+
+
+@requirement("client-transport:http:null-id-error")
+async def test_a_null_id_error_in_a_200_json_response_fails_only_the_call_it_answers() -> None:
+    """SDK-defined: the call whose POST got the error raises it, and another call in flight completes.
+
+    An SDK server never sends this response, so a gateway in front of the server does.
+    """
+    started = anyio.Event()
+    release = anyio.Event()
+    server = MCPServer("upstream")
+
+    @server.tool()
+    async def slow() -> str:
+        started.set()
+        await release.wait()
+        return "done"
+
+    app = server.streamable_http_app(transport_security=NO_DNS_REBINDING_PROTECTION)
+    error = ErrorData(code=INTERNAL_ERROR, message="upstream failed", data={"trace": "abc"})
+    rejection = JSONResponse({"jsonrpc": "2.0", "id": None, "error": error.model_dump()}, status_code=200)
+
+    async def gateway(scope: Scope, receive: Receive, send: Send) -> None:
+        respond = rejection if Headers(scope=scope).get("mcp-name") == "rejected" else app
+        await respond(scope, receive, send)
+
+    results: list[CallToolResult] = []
+
+    async def call_slow(client: Client) -> None:
+        results.append(await client.call_tool("slow"))
+
+    with anyio.fail_after(5):
+        async with (
+            server.session_manager.run(),
+            httpx2.AsyncClient(transport=StreamingASGITransport(gateway)) as http,
+            Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http)) as client,
+            anyio.create_task_group() as tg,
+        ):
+            tg.start_soon(call_slow, client)
+            await started.wait()
+            with pytest.raises(MCPError) as exc_info:
+                await client.call_tool("rejected")
+            assert exc_info.value.error == error
+            release.set()
+
+    assert [result.content for result in results] == [[TextContent(text="done")]]
 
 
 def _blocking_server(started: anyio.Event, cancelled: anyio.Event) -> Server:

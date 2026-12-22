@@ -1,13 +1,15 @@
+import functools
+import inspect
 from collections.abc import Callable
 from typing import Annotated
 
 import mcp_types as types
 import pytest
 from inline_snapshot import snapshot
-from pydantic import Field
+from pydantic import Field, validate_call
 
 from mcp import Client
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import InvalidSignature
 from mcp.server.mcpserver.tools.base import Tool
 from mcp.shared.exceptions import MCPError
@@ -61,6 +63,127 @@ async def test_non_mcperror_exception_raised_from_a_tool_is_wrapped_as_an_is_err
 
     assert isinstance(result, types.CallToolResult)
     assert result.is_error is True
+
+
+def echo_sender(from_: Annotated[str, Field(alias="from")]) -> str:
+    return from_
+
+
+async def echo_sender_async(*, from_: str = Field(alias="from")) -> str:
+    return from_
+
+
+class EchoSender:
+    __name__ = "echo_sender"
+
+    def __call__(self, from_: Annotated[str, Field(alias="from")]) -> str:
+        return from_
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "fn",
+    [
+        pytest.param(echo_sender, id="function"),
+        pytest.param(echo_sender_async, id="async-keyword-only"),
+        pytest.param(EchoSender(), id="callable-object"),
+        pytest.param(EchoSender().__call__, id="bound-method"),
+        pytest.param(functools.update_wrapper(functools.partial(echo_sender), echo_sender), id="partial"),
+        pytest.param(validate_call(echo_sender), id="validate-call"),
+    ],
+)
+async def test_argument_sent_under_its_alias_reaches_the_parameter(fn: Callable[..., object]):
+    """SDK-defined: the schema publishes a parameter's alias, so a call that uses the alias runs the tool."""
+    mcp = MCPServer(name="srv")
+    mcp.add_tool(fn, name="echo")
+    sender = "alice"
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("echo", {"from": sender})
+
+    assert result.content == [types.TextContent(text=sender)]
+
+
+@pytest.mark.anyio
+async def test_each_argument_reaches_its_own_parameter_when_aliases_overlap_other_names():
+    """SDK-defined: an alias may be another parameter's name, rename a name pydantic reserves, or be left unsent."""
+    mcp = MCPServer(name="srv")
+
+    @mcp.tool()
+    def route(
+        origin: Annotated[str, Field(alias="source")],
+        source: Annotated[str, Field(alias="via")],
+        target: str,
+        schema: str = Field(alias="schemaName"),
+        max_hops: Annotated[int, Field(alias="maxHops")] = 3,
+    ) -> str:
+        return f"{origin=} {source=} {target=} {schema=} {max_hops=}"
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("route", {"source": "a", "via": "b", "target": "c", "schemaName": "d"})
+
+    assert result.content == snapshot(
+        [types.TextContent(text="origin='a' source='b' target='c' schema='d' max_hops=3")]
+    )
+
+
+@pytest.mark.anyio
+async def test_resolver_takes_an_aliased_argument_by_its_alias():
+    """SDK-defined: resolvers match arguments by their published name, while the tool gets its own parameter name."""
+    mcp = MCPServer(name="srv")
+
+    def shout(sender: str) -> str:
+        return sender.upper()
+
+    @mcp.tool()
+    def greet(name: Annotated[str, Field(alias="sender")], loud: Annotated[str, Resolve(shout)]) -> str:
+        return f"{name} {loud}"
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("greet", {"sender": "alice"})
+
+    assert result.content == snapshot([types.TextContent(text="alice ALICE")])
+
+
+@pytest.mark.anyio
+async def test_generated_tool_that_takes_kwargs_receives_the_alias():
+    """SDK-defined: a `**kwargs` function described by `__signature__` gets arguments under their published names."""
+
+    def forward(**kwargs: str) -> str:
+        return repr(kwargs)
+
+    setattr(forward, "__signature__", inspect.signature(echo_sender))
+    mcp = MCPServer(name="srv")
+    mcp.add_tool(forward)
+    arguments = {"from": "alice"}
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("forward", arguments)
+
+    assert result.content == [types.TextContent(text=repr(arguments))]
+
+
+@pytest.mark.anyio
+async def test_validation_alias_reaches_the_parameter_through_a_forwarding_decorator():
+    """SDK-defined: `validation_alias` is the documented way to rename an argument of a decorated tool."""
+
+    def echo(from_: Annotated[str, Field(validation_alias="from")]) -> str:
+        return from_
+
+    @functools.wraps(echo)
+    def wrapper(**kwargs: str) -> str:
+        return echo(**kwargs)
+
+    mcp = MCPServer(name="srv")
+    mcp.add_tool(wrapper)
+    sender = "alice"
+
+    async with Client(mcp) as client:
+        (tool,) = (await client.list_tools()).tools
+        result = await client.call_tool("echo", {"from": sender})
+
+    assert tool.input_schema["properties"] == snapshot({"from": {"type": "string"}})
+    assert result.content == [types.TextContent(text=sender)]
 
 
 def array_header(tags: Annotated[list[str], Field(json_schema_extra={"x-mcp-header": "Tags"})]) -> str:

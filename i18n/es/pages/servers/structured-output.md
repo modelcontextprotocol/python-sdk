@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [a838d57f003aed44, 857d03886a0137ed, 42d9efcb9f542867, 2290ff08435b5573, 91be9b73602abcf1, 6cdbad079f7b47f0, d4b607372fb28b51, 7608fc5ebc31d6ea, c7eff2a5698225fa, c851964bb3301907, 8f296f1f09e4c400, d715db6f8dccc9cc, a0c344a48450dbe4]
+  sections: [a838d57f003aed44, 4cbb50dd093bab6d, 42d9efcb9f542867, 7dea0ab08c0bf6ec, 91be9b73602abcf1, 6cdbad079f7b47f0, 5655ce552c12f75d, a2acf69ee0a51f7b, 1e3200649d4d888b, 35e0c9af6f89c40f, c851964bb3301907, 67affcf4d4f33626, d715db6f8dccc9cc, bbe63f3b131c72ae]
   tool: 1
 ---
 # Salida estructurada {#structured-output}
@@ -24,10 +24,9 @@ Gracias a ella, la herramienta que el SDK envía durante `tools/list` lleva un `
 ```json
 {
   "properties": {
-    "result": {"title": "Result", "type": "integer"}
+    "result": {"type": "integer"}
   },
   "required": ["result"],
-  "title": "get_temperatureOutput",
   "type": "object"
 }
 ```
@@ -40,6 +39,8 @@ result.structured_content  # {"result": 17}
 ```
 
 Todos los escalares reciben el mismo envoltorio: `str`, `int`, `float`, `bool`, `bytes`, `None`.
+
+Un valor `bytes` se envía como texto, no como base64, así que debe ser UTF-8 válido o la llamada falla. Para datos binarios, devuelve en su lugar un `Image`, `Audio` o `EmbeddedResource` (consulta **[Imágenes, audio e iconos](media.md)**).
 
 ## Dos canales {#two-channels}
 
@@ -64,9 +65,9 @@ Ahora `WeatherData` **es** el esquema. Sin envoltorio, sin clave `result`:
 ```json
 {
   "properties": {
-    "temperature": {"description": "Degrees Celsius.", "title": "Temperature", "type": "number"},
-    "humidity": {"description": "Relative humidity, 0 to 1.", "title": "Humidity", "type": "number"},
-    "conditions": {"title": "Conditions", "type": "string"}
+    "temperature": {"description": "Degrees Celsius.", "type": "number"},
+    "humidity": {"description": "Relative humidity, 0 to 1.", "type": "number"},
+    "conditions": {"type": "string"}
   },
   "required": ["temperature", "humidity", "conditions"],
   "title": "WeatherData",
@@ -94,7 +95,7 @@ Fíjate en que el `Field(description=...)` de `temperature` y `humidity` acabó 
 
 !!! info
     Si has usado el `response_model` de FastAPI, esto ya lo conoces: un modelo de Pydantic como respuesta
-    declarada, serializado y documentado por ti. La única diferencia es que aquí la anotación de retorno
+    declarada, serializado y documentado sin que hagas nada. La única diferencia es que aquí la anotación de retorno
     es toda la declaración.
 
 ## Un `TypedDict` {#a-typeddict}
@@ -130,9 +131,9 @@ Un `list[...]` tampoco es un objeto JSON, así que recibe el envoltorio `{"resul
   "$defs": {
     "WeatherData": {
       "properties": {
-        "temperature": {"title": "Temperature", "type": "number"},
-        "humidity": {"title": "Humidity", "type": "number"},
-        "conditions": {"title": "Conditions", "type": "string"}
+        "temperature": {"type": "number"},
+        "humidity": {"type": "number"},
+        "conditions": {"type": "string"}
       },
       "required": ["temperature", "humidity", "conditions"],
       "title": "WeatherData",
@@ -140,21 +141,20 @@ Un `list[...]` tampoco es un objeto JSON, así que recibe el envoltorio `{"resul
     }
   },
   "properties": {
-    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "title": "Result", "type": "array"}
+    "result": {"items": {"$ref": "#/$defs/WeatherData"}, "type": "array"}
   },
   "required": ["result"],
-  "title": "get_forecastOutput",
   "type": "object"
 }
 ```
 
-Pide un pronóstico de dos días y `structured_content` es `{"result": [{...}, {...}]}`. `content` se convierte en **dos** bloques `TextContent`, uno por elemento: una lista se aplana para el modelo en lugar de volcarse como una sola cadena.
+Pide un pronóstico de dos días y `structured_content` es `{"result": [{...}, {...}]}`. `content` se convierte en **dos** bloques `TextContent`, uno por elemento: una lista se aplana para el modelo en lugar de volcarse como una sola cadena. Una lista vacía se convierte en un único bloque `[]`, así que el modelo recibe una respuesta de todos modos.
 
-`tuple[...]`, las uniones y `Optional[...]` se envuelven de la misma manera.
+`tuple[...]`, `set[...]`, `frozenset[...]`, las uniones y `Optional[...]` se envuelven de la misma manera. Un `list`, `tuple`, `set` o `frozenset` sin parametrizar no tiene salida estructurada, a menos que pases `structured_output=True`. En el caso de un `list` o `tuple`, lee antes **[Bloques de contenido y medios](#content-blocks-and-media)**.
 
 ## Diccionarios {#dictionaries}
 
-`dict[str, ...]` es el único genérico que ya *es* un objeto JSON, así que no se envuelve:
+`dict[str, ...]` (o `typing.Dict[str, ...]`) es el único genérico que ya *es* un objeto JSON, así que no se envuelve:
 
 ```python title="server.py" hl_lines="9"
 --8<-- "docs_src/structured_output/tutorial006.py"
@@ -163,7 +163,6 @@ Pide un pronóstico de dos días y `structured_content` es `{"result": [{...}, {
 ```json
 {
   "additionalProperties": {"type": "number"},
-  "title": "get_temperaturesDictOutput",
   "type": "object"
 }
 ```
@@ -172,9 +171,15 @@ Pide un pronóstico de dos días y `structured_content` es `{"result": [{...}, {
 result.structured_content  # {"London": 16.2, "Reykjavik": 4.4}
 ```
 
-Las claves deben ser `str`. Un `dict[int, float]` no puede ser un objeto JSON, así que recurre al envoltorio `{"result": ...}`.
+Las claves deben ser `str`. Un `dict[int, float]` no puede ser un objeto JSON, así que recurre al envoltorio `{"result": ...}`. Un `dict` sin parametrizar no dice nada de sus claves ni de sus valores, por eso no tiene salida estructurada. Para obtener un esquema, escribe `dict[str, Any]` o pasa `structured_output=True`, que trata `dict` como `dict[str, Any]`.
 
-Los resultados de tipo diccionario usan el `TypeAdapter` de Pydantic para la validación y la serialización. Si inspeccionas el `FuncMetadata.output_model` de una herramienta, contiene la anotación de tipo del diccionario con el título de su esquema.
+Los resultados de tipo diccionario usan el `TypeAdapter` de Pydantic para la validación y la serialización. Si inspeccionas el `FuncMetadata.output_model` de una herramienta, contiene la propia anotación de tipo del diccionario.
+
+## Un `RootModel` {#a-rootmodel}
+
+Un `RootModel` de Pydantic es un modelo, así que no se envuelve, ni siquiera cuando su raíz es una lista, un escalar o una unión. Devuelve un `RootModel[list[str]]` y `structured_content` es la propia lista: `["rain", "wind"]`.
+
+Los **[clientes heredados](../run/legacy-clients.md)** solo aceptan un objeto ahí, así que para ellos el SDK envuelve el esquema y el valor: `{"result": ["rain", "wind"]}`.
 
 ## Validación {#validation}
 
@@ -204,6 +209,24 @@ La anotación promete `WeatherData`. La respuesta del servicio externo dejó de 
 
 Por cierto, devolver un `dict` normal desde una herramienta `-> WeatherData` está bien. Es exactamente lo que produjo `json.loads`. La validación se aplica al valor, no al tipo de Python.
 
+### NaN e infinito {#nan-and-infinity}
+
+JSON no tiene forma de representar `nan` ni `inf`, así que en `structured_content` se envían como `null`.
+
+El servidor no lo detecta, porque ambos son floats válidos en Python. Pero el esquema de un simple `float` no admite `null`, así que un cliente que compruebe el resultado lo rechaza. El `Client` de este SDK lanza un `RuntimeError`.
+
+Si un número puede no estar definido, decláralo como `float | None`:
+
+```python title="server.py" hl_lines="11"
+--8<-- "docs_src/structured_output/tutorial010.py"
+```
+
+Pregunta por Reykjavik y la llamada funciona:
+
+```python
+result.structured_content  # {"result": None}
+```
+
 ## Desactivarlo {#opting-out}
 
 A veces la anotación de retorno es para tu verificador de tipos, no para el protocolo. Pasa `structured_output=False` y la herramienta es solo texto:
@@ -219,6 +242,8 @@ Lo contrario, `structured_output=True`, convierte la detección automática en u
 ## Bloques de contenido y medios {#content-blocks-and-media}
 
 Los bloques de contenido y los medios (`TextContent`, `EmbeddedResource`, `Image`, `Audio` y compañía, ya sea solos, como elementos de un `list`, `tuple` o `Sequence`, o como ramas de una unión) quedan excluidos sin que hagas nada: son para que los lea el modelo, así que la detección automática no deriva ningún esquema de ellos (**[Imágenes, audio e iconos](media.md)** se ocupa de `Image` y `Audio`). `structured_output=True` sigue forzando uno para las clases de bloques de contenido.
+
+Un `list` o `tuple` sin parametrizar también queda excluido, porque sus elementos podrían ser bloques de contenido. Con un esquema de salida, el SDK enviaría cada imagen dos veces: una como bloque para el modelo y otra como base64 en `structured_content`. Escribe el tipo de elemento (`list[str]`, `tuple[int, ...]`) para obtener un esquema, o pasa `structured_output=True` para permitir elementos de cualquier tipo. En ese caso, el SDK tiene que serializar cada elemento como JSON, así que un elemento `Image` o `Audio` hace que la llamada falle. Un `list` o `tuple` sin parametrizar solo queda excluido cuando es toda la anotación: `list | None` se envuelve como cualquier otra unión.
 
 ## Una clase sin anotaciones de tipo {#a-class-without-type-hints}
 
@@ -249,9 +274,9 @@ Hay una forma de acabar sin salida estructurada sin haberlo pedido: devolver una
 ## Resumen {#recap}
 
 * La **anotación del tipo de retorno** es el esquema de salida. Se publica en `tools/list` como `output_schema`.
-* Los escalares, las listas, las tuplas y las uniones se envuelven en `{"result": ...}`. Los modelos, los `TypedDict`, las dataclasses, las clases con anotaciones y `dict[str, ...]` ya son objetos y se quedan como están.
+* Los escalares, `list[...]`, `tuple[...]`, `set[...]` y las uniones se envuelven en `{"result": ...}`. Los modelos, los `TypedDict`, las dataclasses, las clases con anotaciones y `dict[str, ...]` ya son objetos y se quedan como están.
 * Cada resultado lleva `content` (texto, para el modelo) **y** `structured_content` (datos, para la aplicación).
 * Lo que devuelves se valida contra el esquema. Una discrepancia es un error de herramienta, no un resultado corrupto.
-* `structured_output=False` excluye una herramienta. Los bloques de contenido, `Image` y `Audio` quedan excluidos por defecto; una clase sin anotaciones de tipo queda excluida en silencio, así que vigílalo.
+* `structured_output=False` excluye una herramienta. Los bloques de contenido, `Image`, `Audio` y un `dict`, `list`, `tuple`, `set` o `frozenset` sin parametrizar quedan excluidos por defecto; una clase sin anotaciones de tipo queda excluida en silencio, así que vigílalo.
 
 Ahora dominas todo lo que una herramienta puede responder. A continuación, la segunda primitiva: **[Recursos](resources.md)**.

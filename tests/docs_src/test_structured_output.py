@@ -1,6 +1,7 @@
 """`docs/servers/structured-output.md`: every claim the page makes, proved against the real SDK."""
 
 import logging
+import math
 
 import pytest
 from inline_snapshot import snapshot
@@ -16,6 +17,7 @@ from docs_src.structured_output import (
     tutorial007,
     tutorial008,
     tutorial009,
+    tutorial010,
 )
 from mcp import Client
 from mcp.server import MCPServer
@@ -43,6 +45,30 @@ async def test_scalar_return_is_wrapped() -> None:
         assert result.structured_content == {"result": 17}
 
 
+async def test_bytes_are_sent_as_text_and_fail_when_not_utf8() -> None:
+    """SDK-defined: a `bytes` result is decoded as UTF-8, so anything else is a tool error."""
+    mcp = MCPServer("Weather")
+    city = "Reykjavík"
+
+    @mcp.tool()
+    def get_city() -> bytes:
+        return city.encode()
+
+    @mcp.tool()
+    def get_radar() -> bytes:
+        return b"\x89PNG"
+
+    async with Client(mcp) as client:
+        text = await client.call_tool("get_city", {})
+        binary = await client.call_tool("get_radar", {})
+
+    assert not text.is_error
+    assert text.content == snapshot([TextContent(text='"Reykjavík"')])
+    assert text.structured_content == {"result": city}
+    assert binary.is_error
+    assert binary.content == snapshot([TextContent(text="Error executing tool get_radar")])
+
+
 async def test_basemodel_is_the_schema() -> None:
     """tutorial002: a `BaseModel` return type is the output schema itself: no wrapper."""
     async with Client(tutorial002.mcp) as client:
@@ -61,7 +87,7 @@ async def test_basemodel_is_the_schema() -> None:
         )
         result = await client.call_tool("get_weather", {"city": "London"})
         assert result.structured_content == {"temperature": 16.2, "humidity": 0.83, "conditions": "Overcast"}
-        serialized = '{\n  "temperature": 16.2,\n  "humidity": 0.83,\n  "conditions": "Overcast"\n}'
+        serialized = '{"temperature":16.2,"humidity":0.83,"conditions":"Overcast"}'
         assert result.content == [TextContent(type="text", text=serialized)]
 
 
@@ -138,6 +164,14 @@ async def test_list_return_is_wrapped() -> None:
         assert len(result.content) == 2
 
 
+async def test_empty_list_is_a_single_text_block() -> None:
+    """tutorial005: a zero-day forecast reaches the model as one `[]` block."""
+    async with Client(tutorial005.mcp) as client:
+        result = await client.call_tool("get_forecast", {"city": "London", "days": 0})
+        assert result.content == [TextContent(type="text", text="[]")]
+        assert result.structured_content == {"result": []}
+
+
 async def test_dict_str_return_is_not_wrapped() -> None:
     """tutorial006: `dict[str, float]` is already a JSON object, so there is no `result` wrapper."""
     async with Client(tutorial006.mcp) as client:
@@ -160,6 +194,30 @@ async def test_return_value_is_validated_against_the_schema(caplog: pytest.LogCa
     assert record.getMessage() == "Tool 'get_weather' raised an unexpected exception"
     assert record.exc_info is not None and record.exc_info[1] is not None
     assert "1 validation error for WeatherData\nhumidity\n  Field required" in str(record.exc_info[1].__cause__)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf])
+async def test_non_finite_value_in_a_plain_float_makes_the_client_raise(value: float) -> None:
+    """Pins a known gap (#3897): the server sends a `null` that its own output schema doesn't allow."""
+    mcp = MCPServer("Weather")
+
+    @mcp.tool()
+    def get_humidity() -> float:
+        return value
+
+    async with Client(mcp) as client:
+        with pytest.raises(RuntimeError) as exc_info:
+            await client.call_tool("get_humidity", {})
+        # The rest of the message is jsonschema's.
+        assert str(exc_info.value).startswith("Invalid structured content returned by tool get_humidity")
+
+
+async def test_nan_in_an_optional_float_arrives_as_none() -> None:
+    """tutorial010: `float | None` allows the `null` that `nan` is sent as, so the call succeeds."""
+    async with Client(tutorial010.mcp) as client:
+        result = await client.call_tool("get_humidity", {"city": "Reykjavik"})
+        assert not result.is_error
+        assert result.structured_content == snapshot({"result": None})
 
 
 async def test_structured_output_false_opts_out() -> None:

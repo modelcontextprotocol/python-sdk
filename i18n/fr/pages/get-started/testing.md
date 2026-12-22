@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, 38552ea228b0a04f]
+  sections: [5d13c2f0ba42c0d2, c52a1de2b6b32f40, 8e792bf8c7489ec6, f18045abed4c9456]
   tool: 1
 ---
 # Tests {#testing}
@@ -105,8 +105,9 @@ Laissez-le activé dans les tests. Il n’a aucun sens dans du code de productio
     protocole** par défaut : il sonde le serveur et choisit le chemin de protocole approprié. Fixez
     `mode="legacy"` si votre test exerce une sémantique propre aux connexions historiques (push
     d’échantillonnage (sampling) ou d’élicitation (elicitation), `message_handler`), et retirez alors
-    `raise_exceptions=True` : une connexion historique ne neutralise de toute façon jamais rien, et
+    `raise_exceptions=True` : sur une connexion historique,
     l’indicateur relance l’échec à l’intérieur de la tâche du serveur plutôt que dans votre test.
+    La véritable exception figure dans le journal du serveur, que pytest affiche lorsqu’un test échoue.
 
 Cette unique ligne est aussi la raison pour laquelle cette documentation peut vous promettre que
 ses exemples fonctionnent : chaque fichier d’exemple est exercé par la propre suite de tests du

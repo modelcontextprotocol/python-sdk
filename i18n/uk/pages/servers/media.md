@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, 969ede0bd3686a16, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
+  sections: [496394d24d221bf1, 4ceb4591180dc6c3, 0fd63e4682d02e0c, d8598ca141203432, 864137b5e9c61e91, 043f526230dd243d, db1ef91db7d6b3f3]
   tool: 1
 ---
 # Медіа {#media}
@@ -79,6 +79,8 @@ result.structured_content  # None
 * `Audio`: `.wav`, `.mp3`, `.ogg`, `.flac`, `.aac`, `.m4a`.
 
 Нерозпізнане розширення дає `application/octet-stream`.
+
+Параметр `format=` приймає ті самі розширення, тільки без крапки: `format="jpg"` — це `image/jpeg`, а `format="mp3"` — `audio/mpeg`. Нерозпізнаний формат перетворюється на `image/<format>` або `audio/<format>`.
 
 !!! check
     Із `data=` імені файлу немає, тож визначати тип немає з чого. Забудете `format=` —
