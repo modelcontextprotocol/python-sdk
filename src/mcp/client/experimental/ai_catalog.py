@@ -41,7 +41,11 @@ def well_known_ai_catalog_url(url: str) -> str:
     Raises:
         ValueError: If ``url`` is not an absolute http(s) URL.
     """
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        raise ValueError("Expected an absolute http(s) URL with a valid authority") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("Expected an absolute http(s) URL")
     authority = parts.netloc.rsplit("@", 1)[-1]

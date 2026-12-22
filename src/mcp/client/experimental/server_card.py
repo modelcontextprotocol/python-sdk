@@ -83,7 +83,10 @@ async def fetch_server_card(url: str, *, http_client: httpx2.AsyncClient | None 
 
 
 def _card_url(url: str) -> httpx2.URL:
-    parsed = httpx2.URL(url)
+    try:
+        parsed = httpx2.URL(url)
+    except httpx2.InvalidURL:
+        raise ValueError("Invalid Server Card URL") from None
     if parsed.scheme not in ("http", "https") or not parsed.host or parsed.userinfo:
         raise ValueError("Server Card URLs must be absolute HTTP(S) URLs without user information")
     return parsed
@@ -100,7 +103,9 @@ async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | N
     By default, cross-origin card URLs are fetched with a separate client.
     When supplying an ``http_client``, only same-origin card URLs are accepted
     so catalog entries cannot forward client credentials to another origin.
-    Discovery does not follow cross-origin redirects.
+    Discovery does not follow cross-origin redirects. For untrusted catalogs,
+    also enforce a destination policy on the supplied client: the SDK does not
+    block loopback or private networks.
 
     Raises:
         ValueError: If an input URL is invalid or a supplied client's catalog

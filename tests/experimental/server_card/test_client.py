@@ -75,6 +75,14 @@ async def test_fetch_raises_for_http_error() -> None:
             await fetch_server_card(CARD_URL, http_client=client)
 
 
+async def test_fetch_server_card_reports_malformed_urls_as_value_errors() -> None:
+    """The public fetch helper reports invalid URL syntax as ValueError."""
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=Starlette())) as client:
+        with pytest.raises(ValueError) as excinfo:
+            await fetch_server_card("https://example.com:invalid/card", http_client=client)
+    assert str(excinfo.value) == "Invalid Server Card URL"
+
+
 async def test_discover_server_cards_via_well_known_catalog() -> None:
     transport = httpx2.ASGITransport(app=make_discovery_app())
     async with httpx2.AsyncClient(transport=transport) as client:

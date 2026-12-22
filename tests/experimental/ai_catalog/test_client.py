@@ -42,6 +42,13 @@ def test_well_known_ai_catalog_url_rejects_non_http_scheme() -> None:
     assert str(excinfo.value) == "Expected an absolute http(s) URL"
 
 
+def test_well_known_ai_catalog_url_rejects_an_invalid_port() -> None:
+    """A malformed endpoint has no valid well-known discovery URL."""
+    with pytest.raises(ValueError) as excinfo:
+        well_known_ai_catalog_url("https://example.com:invalid/mcp")
+    assert str(excinfo.value) == "Expected an absolute http(s) URL with a valid authority"
+
+
 async def test_fetch_with_provided_client() -> None:
     app = Starlette(routes=[ai_catalog_route(CATALOG)])
     transport = httpx2.ASGITransport(app=app)
