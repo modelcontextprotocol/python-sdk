@@ -8,6 +8,7 @@ the negotiated version. Per-field docstrings note version availability. The
 
 from __future__ import annotations
 
+import warnings
 from typing import Annotated, Any, ClassVar, Final, Generic, Literal, NotRequired, Self, TypeAlias, TypeVar, get_args
 
 from pydantic import (
@@ -53,6 +54,31 @@ class MCPModel(BaseModel):
     @classmethod
     def __get_pydantic_core_schema__(cls, source: type[BaseModel], handler: GetCoreSchemaHandler) -> CoreSchema:
         return enable_collection_fail_fast(handler(source))
+
+    def __getattr__(self, name: str) -> Any:
+        # Emit a deprecation warning when 1.x camelCase attribute names are
+        # used instead of the 2.x snake_case field names (e.g. inputSchema
+        # instead of input_schema).  Pydantic's alias_generator produces
+        # camelCase for JSON serialization but does not create Python
+        # attributes under those names.
+        alias_map = getattr(self, "__camel_to_snake__", None)
+        if alias_map is None:
+            alias_map = {}
+            for field_name, field_info in self.model_fields.items():
+                alias = field_info.alias or to_camel(field_name)
+                if alias != field_name:
+                    alias_map[alias] = field_name
+            object.__setattr__(self, "__camel_to_snake__", alias_map)
+        snake = alias_map.get(name)
+        if snake is not None:
+            warnings.warn(
+                f"{type(self).__name__}.{name} was renamed to {snake} in v2. "
+                f"Use {snake} instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            return getattr(self, snake)
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
 
 
 Meta: TypeAlias = dict[str, Any]
