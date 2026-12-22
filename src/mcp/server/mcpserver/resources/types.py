@@ -123,16 +123,21 @@ class FunctionResource(Resource):
         # ensure the arguments are properly cast
         fn = validate_call(fn)
 
+        # Apps.add_resource uses model_fields_set to distinguish omission from an explicit "text/plain".
+        mime_kwargs: dict[str, str] = {}
+        if mime_type is not None:
+            mime_kwargs["mime_type"] = mime_type or "text/plain"
+
         return cls(
             uri=uri,
             name=func_name,
             title=title,
             description=description or fn.__doc__ or "",
-            mime_type=mime_type or "text/plain",
             fn=fn,
             icons=icons,
             annotations=annotations,
             meta=meta,
+            **mime_kwargs,
         )
 
 
