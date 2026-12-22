@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import httpx2
 
 from mcp.client.experimental.ai_catalog import fetch_ai_catalog, well_known_ai_catalog_url
-from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client, request_within_origin
 from mcp.shared.experimental.ai_catalog.types import MCP_SERVER_CARD_MEDIA_TYPE
 from mcp.shared.experimental.server_card.types import ServerCard
 
@@ -65,19 +65,28 @@ async def fetch_server_card(url: str, *, http_client: httpx2.AsyncClient | None 
     advisory; prefer the live connection if its behavior differs.
 
     Raises:
+        ValueError: If the URL is not absolute HTTP(S) or contains user information.
         httpx2.HTTPError: If the request fails or returns a non-2xx status.
         pydantic.ValidationError: If the document is not a valid Server Card.
     """
     if http_client is None:
         async with create_mcp_http_client() as client:
             return await fetch_server_card(url, http_client=client)
-    response = await http_client.get(url, headers={"Accept": f"{MCP_SERVER_CARD_MEDIA_TYPE}, application/json"})
+    card_url = _card_url(url)
+    response = await http_client.get(card_url, headers={"Accept": f"{MCP_SERVER_CARD_MEDIA_TYPE}, application/json"})
     response.raise_for_status()
     card = ServerCard.model_validate(response.json())
     origin = _origin(response.url)
     if origin[0] != "https" or any(_origin(hop.url) != origin for hop in response.history):
         return _filter_extension_info(card)
     return _filter_extension_info(card, origin)
+
+
+def _card_url(url: str) -> httpx2.URL:
+    parsed = httpx2.URL(url)
+    if parsed.scheme not in ("http", "https") or not parsed.host or parsed.userinfo:
+        raise ValueError("Server Card URLs must be absolute HTTP(S) URLs without user information")
+    return parsed
 
 
 async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | None = None) -> list[ServerCard]:
@@ -88,25 +97,29 @@ async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | N
     entry's ``url`` or read from its inline ``data``. Entries with other types
     are ignored. Inline cards never retain per-remote extension information.
 
-    Card URLs are taken from the fetched catalog and may point anywhere,
-    including other domains. Non-http(s) card URLs are rejected; beyond that,
-    applications discovering hosts they don't trust should pass an
-    ``http_client`` that enforces their network policy (e.g. rejecting
-    private address ranges or capping redirects) — the SDK imposes none
-    because loopback and intranet servers are legitimate discovery targets.
+    By default, cross-origin card URLs are fetched with a separate client.
+    When supplying an ``http_client``, only same-origin card URLs are accepted
+    so catalog entries cannot forward client credentials to another origin.
+    Discovery does not follow cross-origin redirects.
 
     Raises:
-        ValueError: If ``url`` is not an absolute http(s) URL, or the catalog
-            references a card at a non-http(s) URL.
+        ValueError: If an input URL is invalid or a supplied client's catalog
+            references a URL on a different origin.
         httpx2.HTTPError: If a request fails or returns a non-2xx status.
         pydantic.ValidationError: If the catalog or a referenced card is invalid.
     """
     if http_client is None:
         async with create_mcp_http_client() as client:
-            return await discover_server_cards(url, http_client=client)
+            return await _discover_server_cards(url, client, allow_cross_origin=True)
+    return await _discover_server_cards(url, http_client, allow_cross_origin=False)
 
+
+async def _discover_server_cards(
+    url: str, http_client: httpx2.AsyncClient, *, allow_cross_origin: bool
+) -> list[ServerCard]:
     catalog_url = well_known_ai_catalog_url(url)
     catalog = await fetch_ai_catalog(catalog_url, http_client=http_client)
+    catalog_origin = _origin(httpx2.URL(catalog_url))
 
     cards: list[ServerCard] = []
     for entry in catalog.entries:
@@ -116,13 +129,26 @@ async def discover_server_cards(url: str, *, http_client: httpx2.AsyncClient | N
             # Entry URLs are usually absolute; resolve relative ones against
             # the catalog's location. The catalog is remote input — never
             # follow it to a non-http(s) scheme.
-            card_url = urljoin(catalog_url, entry.url)
-            if urlsplit(card_url).scheme not in ("http", "https"):
-                raise ValueError(f"catalog entry {entry.identifier!r} has a non-http(s) card URL: {card_url!r}")
-            cards.append(await fetch_server_card(card_url, http_client=http_client))
+            card_url = _card_url(urljoin(catalog_url, entry.url))
+            if _origin(card_url) == catalog_origin:
+                cards.append(await _fetch_card_within_origin(card_url, http_client))
+            elif allow_cross_origin:
+                async with create_mcp_http_client() as client:
+                    cards.append(await _fetch_card_within_origin(card_url, client))
+            else:
+                raise ValueError("Cannot fetch a cross-origin Server Card with the catalog's HTTP client")
         else:
             cards.append(_filter_extension_info(ServerCard.model_validate(entry.data)))
     return cards
+
+
+async def _fetch_card_within_origin(url: httpx2.URL, client: httpx2.AsyncClient) -> ServerCard:
+    response = await request_within_origin(
+        client, "GET", url, headers={"Accept": f"{MCP_SERVER_CARD_MEDIA_TYPE}, application/json"}
+    )
+    response.raise_for_status()
+    card = ServerCard.model_validate(response.json())
+    return _filter_extension_info(card, _origin(url) if url.scheme == "https" else None)
 
 
 def load_server_card(path: str | Path) -> ServerCard:

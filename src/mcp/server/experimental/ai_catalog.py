@@ -137,4 +137,4 @@ def mount_ai_catalog(app: Starlette, catalog: AICatalog, *, path: str = AI_CATAL
     Discovery expects the catalog to be reachable without authentication;
     mount it outside any auth middleware.
     """
-    app.router.routes.append(ai_catalog_route(catalog, path=path))
+    app.router.routes.insert(0, ai_catalog_route(catalog, path=path))

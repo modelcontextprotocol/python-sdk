@@ -119,7 +119,34 @@ def test_entry_requires_url_or_data() -> None:
 
 def test_entry_rejects_url_and_data_together() -> None:
     with pytest.raises(ValidationError) as excinfo:
-        CatalogEntry.model_validate({**MINIMAL_ENTRY, "data": {"name": "com.example/weather"}})
+        CatalogEntry.model_validate({**MINIMAL_ENTRY, "data": None})
+    assert "exactly one of 'url' or 'data'" in str(excinfo.value)
+
+
+def test_entry_round_trips_explicit_null_and_open_metadata() -> None:
+    """The AI Catalog CDDL permits null inline data and defines open entry metadata."""
+    doc = {
+        "identifier": "urn:air:example:dataset",
+        "type": "application/json",
+        "data": None,
+        "digest": "example:opaque-digest",
+        "trustManifests": [{"contributor": "example:opaque-contributor"}],
+        "extensions": {"example.org/artifact": True},
+        "vendorField": 1,
+    }
+    entry = CatalogEntry.model_validate(doc)
+    assert entry.model_dump(by_alias=True, exclude_none=True) == doc
+    assert entry.model_dump(exclude_none=True, include={"data"}) == {"data": None}
+    assert entry.model_dump(exclude_none=True, include={"identifier"}) == {"identifier": doc["identifier"]}
+    assert entry.model_dump(by_alias=True, exclude_none=True, exclude={"data"}) == {
+        key: value for key, value in doc.items() if key != "data"
+    }
+
+
+def test_entry_rejects_null_url() -> None:
+    """The AI Catalog CDDL requires a textual URL if that representation is selected."""
+    with pytest.raises(ValidationError) as excinfo:
+        CatalogEntry.model_validate({**MINIMAL_ENTRY, "url": None})
     assert "exactly one of 'url' or 'data'" in str(excinfo.value)
 
 

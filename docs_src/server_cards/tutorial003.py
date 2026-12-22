@@ -1,3 +1,5 @@
+import anyio
+
 from mcp.client.experimental.server_card import discover_server_cards
 
 
@@ -8,3 +10,7 @@ async def main() -> None:
         print(card.name, card.version, "-", card.description)
         for remote in card.remotes or []:
             print("  ", remote.type, remote.url, remote.supported_protocol_versions)
+
+
+if __name__ == "__main__":
+    anyio.run(main)

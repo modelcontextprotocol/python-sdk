@@ -36,7 +36,7 @@ _EXTENSION_ID_PATTERN = rf"^{_META_LABEL}(?:\.{_META_LABEL})*/[a-zA-Z0-9](?:[a-z
 # whitespace of hyphen ranges like ``1.0.0 - 2.0.0``) match anywhere; wildcard
 # segments (``1.x``, ``1.*``) only count in the release part, so prereleases
 # like ``1.0.0-x`` stay valid.
-_VERSION_RANGE_OPERATOR_RE = re.compile(r"[\^~|]|[<>]=?|\s")
+_VERSION_RANGE_OPERATOR_RE = re.compile(r"[\^~|<>=]|\s")
 _VERSION_WILDCARD_SEGMENT_RE = re.compile(r"(?:^|\.)[xX*](?:\.|$)")
 
 
@@ -163,7 +163,7 @@ class ServerCard(MCPModel):
     @field_validator("version")
     @classmethod
     def _reject_version_ranges(cls, value: str) -> str:
-        release = value.split("-", 1)[0]
+        release = re.split(r"[-+]", value, maxsplit=1)[0]
         if _VERSION_RANGE_OPERATOR_RE.search(value) or _VERSION_WILDCARD_SEGMENT_RE.search(release):
             raise ValueError(f"version must be an exact version, not a range/wildcard: {value!r}")
         return value

@@ -67,7 +67,8 @@ def test_fields_settable_by_python_name_and_serialize_camelcase() -> None:
 
 
 @pytest.mark.parametrize(
-    "version", ["^1.2.3", "~1.2.3", ">=1.2.3", "1.x", "1.2.X", "1.*", "x", "*", "1.0.0 - 2.0.0", "1.0.0 || 2.0.0"]
+    "version",
+    ["^1.2.3", "~1.2.3", ">=1.2.3", "=1.2.3", "1.x", "1.2.X", "1.*", "x", "*", "1.0.0 - 2.0.0", "1.0.0 || 2.0.0"],
 )
 def test_version_ranges_rejected(version: str) -> None:
     with pytest.raises(ValidationError) as excinfo:
@@ -78,9 +79,9 @@ def test_version_ranges_rejected(version: str) -> None:
     assert str(error["ctx"]["error"]).startswith("version must be an exact version")
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "1.0.0-x", "1.0.0-X.1", "1.0.0-rc.x", "2024-01-05"])
+@pytest.mark.parametrize("version", ["1.0.0", "1.0.0-x", "1.0.0-X.1", "1.0.0-rc.x", "1.2.3+build.x", "2024-01-05"])
 def test_exact_versions_accepted(version: str) -> None:
-    """Semver prereleases like 1.0.0-x are exact versions, not wildcards."""
+    """SemVer prereleases and build metadata can contain `x` without being wildcards."""
     assert ServerCard(name="a/b", version=version, description="d").version == version
 
 

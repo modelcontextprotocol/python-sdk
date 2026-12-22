@@ -139,4 +139,4 @@ def mount_server_card(app: Starlette, card: ServerCard, *, path: str = "/server-
     discovery expects the card to be reachable without authentication; mount it
     outside any auth middleware.
     """
-    app.router.routes.append(server_card_route(card, path=path))
+    app.router.routes.insert(0, server_card_route(card, path=path))

@@ -22,7 +22,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx2
 
-from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared._httpx_utils import create_mcp_http_client, request_within_origin
 from mcp.shared.experimental.ai_catalog.types import (
     AI_CATALOG_MEDIA_TYPE,
     AI_CATALOG_WELL_KNOWN_PATH,
@@ -42,9 +42,10 @@ def well_known_ai_catalog_url(url: str) -> str:
         ValueError: If ``url`` is not an absolute http(s) URL.
     """
     parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ValueError(f"Expected an absolute http(s) URL, got {url!r}")
-    return urljoin(f"{parts.scheme}://{parts.netloc}", AI_CATALOG_WELL_KNOWN_PATH)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("Expected an absolute http(s) URL")
+    authority = parts.netloc.rsplit("@", 1)[-1]
+    return urljoin(f"{parts.scheme}://{authority}", AI_CATALOG_WELL_KNOWN_PATH)
 
 
 async def fetch_ai_catalog(url: str, *, http_client: httpx2.AsyncClient | None = None) -> AICatalog:
@@ -62,6 +63,8 @@ async def fetch_ai_catalog(url: str, *, http_client: httpx2.AsyncClient | None =
     if http_client is None:
         async with create_mcp_http_client() as client:
             return await fetch_ai_catalog(url, http_client=client)
-    response = await http_client.get(url, headers={"Accept": f"{AI_CATALOG_MEDIA_TYPE}, application/json"})
+    response = await request_within_origin(
+        http_client, "GET", url, headers={"Accept": f"{AI_CATALOG_MEDIA_TYPE}, application/json"}
+    )
     response.raise_for_status()
     return AICatalog.model_validate(response.json())

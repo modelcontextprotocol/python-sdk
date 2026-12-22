@@ -23,7 +23,15 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from mcp_types._types import MCPModel
-from pydantic import Field, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    JsonValue,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 #: Media type identifying an AI Catalog document.
 AI_CATALOG_MEDIA_TYPE = "application/ai-catalog+json"
@@ -177,6 +185,8 @@ class CatalogEntry(MCPModel):
     inline) must be provided.
     """
 
+    model_config = ConfigDict(extra="allow")
+
     identifier: str
     """Identifier for the artifact; SHOULD be a URN or URI.
 
@@ -209,6 +219,15 @@ class CatalogEntry(MCPModel):
     publisher: Publisher | None = None
     """The entity that publishes this artifact."""
 
+    digest: str | None = None
+    """Advertised artifact digest; the SDK does not verify it."""
+
+    trust_manifests: list[dict[str, JsonValue]] | None = None
+    """Unverified trust metadata supplied by contributors."""
+
+    extensions: dict[str, JsonValue] | None = None
+    """Structured entry extensions."""
+
     trust_manifest: TrustManifest | None = None
     """Trust metadata for this artifact; its ``identity`` must equal ``identifier``."""
 
@@ -224,7 +243,8 @@ class CatalogEntry(MCPModel):
 
     @model_validator(mode="after")
     def _check_content_and_trust(self) -> CatalogEntry:
-        if (self.url is None) == (self.data is None):
+        has_url = "url" in self.model_fields_set
+        if has_url == ("data" in self.model_fields_set) or (has_url and self.url is None):
             raise ValueError("a catalog entry must provide exactly one of 'url' or 'data'")
         # The spec requires consumers to reject a Trust Manifest whose identity
         # does not match the containing entry's identifier.
@@ -234,6 +254,19 @@ class CatalogEntry(MCPModel):
                 f"does not match entry identifier {self.identifier!r}"
             )
         return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_content(self, serialize: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
+        entry: dict[str, Any] = serialize(self)
+        if self.url is not None:
+            entry.pop("data", None)
+        else:
+            entry.pop("url", None)
+            # Explicit null is a representation, not an omitted optional field.
+            if self.data is None and (info.include is None or "data" in info.include):
+                if info.exclude is None or "data" not in info.exclude:
+                    entry["data"] = None
+        return entry
 
 
 class AICatalog(MCPModel):

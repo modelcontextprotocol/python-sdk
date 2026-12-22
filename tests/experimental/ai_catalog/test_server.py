@@ -5,6 +5,7 @@ import re
 import httpx2
 import pytest
 from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from mcp.server.experimental.ai_catalog import ai_catalog_route, mount_ai_catalog, server_card_entry
 from mcp.shared.experimental.ai_catalog import AICatalog
@@ -108,8 +109,9 @@ async def test_ai_catalog_route_answers_cors_preflight() -> None:
     assert response.content == b""
 
 
-async def test_mount_ai_catalog_on_existing_app() -> None:
-    app = Starlette()
+async def test_mounted_ai_catalog_is_reachable_before_a_root_mount() -> None:
+    """SDK mount helper places discovery before a fallback app."""
+    app = Starlette(routes=[Mount("/", app=Starlette())])
     mount_ai_catalog(app, AICatalog(spec_version="1.0", entries=[]))
     response = await _get(app, "/.well-known/ai-catalog.json")
     assert response.status_code == 200

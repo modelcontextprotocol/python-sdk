@@ -135,9 +135,24 @@ async def test_discover_server_cards_rejects_non_http_card_url() -> None:
     async with httpx2.AsyncClient(transport=transport) as client:
         with pytest.raises(ValueError) as excinfo:
             await discover_server_cards("https://example.com", http_client=client)
-    assert str(excinfo.value) == (
-        "catalog entry 'urn:air:example:mcp:dice' has a non-http(s) card URL: 'file:///etc/passwd'"
+    assert str(excinfo.value) == "Server Card URLs must be absolute HTTP(S) URLs without user information"
+
+
+async def test_discovery_only_reuses_a_supplied_http_client_for_its_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Discovery supports hosted cards on other origins without reusing the catalog client."""
+    entry = server_card_entry(CARD, "https://cards.example/server-card.json")
+    transport = httpx2.ASGITransport(app=make_discovery_app(entry))
+    monkeypatch.setattr(
+        client_module, "create_mcp_http_client", functools.partial(httpx2.AsyncClient, transport=transport)
     )
+
+    async with httpx2.AsyncClient(transport=transport) as client:
+        with pytest.raises(ValueError) as excinfo:
+            await discover_server_cards("https://example.com", http_client=client)
+    assert str(excinfo.value) == "Cannot fetch a cross-origin Server Card with the catalog's HTTP client"
+    assert await discover_server_cards("https://example.com") == [CARD]
 
 
 async def test_discover_server_cards_raises_when_no_catalog_exists() -> None:

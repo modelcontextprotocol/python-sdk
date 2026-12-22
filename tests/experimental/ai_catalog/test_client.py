@@ -24,21 +24,22 @@ def test_well_known_ai_catalog_url_from_origin() -> None:
 
 
 def test_well_known_ai_catalog_url_from_endpoint_url() -> None:
-    assert well_known_ai_catalog_url("https://example.com:8443/mcp?x=1") == (
-        "https://example.com:8443/.well-known/ai-catalog.json"
+    """Discovery preserves the endpoint origin, not endpoint credentials."""
+    assert well_known_ai_catalog_url("https://test:placeholder@[::1]:8443/mcp?x=1") == (
+        "https://[::1]:8443/.well-known/ai-catalog.json"
     )
 
 
 def test_well_known_ai_catalog_url_rejects_relative() -> None:
     with pytest.raises(ValueError) as excinfo:
         well_known_ai_catalog_url("example.com/mcp")
-    assert str(excinfo.value) == "Expected an absolute http(s) URL, got 'example.com/mcp'"
+    assert str(excinfo.value) == "Expected an absolute http(s) URL"
 
 
 def test_well_known_ai_catalog_url_rejects_non_http_scheme() -> None:
     with pytest.raises(ValueError) as excinfo:
         well_known_ai_catalog_url("ftp://example.com")
-    assert str(excinfo.value) == "Expected an absolute http(s) URL, got 'ftp://example.com'"
+    assert str(excinfo.value) == "Expected an absolute http(s) URL"
 
 
 async def test_fetch_with_provided_client() -> None:

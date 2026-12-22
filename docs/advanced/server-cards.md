@@ -32,7 +32,7 @@ sequenceDiagram
     H-->>C: AI Catalog { entries: [ { url, type } ] }
     C->>H: GET the card URL from a catalog entry
     H-->>C: Server Card { name, version, remotes[] }
-    C->>H: connect to remotes[].url (streamable-http / sse)
+    C->>H: connect to remotes[].url (Streamable HTTP or legacy SSE)
 ```
 
 The client fetches the catalog, reads the entry for each MCP server, fetches that
@@ -49,7 +49,7 @@ server's card, and connects to one of the `remotes` the card advertises.
 | `website_url` | Optional homepage / documentation link. |
 | `repository` | Optional source-repository metadata. |
 | `icons` | Optional sized icons for a UI. |
-| `remotes` | The HTTP endpoints (`streamable-http` or `sse`) the server is reachable at. |
+| `remotes` | Reachable HTTP endpoints. Use `streamable-http` for new servers; `sse` describes legacy servers. |
 | `meta` | Optional `_meta` extension metadata, reverse-DNS namespaced. |
 
 `name`, `version`, and `description` are the only required fields.
@@ -166,13 +166,14 @@ helpers — `well_known_ai_catalog_url`, `fetch_ai_catalog`, and
 
 !!! warning "Discovery fetches untrusted URLs"
 
-    A catalog is remote input, and its entries can point a client at **any**
-    `http(s)` URL, including other domains. The SDK validates the scheme but
-    imposes no other network policy — loopback and intranet servers are
-    legitimate discovery targets. When discovering hosts you do not fully trust,
-    pass an `http_client` that enforces your own policy (timeouts, capped
-    redirects, blocked private address ranges). To read a card straight from disk
-    instead of over the network, use `load_server_card`.
+    A catalog can advertise cards on other origins. `discover_server_cards`
+    uses a separate client for those cards by default and rejects them when
+    given an `http_client`, so credentials cannot be forwarded. Discovery does
+    not follow cross-origin redirects. Loopback and intranet servers are valid
+    discovery targets; when discovering untrusted hosts, supply a client that
+    enforces your address and timeout policy. To inspect external links before
+    fetching, use the lower-level helpers. To read a card from disk, use
+    `load_server_card`.
 
 ## Catalog identifiers
 

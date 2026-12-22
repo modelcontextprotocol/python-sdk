@@ -5,6 +5,7 @@ import re
 import httpx2
 import pytest
 from starlette.applications import Starlette
+from starlette.routing import Mount
 
 from mcp.client.experimental.server_card import fetch_server_card
 from mcp.server.experimental.server_card import (
@@ -133,13 +134,14 @@ async def test_server_card_route_answers_cors_preflight() -> None:
     assert response.content == b""
 
 
-async def test_mount_server_card_on_existing_app_and_client_fetch() -> None:
+async def test_mounted_server_card_is_reachable_before_a_root_mount() -> None:
+    """SDK mount helper places discovery before a fallback app."""
     card = build_server_card(
         make_server(),
         name="example/dice",
         remotes=[Remote(type="streamable-http", url="https://dice.example.com/mcp")],
     )
-    app = Starlette()
+    app = Starlette(routes=[Mount("/", app=Starlette())])
     mount_server_card(app, card, path=CARD_PATH)
 
     transport = httpx2.ASGITransport(app=app)
