@@ -1,0 +1,183 @@
+/* The page columns, and what comes before and after the article. */
+
+.bar,
+.sections,
+.layout,
+.foot {
+  max-width: 96rem;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 14.5rem minmax(0, 1fr) 13.5rem;
+  gap: 3rem;
+  align-items: start;
+  min-height: 80vh;
+}
+
+main {
+  grid-area: 1/2;
+  min-width: 0;
+  padding: 1.75rem 0 4rem;
+}
+
+.page-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.crumbs a {
+  padding-block: 0.1rem;
+}
+
+.crumbs a:hover {
+  color: var(--link);
+}
+
+.crumbs a + a::before {
+  content: "/";
+  content: "/"/"";
+  margin: 0 0.5rem;
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+}
+
+.quiet .icon {
+  width: 0.9rem;
+}
+
+.quiet:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.page-apis {
+  margin-top: 3rem;
+}
+
+.page-apis h2 {
+  font-size: 0.9375rem;
+}
+
+.page-apis ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.page-apis li {
+  min-width: 0;
+}
+
+.page-apis a {
+  display: block;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--link);
+  font: 0.8125rem/1.4 var(--mono);
+}
+
+.pager {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.pager a {
+  padding: 0.8rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-weight: 560;
+  line-height: 1.45;
+}
+
+.pager a:hover,
+.page-apis a:hover {
+  border-color: var(--link);
+}
+
+.pager [rel="next"] {
+  grid-column: 2;
+  text-align: right;
+}
+
+.pager small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.page-links,
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+:is(.page-links, .foot) a:hover {
+  color: var(--link);
+}
+
+.foot {
+  padding-block: 2rem;
+  border-top: 1px solid var(--line);
+}
+
+.foot span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-right: auto;
+  color: var(--ink);
+  font-weight: 550;
+}
+
+@media (min-width: 60.01rem) {
+  .not-found .layout {
+    display: block;
+  }
+
+  /* A section with one page shows its headings in place of the sidebar. */
+  .single .layout {
+    grid-template-columns: 22rem minmax(0, 56rem);
+  }
+}
+
+@media (max-width: 78rem) {
+  .layout {
+    grid-template-columns: 14rem minmax(0, 1fr);
+    gap: 2.5rem;
+  }
+}
+
+@media (max-width: 60rem) {
+  .layout {
+    display: block;
+  }
+}

@@ -1,0 +1,228 @@
+/* Text written in Markdown. */
+
+h1,
+h2,
+h3,
+h4 {
+  color: var(--ink);
+  font-weight: 630;
+  line-height: 1.25;
+}
+
+h1 {
+  margin: 0.5rem 0 1rem;
+  font-size: clamp(1.875rem, 1.4rem + 1.6vw, 2.5rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+}
+
+:where(.prose) h2 {
+  margin: 3.25rem 0 1rem;
+  font-size: 1.5625rem;
+  letter-spacing: -0.02em;
+}
+
+:where(.prose) h3 {
+  margin: 2.25rem 0 0.75rem;
+  font-size: 1.1875rem;
+  letter-spacing: -0.01em;
+}
+
+:where(.prose) h4 {
+  margin: 1.75rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+:where(.prose) :is(p, ul, ol, blockquote) {
+  max-width: var(--measure);
+  margin: 1rem 0;
+}
+
+:where(.prose) :is(ul, ol) {
+  padding-left: 1.4rem;
+}
+
+:where(.prose) li {
+  margin: 0.4rem 0;
+}
+
+:where(.prose li) :is(ul, ol, p) {
+  margin: 0.4rem 0;
+}
+
+.prose ::marker {
+  color: var(--muted);
+}
+
+.prose .lead {
+  font-size: 1.1875rem;
+  line-height: 1.55;
+}
+
+strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+:where(.prose) a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+:where(.prose) a:hover {
+  text-decoration-color: currentColor;
+}
+
+strong > a {
+  font-weight: 520;
+}
+
+a strong {
+  color: inherit;
+}
+
+.prose .anchor {
+  color: inherit;
+  text-decoration: none;
+}
+
+.anchor:is(:hover, :focus-visible)::after {
+  content: "#"/"";
+  position: absolute;
+  margin-left: 0.35em;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+:where(.prose :not(pre)) > code {
+  padding: 0.1em 0.3em;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--line-strong) 14%, transparent);
+  font-size: 0.885em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.prose :is(h2, h3, h4) code {
+  padding: 0;
+  background: none;
+  font-size: 0.92em;
+}
+
+.single .prose h2 {
+  padding-top: 2rem;
+  border-top: 1px solid var(--line);
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+
+blockquote {
+  padding-left: 1rem;
+  border-left: 2px solid var(--line-strong);
+}
+
+.table {
+  margin: 1.5rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9063rem;
+  line-height: 1.55;
+}
+
+th,
+td {
+  min-width: 7rem;
+  padding: 0.6rem 0.9rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+thead {
+  background: var(--surface);
+}
+
+th {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+tbody tr {
+  border-top: 1px solid var(--line);
+}
+
+.admonition {
+  --tone: var(--link);
+  margin: 1.5rem 0;
+  padding: 0.9rem 1.15rem;
+  border: 1px solid color-mix(in srgb, var(--tone) 22%, var(--bg));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--tone) 4%, var(--bg));
+  font-size: 0.9688rem;
+}
+
+.admonition:is(.tip, .check) {
+  --tone: light-dark(#116b4f, #6fd3ac);
+}
+
+.admonition.warning {
+  --tone: light-dark(#a53f08, #ffb07a);
+}
+
+.admonition > p {
+  max-width: none;
+  margin: 0.6rem 0;
+}
+
+.prose .admonition > :last-child {
+  margin-bottom: 0;
+}
+
+.admonition > .admonition-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 -0.35rem;
+  color: var(--tone);
+  font-size: 0.9063rem;
+  font-weight: 620;
+}
+
+details.note {
+  margin: 1rem 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+details.note summary {
+  padding: 0.2rem 0;
+}
+
+.prose .recap {
+  max-width: none;
+  padding: 1rem 1.5rem 1rem 2.5rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.diagram {
+  margin: 1.5rem 0;
+  overflow-x: auto;
+}
+
+.diagram pre {
+  min-width: 40rem;
+}
+
+:is(h1, h2, h3, .hero h1):is(:lang(ja), :lang(zh), :lang(ko), :lang(hi)) {
+  letter-spacing: 0;
+  line-height: 1.3;
+}

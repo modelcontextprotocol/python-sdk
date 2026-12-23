@@ -144,12 +144,11 @@ venv.bak/
 # documentation
 /site
 /.worktrees/
-# Generated at build time by scripts/docs/ (the API reference tree, the
-# concrete Zensical configs spliced from mkdocs.yml, and the staged docs tree
-# of each translated site).
+/docs_site/browser_tests/node_modules/
+/docs_site/browser_tests/test-results/
+# Left in existing checkouts by the Zensical build.
 /docs/api/
-/mkdocs.gen.yml
-/mkdocs.*.gen.yml
+/mkdocs*.gen.yml
 /.build/
 
 # mypy

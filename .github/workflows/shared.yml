@@ -118,18 +118,11 @@ jobs:
       - name: Check README snippets are up to date
         run: uv run --frozen scripts/update_readme_snippets.py --check
 
-  # `scripts/docs/build.sh` is the whole gauntlet: build_config.py fails on
-  # nav entries without a page and pages without a nav entry, `zensical build
-  # --strict` fails on broken .md links, `pymdownx.snippets: check_paths:
-  # true` fails on a deleted `docs_src/` include, and the post-build steps
-  # fail on order-dependent API rendering, unresolved cross-references,
-  # inventory download failures, and broken non-markdown link targets.
-  # Until this job existed the docs were only ever built post-merge by
-  # `deploy-docs.yml`, so those failures went green on the PR and broke the next
-  # deploy of main. This is the check path; `deploy-docs.yml` stays the deploy
-  # path.
+  # The build fails on broken links, missing examples and unlisted pages. Running it
+  # here finds those on the pull request, before `deploy-docs.yml` runs on main.
   docs:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,5 +134,17 @@ jobs:
           enable-cache: true
           version: 0.12.24
 
-      - name: Build the docs in strict mode
+      - name: Build the docs
         run: bash scripts/docs/build.sh
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      # Uses the runner's Chrome, which isn't pinned, so it must not block a release.
+      - name: Test the docs in a browser
+        if: github.event_name != 'release'
+        working-directory: docs_site/browser_tests
+        run: |
+          npm ci --ignore-scripts
+          npx playwright test

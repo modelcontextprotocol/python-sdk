@@ -1,0 +1,19 @@
+<title>{{ title }}</title>
+{% if noindex %}
+<meta name="robots" content="noindex">
+{% else %}
+<link rel="canonical" href="{{ site.url }}{{ canonical }}">
+{% for hreflang, url in alternates.items() %}
+<link rel="alternate" hreflang="{{ hreflang }}" href="{{ site.url }}{{ url }}">
+{% endfor %}
+<script type="application/ld+json">{{ structured_data | tojson }}</script>
+{% endif %}
+<meta name="description" content="{{ description }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{{ site.name }}">
+<meta property="og:title" content="{{ title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ site.url }}{{ canonical }}">
+<meta property="og:image" content="{{ site.url }}/assets/social.png">
+<meta property="og:image:alt" content="{{ site.name }}">
+<meta name="twitter:card" content="summary_large_image">

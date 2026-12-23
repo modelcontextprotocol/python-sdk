@@ -1,0 +1,41 @@
+/* High contrast mode and printing. */
+
+@media (forced-colors: active) {
+  .l.hl {
+    border-left: 3px solid Highlight;
+  }
+
+  [aria-current],
+  [aria-selected="true"],
+  [aria-pressed="true"] {
+    text-decoration: underline;
+  }
+
+  .sections a:not([aria-current]),
+  .tabs [role="tab"][aria-selected="false"] {
+    border-color: Canvas;
+  }
+}
+
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+
+  .top,
+  .sidebar,
+  .toc,
+  .toc-inline,
+  .page-top,
+  .pager,
+  .page-links,
+  .foot,
+  .copy,
+  .skip {
+    display: none !important;
+  }
+
+  .layout {
+    display: block;
+  }
+}

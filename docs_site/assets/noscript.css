@@ -1,0 +1,19 @@
+/* Without JavaScript, hide the controls that need it and show the content that they would reveal. */
+
+.copy,
+[data-search],
+[data-copy-page],
+[popovertarget="themes"],
+[role="tablist"] {
+  display: none !important;
+}
+
+[role="tabpanel"][hidden],
+.toc ul ul {
+  display: block !important;
+}
+
+[role="tabpanel"][data-label]::before {
+  content: attr(data-label);
+  padding: 1.1rem;
+}

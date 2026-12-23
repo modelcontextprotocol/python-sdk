@@ -1,0 +1,28 @@
+<dialog class="search-dialog" id="search-dialog" aria-label="{{ t('Search') }}" data-language="{{ language.code }}">
+  <div class="search-field">
+    {{ icon("search") }}
+    <input id="search-input" type="text" placeholder="{{ t('Search, or paste an error message') }}"
+           role="combobox" aria-label="{{ t('Search') }}" aria-controls="search-results" aria-expanded="false"
+           aria-autocomplete="list" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+    <button class="search-close">{{ t("Close") }}</button>
+  </div>
+  <div class="search-filters">
+    <button value="all" aria-pressed="true">{{ t("All") }}</button>
+    <button value="guides" aria-pressed="false">{{ t("Guides") }}</button>
+    <button value="api" aria-pressed="false">API</button>
+    <span class="search-status" role="status" aria-live="polite"
+          data-suggested="{{ t('Suggested pages') }}" data-results="{{ t('Results') }}" data-none="{{ t('No results') }}"
+          data-failed="{{ t('Search could not load. Check your connection.') }}">{{ t("Loading…") }}</span>
+  </div>
+  <div id="search-results" role="listbox" aria-label="{{ t('Results') }}" tabindex="-1" hidden></div>
+  <p class="search-empty" hidden>
+    <span>{{ t("Try fewer or different words.") }}</span>
+    <a href="{{ site.repo }}/issues">{{ t("Search the GitHub issues") }}</a>
+  </p>
+  <div class="search-keys">
+    <span aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd>{{ t("Select") }}</span>
+    <span aria-hidden="true"><kbd>Enter</kbd>{{ t("Open") }}</span>
+    <span aria-hidden="true"><kbd>Esc</kbd>{{ t("Close") }}</span>
+    <label><input type="checkbox" id="search-slash" checked>{{ t("Open search with the / key") }}</label>
+  </div>
+</dialog>

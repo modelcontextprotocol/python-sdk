@@ -1,0 +1,320 @@
+/* Code blocks, tabs and the cards for SDK names. highlight.py writes the .l (line) and token classes. */
+
+.code,
+:where(pre.sig) {
+  position: relative;
+  margin: 1.25rem 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+}
+
+pre {
+  margin: 0;
+  padding: 0.85rem 0;
+  overflow-x: auto;
+  color: var(--ink);
+  font-size: 0.8438rem;
+  line-height: 1.65;
+  scrollbar-width: thin;
+}
+
+pre > code {
+  display: block;
+  font: inherit;
+}
+
+/* --i is the line's indentation, so a wrapped line continues to the right of where it starts. */
+.l {
+  --hang: calc((var(--i, 0) + 8) * 1ch);
+  position: relative;
+  display: block;
+  padding: 0 1.1rem 0 calc(1.1rem + var(--hang));
+  text-indent: calc(-1 * var(--hang));
+  white-space: pre-wrap;
+}
+
+/* An arrow marks each row that continues a wrapped line. */
+.l::before {
+  content: "";
+  position: absolute;
+  inset: 1lh auto 0 calc(1.1rem + var(--hang) - 2.2ch);
+  width: 1.6ch;
+  background: var(--muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 22'%3E%3Cpath d='M2 6v7h9M8 10l3 3-3 3' fill='none' stroke='%23000'/%3E%3C/svg%3E")
+    0 0/100% 1lh;
+}
+
+.code:not([data-lang="python"]) .l {
+  --hang: calc((var(--i, 0) + 3) * 1ch);
+}
+
+.l.hl {
+  background: light-dark(#fff8dc, #183453);
+  box-shadow: inset 3px 0 light-dark(#e0a800, #ffd43b);
+}
+
+.l .k {
+  color: light-dark(#a3236f, #f79ac9);
+}
+
+.l .s {
+  color: light-dark(#146c43, #9bdcae);
+}
+
+.l .f {
+  color: light-dark(#1557a0, #8cc4ff);
+}
+
+.l .b {
+  color: light-dark(#6140b5, #c6b3ff);
+}
+
+.l .n {
+  color: light-dark(#a04600, #ffc17d);
+}
+
+.l .c {
+  color: var(--muted);
+}
+
+.l a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.28em;
+}
+
+.l a:hover {
+  text-decoration-style: solid;
+  text-decoration-color: var(--link);
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding: 0 0.35rem 0 1.1rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8125rem;
+}
+
+.code-head > span {
+  min-width: 0;
+  margin-right: auto;
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.code-head a {
+  padding: 0.2rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.code-head a:hover {
+  color: var(--link);
+}
+
+.copy {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.copy .icon {
+  width: 1rem;
+}
+
+.copy:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.code > .copy {
+  position: absolute;
+  z-index: 1;
+  top: 0.5rem;
+  right: 0.35rem;
+  background: var(--code-bg);
+}
+
+.code > .copy + pre .l:first-child {
+  padding-right: 2.75rem;
+}
+
+.v1 .code-head > span {
+  color: light-dark(#a53f08, #ffb07a);
+}
+
+.v2 .code-head > span {
+  color: light-dark(#116b4f, #6fd3ac);
+}
+
+.code.v1:has(+ .v2) {
+  margin-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.code.v1 + .v2 {
+  margin-top: -1px;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.received {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--bg);
+  font-size: 0.8438rem;
+}
+
+.received summary {
+  color: var(--link);
+}
+
+.received p {
+  margin: 0.2rem 1.1rem -0.5rem;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.note-ref::before,
+.code-notes > li::before {
+  content: attr(data-n);
+  display: inline-block;
+  width: 1.25rem;
+  border-radius: 1rem;
+  background: var(--yellow);
+  color: #0e1c2b;
+  font: 620 0.8125rem/1.25rem var(--sans);
+  text-align: center;
+  text-indent: 0;
+}
+
+.code-notes {
+  padding-left: 2rem;
+  list-style: none;
+}
+
+.code-notes > li {
+  position: relative;
+}
+
+.code-notes > li::before {
+  content: counter(list-item);
+  position: absolute;
+  top: 0.22rem;
+  left: -2rem;
+}
+
+.tabs {
+  margin: 1.25rem 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+}
+
+.tabs > [role="tablist"] {
+  display: flex;
+  min-height: 2.5rem;
+  padding: 0 0.4rem;
+  overflow-x: auto;
+  box-shadow: inset 0 -1px var(--line);
+}
+
+.tabs [role="tab"] {
+  flex: none;
+  padding: 0 0.7rem;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 0.8438rem;
+  font-weight: 550;
+}
+
+.tabs [role="tab"]:hover {
+  color: var(--ink);
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+  border-color: var(--link);
+  color: var(--ink);
+}
+
+.tabs .code {
+  margin: 0;
+  border: 0;
+}
+
+[role="tabpanel"] > :is(p, ul, ol) {
+  margin-inline: 1.1rem;
+}
+
+.symbol-card {
+  position: fixed;
+  z-index: 20;
+  width: max-content;
+  max-width: min(36rem, 100vw - 1rem);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.symbol-card p {
+  margin: 0.6rem 1.1rem;
+}
+
+.symbol-card a {
+  margin-right: 0.5rem;
+  color: var(--link);
+  font: 600 0.875rem var(--mono);
+}
+
+.symbol-card small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.symbol-card pre {
+  max-height: 17rem;
+  border-top: 1px solid var(--line);
+  background: var(--code-bg);
+  font-size: 0.8125rem;
+}
+
+@media screen {
+  /* Files are dark blue. Fragments, commands and output use the page's colours. */
+  .code.file {
+    color-scheme: dark;
+    --code-bg: #0d2238;
+    --bg: #0a1b2d;
+    --line: #24405d;
+    --muted: #a9b9cc;
+  }
+}
+
+@media (max-width: 44rem) {
+  pre {
+    font-size: 0.8125rem;
+  }
+
+  /* Most lines would wrap on a phone, so these scroll instead. */
+  .code:is([data-lang="python"], [data-lang="json"]) pre > code:has(.l + .l) {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .l {
+    --hang: calc((var(--i, 0) + 2) * 1ch);
+  }
+}

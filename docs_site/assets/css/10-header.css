@@ -1,0 +1,240 @@
+/* The header and its menus. */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: var(--top);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 1px var(--line);
+  --dim: var(--muted);
+  --fill: var(--surface);
+  --edge: var(--line);
+}
+
+.home .top {
+  background: var(--blue);
+  color: #fff;
+  box-shadow: none;
+  --focus: var(--yellow);
+  --dim: #d0dfee;
+  --fill: #ffffff14;
+  --edge: #ffffff2e;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 3.625rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.125rem;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.brand b {
+  font-weight: 650;
+}
+
+.brand .icon {
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: -3px;
+}
+
+.version {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-left: 0.6rem;
+  padding: 0.15rem 0.45rem 0.15rem 0.65rem;
+  border-radius: 1rem;
+  background: var(--fill);
+  font-size: 0.8125rem;
+}
+
+.version .icon {
+  width: 0.875rem;
+}
+
+.search-button {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: min(24rem, 30vw);
+  height: 2.375rem;
+  margin: 0 0.75rem 0 auto;
+  padding: 0 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+
+.search-button kbd {
+  margin-left: auto;
+  font: 0.8125rem var(--sans);
+}
+
+.tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+
+.github {
+  padding: 0 0.6rem;
+  margin-right: -0.6rem;
+}
+
+.top :is(.tool, .version, .search-button):hover {
+  background: var(--edge);
+}
+
+.sections {
+  display: flex;
+  gap: 1.75rem;
+  height: 2.625rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: 0.9063rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sections a {
+  padding-top: 0.35rem;
+  border-bottom: 3px solid transparent;
+  color: var(--dim);
+}
+
+.sections a:hover,
+.sections a[aria-current] {
+  color: inherit;
+}
+
+.sections a[aria-current] {
+  border-color: light-dark(#175fa6, #ffd43b);
+}
+
+.menu {
+  --focus: var(--link);
+  position: fixed;
+  inset: 3.4rem 1rem auto auto;
+  width: 13rem;
+  max-height: calc(100dvh - 4rem);
+  margin: 0;
+  padding: 0.375rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 0.9063rem;
+}
+
+.menu :is(a, button) {
+  display: block;
+  width: 100%;
+  padding: 0.35rem 0.7rem;
+  border-radius: 6px;
+  text-align: left;
+  outline-offset: -2px;
+}
+
+.menu :is(a, button):hover {
+  background: var(--surface-2);
+}
+
+.menu :is([aria-current], [aria-pressed="true"]) {
+  background: var(--mark);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.menu-button {
+  display: none;
+}
+
+@media (min-height: 30.01rem) {
+  /* These are sticky. Without the negative margin, the page scrolls each time one of them is focused. */
+  .bar > :is(a, button),
+  .sections a,
+  .toc-inline summary {
+    scroll-margin-top: calc(-1 * var(--top) - 4rem);
+  }
+}
+
+@media (max-width: 60rem) {
+  .menu-button {
+    display: flex;
+    margin-left: -0.6rem;
+  }
+
+  .sections {
+    gap: 1.1rem;
+    font-size: 0.875rem;
+  }
+
+  .search-button {
+    width: 10rem;
+  }
+
+  .sections {
+    mask: linear-gradient(90deg, #0000, #000 1.25rem calc(100% - 1.5rem), #0000);
+  }
+}
+
+@media (max-width: 44rem) {
+  .sections,
+  .github,
+  .version,
+  .search-button kbd {
+    display: none;
+  }
+
+  .bar {
+    gap: 0;
+    padding-right: 0.4rem;
+  }
+
+  .brand {
+    gap: 0.3rem;
+    min-width: 0;
+    font-size: clamp(0.875rem, 4.2vw, 1rem);
+    line-height: 1.1;
+    white-space: normal;
+  }
+
+  .search-button {
+    flex: none;
+    justify-content: center;
+    gap: 0;
+    width: 2.5rem;
+    margin-right: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 0;
+  }
+}
+
+@media (max-height: 30rem) {
+  .top {
+    position: relative;
+  }
+}

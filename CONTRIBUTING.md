@@ -152,6 +152,8 @@ pre-commit run --all-files
 
 ## Documentation and Translations
 
+Run `scripts/serve-docs.sh` to preview the documentation with live reload. [`docs_site/README.md`](docs_site/README.md) explains how the site is built and how to add a page.
+
 Documentation contributions are English only: the pages under `docs/` are the source of truth, and the translated documentation sites are generated from them, guided by the per-language style guides and glossaries under `i18n/<lang>/`. Never edit the generated pages under `i18n/<lang>/pages/`—the tool can't tell a hand edit from its own output, so the edit persists unchecked, is carried forward into future runs, and hides the real fix. To fix a translation, change that language's `instructions.md` or `glossary.json` (or the English page, if that's where the problem is) and re-run `translate --lang <code> --pages <page> …` for the affected pages; the fix then carries into every future run. See [`i18n/README.md`](i18n/README.md) for the details.
 
 ## Pull Requests

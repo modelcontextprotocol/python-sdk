@@ -1,0 +1,415 @@
+# The configuration of the documentation site. `Config` in docs_site/config.py defines the keys.
+name: MCP Python SDK
+version: v2
+url: https://py.sdk.modelcontextprotocol.io
+repo: https://github.com/modelcontextprotocol/python-sdk
+
+home:
+  page: index.md
+  search_title: Build MCP servers and clients in Python
+  description: The official Python SDK for the Model Context Protocol (MCP). Write tools, resources and prompts as Python functions, and connect to any MCP server.
+
+demo:
+  example: docs_src/index/tutorial001.py
+  tool_arguments: { a: 1, b: 2 }
+  resource_uri: greeting://World
+
+# Each tab in the header, then each group in its sidebar, then the pages.
+nav:
+  Get started:
+    Get started:
+      - page: get-started/index.md
+        label: Overview
+        search_title: Get started with MCP in Python
+        description: Install the MCP Python SDK, build your first server, connect it to a host and test it with an in-memory client.
+      - page: get-started/installation.md
+        search_title: Install the mcp package with uv or pip
+        description: Install the official MCP Python SDK from PyPI with uv or pip. See the required Python version, the dependencies and the optional extras.
+      - page: get-started/first-steps.md
+        search_title: "Tutorial: build your first MCP server"
+        description: Build an MCP server in Python with a tool, a resource and a prompt, and learn what hosts, clients, servers and capabilities are.
+        run_examples: true
+      - page: get-started/real-host.md
+        search_title: Connect to Claude, Cursor or VS Code
+        description: Add your Python MCP server to Claude Desktop, Claude Code, Cursor or VS Code, fix a server that doesn't show up, and publish it to PyPI.
+      - page: get-started/testing.md
+        search_title: Test an MCP server with pytest
+        description: Test your MCP server from pytest with an in-memory Client. You don't need a subprocess or a port.
+    Upgrading:
+      - page: whats-new.md
+        search_title: What's new in v2
+        description: "The main changes in v2 of the MCP Python SDK: FastMCP is now MCPServer, there is a new Client, and the 2026-07-28 protocol version is supported."
+        shows_other_apis: true
+      - page: migration.md
+        label: Migration Guide
+        search_title: "Migration guide: v1 to v2"
+        description: The breaking changes in v2 of the mcp Python package, with before and after code for MCPServer (formerly FastMCP), clients, transports and OAuth.
+        shows_other_apis: true
+      - page: deprecated.md
+        search_title: Deprecated features and their replacements
+        description: The features that the 2026-07-28 MCP specification and the Python SDK deprecate, what to use instead, and how to silence the warnings.
+    About:
+      - page: protocol-versions.md
+        search_title: MCP protocol versions and negotiation
+        description: How a Python MCP client chooses between server/discover and the initialize handshake, and how to pin a protocol version.
+      - page: fastmcp.md
+        description: How MCPServer relates to FastMCP, why the name changed, and what to do when a tutorial imports mcp.server.fastmcp.
+        shows_other_apis: true
+      - page: translations.md
+        search_title: Documentation translations
+        description: The MCP Python SDK documentation is machine translated into twelve languages. See how the translations are made and how to report a problem.
+
+  Servers:
+    Servers:
+      - page: servers/index.md
+        label: Overview
+        search_title: "MCP servers: tools, resources and prompts"
+        description: An MCPServer exposes tools, resources and prompts. Learn how they differ and find the guide for each.
+      - page: servers/tools.md
+        search_title: Define MCP tools with @mcp.tool()
+        description: Turn a Python function into an MCP tool. Covers input schemas from type hints, optional arguments, Pydantic models, async tools and annotations.
+        run_examples: true
+      - page: servers/structured-output.md
+        search_title: Structured output from MCP tools
+        description: Return a Pydantic model, TypedDict or dataclass from an MCP tool. The SDK generates the output schema and validates the result.
+        run_examples: true
+      - page: servers/resources.md
+        search_title: MCP resources and resource templates
+        description: Expose files, records and other data to an application with @mcp.resource(), using fixed URIs or resource templates.
+        run_examples: true
+      - page: servers/uri-templates.md
+        label: URI templates
+        search_title: Resource URI templates and path safety
+        description: The URI template syntax that @mcp.resource() accepts, and the path safety checks that the SDK applies to the extracted values.
+        run_examples: true
+      - page: servers/prompts.md
+        search_title: Define MCP prompts with @mcp.prompt()
+        description: Write message templates that users pick in their client. Covers arguments, multiple messages and changing the list of prompts at runtime.
+        run_examples: true
+      - page: servers/completions.md
+        search_title: "Completions: autocomplete for arguments"
+        description: Suggest values for prompt and resource template arguments as the user types, including arguments that depend on each other.
+      - page: servers/media.md
+        label: Images, audio & icons
+        search_title: Return images and audio from MCP tools
+        description: Return images, audio and embedded resources from an MCP tool, and add icons to your server, tools, resources and prompts.
+        run_examples: true
+      - page: servers/handling-errors.md
+        search_title: "Error handling: ToolError and MCPError"
+        description: When to raise ToolError or MCPError in an MCP tool, what the model sees in each case, and what happens to other exceptions.
+    Inside your handler:
+      - page: handlers/index.md
+        label: Overview
+        search_title: What an MCP handler can read and do
+        description: "Find the guides for code inside an MCP handler: Context, dependencies, lifespan, elicitation, progress, cancellation and logging."
+      - page: handlers/context.md
+        search_title: The Context object in MCP tools
+        description: Add a Context parameter to a tool to access the current request, read your server's resources and notify the client of changes.
+        run_examples: true
+      - page: handlers/dependencies.md
+        search_title: Dependency injection for MCP tools
+        description: Use Resolve to get a tool parameter's value from your own function instead of from the model. That function can have dependencies or ask the user.
+        run_examples: true
+      - page: handlers/lifespan.md
+        search_title: "Lifespan: server startup and shutdown"
+        description: Create a database pool or HTTP client when your MCP server starts, use it in your tools, and close it when the server stops.
+      - page: handlers/elicitation.md
+        search_title: "Elicitation: ask the user for input"
+        description: Ask the user a question during an MCP tool call with form mode or URL mode elicitation, and handle the request in a Python client.
+      - page: handlers/multi-round-trip.md
+        search_title: Multi-round-trip requests
+        description: How an MCP server asks for more input in the 2026-07-28 protocol, how the client retries the request, and how to protect requestState.
+      - page: handlers/sampling-and-roots.md
+        search_title: Sampling and roots (deprecated)
+        description: Request a completion from the client's model, or list the client's roots. Both still work, but the 2026-07-28 specification deprecates them.
+      - page: handlers/progress.md
+        search_title: Report progress from an MCP tool
+        description: Send progress notifications from a long-running tool with ctx.report_progress(), and receive them in a Python client.
+      - page: handlers/cancellation.md
+        search_title: Handle cancellation in MCP tools
+        description: What happens when a client cancels a tool call, how to clean up in an async tool, and how to stop a synchronous tool early.
+      - page: handlers/logging.md
+        search_title: Logging in an MCP server
+        description: Log from MCP tools with Python's standard logging module. See where the output goes and how to set the log level.
+      - page: handlers/subscriptions.md
+        search_title: "Subscriptions: notify clients of changes"
+        description: Send change notifications from an MCP server over subscriptions/listen, control who can subscribe, and share notifications between processes.
+    Advanced:
+      - page: advanced/index.md
+        label: Overview
+        search_title: Advanced server guides
+        description: Find the guides for the low-level Server, pagination, middleware, header parameters and extensions.
+      - page: advanced/low-level-server.md
+        search_title: The low-level Server class
+        description: Build an MCP server with hand-written schemas, on_* handlers and custom JSON-RPC methods, using the class that MCPServer is built on.
+        run_examples: true
+      - page: advanced/pagination.md
+        search_title: Paginate MCP list results
+        description: Return long lists one page at a time from the low-level Server, and read every page from a client with next_cursor.
+      - page: advanced/middleware.md
+        search_title: MCP server middleware
+        description: Wrap the messages that your MCP server receives to time requests, limit concurrency or show different tools to different users.
+      - page: advanced/header-parameters.md
+        search_title: Header parameters with x-mcp-header
+        description: Mark a tool argument with x-mcp-header so that clients also send it as an HTTP header, which a gateway or load balancer can route on.
+        run_examples: true
+
+  Run and deploy:
+    Run and deploy:
+      - page: run/index.md
+        search_title: Run a server over stdio or Streamable HTTP
+        description: Choose a transport and start your MCP server with mcp.run(). Covers stdio, Streamable HTTP, server settings and the mcp command.
+      - page: run/asgi.md
+        search_title: Mount an MCP server in FastAPI or Starlette
+        description: Add an MCP server to an existing ASGI app with streamable_http_app(). Covers mounting, multiple servers, paths, CORS and custom routes.
+      - page: run/deploy.md
+        search_title: Deploy and scale an MCP server
+        description: "Run a Python MCP server in production: set the Host allowlist, run behind a proxy, and use multiple workers or replicas."
+      - page: run/authorization.md
+        search_title: MCP server authorization with OAuth 2.1
+        description: Protect a Python MCP server with OAuth 2.1 bearer tokens. Write a token verifier, check scopes and read the caller's identity.
+      - page: run/opentelemetry.md
+        search_title: Trace an MCP server with OpenTelemetry
+        description: The SDK emits an OpenTelemetry span for every message a server handles. See what the spans contain, how traces propagate and how to turn tracing off.
+      - page: run/legacy-clients.md
+        search_title: Serve legacy MCP clients
+        description: One MCP server can serve clients on protocol version 2026-07-28 and on earlier versions. Covers legacy sessions, session limits and stateless_http.
+
+  Clients:
+    Clients:
+      - page: client/index.md
+        search_title: Build an MCP client in Python
+        description: Connect to an MCP server with Client. List and call tools, read resources, get prompts, set timeouts and handle errors.
+      - page: client/callbacks.md
+        label: Callbacks
+        search_title: MCP client callbacks
+        description: Pass callbacks to Client to handle elicitation, sampling and roots requests from an MCP server, and to receive its notifications.
+      - page: client/transports.md
+        label: Transports
+        search_title: "Client transports: HTTP, stdio and SSE"
+        description: Connect a Python MCP client over Streamable HTTP, stdio, SSE or in memory. Covers HTTP headers, redirects and using your own HTTP client.
+      - page: client/session-groups.md
+        label: Multiple servers
+        search_title: Connect to multiple MCP servers
+        description: Use ClientSessionGroup to connect to several MCP servers, combine their tools, avoid name collisions, and add or remove servers.
+      - page: client/subscriptions.md
+        search_title: Subscribe to changes with client.listen()
+        description: Receive notifications in a Python client when an MCP server's tools or resources change, and subscribe again if the subscription ends.
+      - page: client/caching.md
+        label: Caching
+        search_title: Cache MCP results with ttlMs and cacheScope
+        description: Set caching hints on an MCP server's list and read results, override them in a handler, and see how the Python client uses them.
+      - page: client/middleware.md
+        label: Middleware
+        search_title: MCP client middleware
+        description: Wrap the requests that a Client sends to add metadata, ask the user before a tool runs, or retry after a network error.
+    Authorization:
+      - page: client/oauth.md
+        search_title: OAuth for MCP clients
+        description: Connect a Python client to a protected MCP server. Sign in with a browser, use client credentials, or send an access token you already have.
+      - page: client/oauth-many-users.md
+        search_title: MCP OAuth for web apps with many users
+        description: Use OAuthApp to get, store and refresh tokens for each user of a web application that connects to MCP servers.
+      - page: client/oauth-customising.md
+        search_title: Customise the OAuth client
+        description: Change the OAuth settings for one MCP server, provide your own sign-in interface, exchange a JWT for a token, or replace a step of the flow.
+      - page: client/identity-assertion.md
+        search_title: Enterprise identity assertion (ID-JAG)
+        description: Let an enterprise identity provider control access to MCP servers. The client gets an ID-JAG and exchanges it for an access token.
+      - page: client/oauth-migration.md
+        search_title: Migrate from OAuthClientProvider
+        description: Replace the deprecated providers in mcp.client.auth with mcp.client.oauth in a CLI, web application or background job, and keep users signed in.
+      - page: client/oauth-clients.md
+        search_title: OAuthClientProvider (deprecated)
+        description: How to use OAuthClientProvider in existing code. The class still works but is deprecated, so use mcp.client.oauth in new code.
+
+  Extensions:
+    Extensions:
+      - page: advanced/extensions.md
+        search_title: Use MCP extensions
+        description: Enable extensions such as Skills and MCP Apps. Covers MCPServer, Client and the low-level Server.
+      - page: advanced/apps.md
+        search_title: "MCP Apps: interactive UIs for tools"
+        description: Give an MCP tool an interactive HTML interface with a ui:// resource, and keep the tool working in hosts that don't support MCP Apps.
+        run_examples: true
+      - page: advanced/skills.md
+        search_title: Serve and use Skills over MCP
+        description: Serve skills from a directory or write them in Python, use them in your agent, and offer different skills to different users.
+    Write your own:
+      - page: advanced/writing-extensions.md
+        search_title: Write an MCP extension
+        description: Write a server or client extension in Python that adds requests, notifications, tools or resources, or changes existing requests and results.
+      - page: advanced/extension-points.md
+        search_title: Extension points (SEP-3371)
+        description: The public APIs that MCP extensions use for registration, custom methods and middleware, and how they differ from SEP-3371.
+
+  API reference: {} # Generated from `reference` below.
+
+  Troubleshooting:
+    Troubleshooting:
+      - page: troubleshooting.md
+        search_title: Troubleshooting MCP errors
+        description: Error messages from the MCP Python SDK, with the cause and fix for each, including TaskGroup errors, 421 Invalid Host header and missing tools.
+
+redirects:
+  /advanced/authorization/: /run/authorization/
+  /advanced/caching/: /client/caching/
+  /advanced/deprecated/: /deprecated/
+  /advanced/identity-assertion/: /client/identity-assertion/
+  /advanced/multi-round-trip/: /handlers/multi-round-trip/
+  /advanced/oauth-clients/: /client/oauth-clients/
+  /advanced/opentelemetry/: /run/opentelemetry/
+  /advanced/session-groups/: /client/session-groups/
+  /advanced/subscriptions/: /handlers/subscriptions/
+  /advanced/uri-templates/: /servers/uri-templates/
+  /authorization/: /run/authorization/
+  /client/protocol-versions/: /protocol-versions/
+  /concepts/: /get-started/first-steps/
+  /experimental/: https://py.sdk.modelcontextprotocol.io/v1/experimental/
+  /experimental/tasks-client/: https://py.sdk.modelcontextprotocol.io/v1/experimental/tasks-client/
+  /experimental/tasks-server/: https://py.sdk.modelcontextprotocol.io/v1/experimental/tasks-server/
+  /experimental/tasks/: https://py.sdk.modelcontextprotocol.io/v1/experimental/tasks/
+  /installation/: /get-started/installation/
+  /low-level-server/: /advanced/low-level-server/
+  /protocol/: /protocol-versions/
+  /server/: /servers/
+  /testing/: /get-started/testing/
+  /tutorial/: /get-started/
+  /tutorial/completions/: /servers/completions/
+  /tutorial/context/: /handlers/context/
+  /tutorial/dependencies/: /handlers/dependencies/
+  /tutorial/elicitation/: /handlers/elicitation/
+  /tutorial/first-steps/: /get-started/first-steps/
+  /tutorial/handling-errors/: /servers/handling-errors/
+  /tutorial/lifespan/: /handlers/lifespan/
+  /tutorial/logging/: /handlers/logging/
+  /tutorial/media/: /servers/media/
+  /tutorial/progress/: /handlers/progress/
+  /tutorial/prompts/: /servers/prompts/
+  /tutorial/resources/: /servers/resources/
+  /tutorial/structured-output/: /servers/structured-output/
+  /tutorial/testing/: /get-started/testing/
+  /tutorial/tools/: /servers/tools/
+
+# The API reference. VERSIONING.md treats what it lists as public API.
+reference:
+  packages:
+    - src/mcp
+    - src/mcp-types/mcp_types
+  # Classes that users construct. All their constructor parameters and fields are listed.
+  public_constructors:
+    - mcp.client.CacheConfig
+    - mcp.client.ResultClaim
+    - mcp.client.auth.AuthorizationCodeResult
+    - mcp.client.auth.extensions.client_credentials.SignedJWTParameters
+    - mcp.client.oauth.RegisteredClient
+    - mcp.client.oauth.ServerSettings
+    - mcp.client.oauth.StepContext
+    - mcp.client.oauth.Tokens
+    - mcp.client.session_group.SseServerParameters
+    - mcp.client.session_group.StreamableHttpParameters
+    - mcp.extensions.skills.server.Skills
+    - mcp.extensions.skills.types.GetSkillResult
+    - mcp.extensions.skills.types.ListSkillsResult
+    - mcp.extensions.skills.types.SkillResource
+    - mcp.server.CacheHint
+    - mcp.server.MCPServer
+    - mcp.server.OutgoingMiddleware
+    - mcp.server.Server
+    - mcp.server.apps.ResourceCsp
+    - mcp.server.apps.ResourcePermissions
+    - mcp.server.auth.settings.AuthSettings
+    - mcp.server.mcpserver.AssistantMessage
+    - mcp.server.mcpserver.Audio
+    - mcp.server.mcpserver.Elicit
+    - mcp.server.mcpserver.Image
+    - mcp.server.mcpserver.RequestStateSecurity
+    - mcp.server.mcpserver.Resolve
+    - mcp.server.mcpserver.ResourceSecurity
+    - mcp.server.mcpserver.Sample
+    - mcp.server.mcpserver.UserMessage
+    - mcp.server.mcpserver.resources.BinaryResource
+    - mcp.server.mcpserver.resources.DirectoryResource
+    - mcp.server.mcpserver.resources.FileResource
+    - mcp.server.mcpserver.resources.HttpResource
+    - mcp.server.mcpserver.resources.TextResource
+    - mcp.server.subscriptions.ListenHandler
+    - mcp.server.subscriptions.ResourceUpdated
+    - mcp.server.transport_security.TransportSecuritySettings
+    - mcp.shared.auth.OAuthClientInformationFull
+    - mcp.shared.auth.OAuthClientMetadata
+    - mcp.shared.auth.OAuthToken
+  # Classes that the SDK constructs and users read. All their fields are listed.
+  public_fields:
+    - mcp.client.ClientRequestContext
+    - mcp.client.caching.CacheKey
+    - mcp.client.oauth.StoreKey
+    - mcp.extensions.skills.types.Skill
+    - mcp.server.ServerRequestContext
+    - mcp.server.auth.provider.IdentityAssertionParams
+    - mcp.server.lowlevel.helper_types.ReadResourceContents
+    - mcp.server.mcpserver.AcceptedElicitation
+    - mcp.server.mcpserver.CancelledElicitation
+    - mcp.server.mcpserver.DeclinedElicitation
+  exclude:
+    # Importing it only raises an error that links to the migration guide.
+    - mcp.server.fastmcp
+    # Only the SDK calls these constructors.
+    - mcp.ServerSession.__init__
+    - mcp.UriTemplate.__init__
+  mirrors:
+    mcp.types: mcp_types
+  inventories:
+    - https://docs.python.org/3/objects.inv
+    - https://docs.pydantic.dev/latest/objects.inv
+    - https://typing-extensions.readthedocs.io/en/latest/objects.inv
+  main:
+    mcp.server.MCPServer: Build a server. Register tools, resources and prompts with decorators.
+    mcp.Client: Connect to a server. Call its tools, read its resources and get its prompts.
+    mcp.server.mcpserver.Context: Report progress, ask the user for input and read the request inside a handler.
+    mcp.server.Server: Build a low-level server. Write the handler for each MCP method yourself.
+  groups:
+    Servers:
+      - mcp.server.mcpserver.Image
+      - mcp.server.mcpserver.Audio
+      - mcp.server.mcpserver.UserMessage
+      - mcp.server.mcpserver.Resolve
+      - mcp.server.mcpserver.Elicit
+      - mcp.server.ServerRequestContext
+    Server security:
+      - mcp.server.auth.provider.TokenVerifier
+      - mcp.server.auth.settings.AuthSettings
+      - mcp.server.auth.middleware.auth_context.get_access_token
+      - mcp.server.transport_security.TransportSecuritySettings
+    Clients:
+      - mcp.StdioServerParameters
+      - mcp.client.streamable_http.streamable_http_client
+      - mcp.ClientSessionGroup
+      - mcp.ClientSession
+      - mcp.client.CacheConfig
+    Client OAuth:
+      - mcp.client.oauth.BrowserAuth
+      - mcp.client.oauth.ClientCredentialsAuth
+      - mcp.client.oauth.BearerAuth
+      - mcp.client.oauth.OAuthApp
+      - mcp.client.oauth.FileOAuthStore
+    Extensions:
+      - mcp.server.apps.Apps
+      - mcp.extensions.skills.server.Skills
+      - mcp.extensions.skills.client.SkillsClientExtension
+      - mcp.server.Extension
+      - mcp.client.ClientExtension
+      - mcp.Method
+    Errors:
+      - mcp.MCPError
+      - mcp.server.mcpserver.exceptions.ToolError
+      - mcp.server.mcpserver.exceptions.ResourceNotFoundError
+      - mcp.client.oauth.OAuthError
+    Protocol types:
+      - mcp_types.Tool
+      - mcp_types.CallToolResult
+      - mcp_types.TextContent
+      - mcp_types.ToolAnnotations
+      - mcp_types.Resource
+      - mcp_types.Prompt
+      - mcp_types.ElicitResult
