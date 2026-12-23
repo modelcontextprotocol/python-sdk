@@ -6,14 +6,15 @@ speaks — so a client can learn all of that *before* it connects. An **AI
 Catalog** is the index that lists a host's cards at a well-known URL, so a client
 that knows only a domain can discover the servers behind it.
 
-This is the SDK's implementation of [SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127)
-and the companion AI Catalog discovery extension.
+The SDK provides server-side publishing helpers for
+[SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127).
+Client discovery helpers are not included.
 
 !!! warning "Experimental"
 
     Server Cards and AI Catalogs are **experimental**. Everything on this page
-    lives under `mcp.server.experimental`, `mcp.client.experimental`, and
-    `mcp.shared.experimental`, and may change — or be removed — in any release,
+    lives under `mcp.server.experimental` and `mcp.shared.experimental`,
+    and may change — or be removed — in any release,
     without a deprecation cycle. Opt in deliberately, and pin your SDK version if
     you ship on top of it.
 
@@ -35,8 +36,8 @@ sequenceDiagram
     C->>H: connect to remotes[].url (Streamable HTTP or legacy SSE)
 ```
 
-The client fetches the catalog, reads the entry for each MCP server, fetches that
-server's card, and connects to one of the `remotes` the card advertises.
+An AI Catalog entry can also embed a card inline. Cards are advisory; the live
+connection takes precedence.
 
 ## What's in a card
 
@@ -52,7 +53,8 @@ server's card, and connects to one of the `remotes` the card advertises.
 | `remotes` | Reachable HTTP endpoints. Use `streamable-http` for new servers; `sse` describes legacy servers. |
 | `meta` | Optional `_meta` extension metadata, reverse-DNS namespaced. |
 
-`name`, `version`, and `description` are the only required fields.
+When constructing a `ServerCard` directly, supply `name`, `version`, and
+`description`. The model emits the canonical `$schema` by default.
 
 ## Building and serving a card
 
@@ -69,14 +71,16 @@ standard identity attributes — the low-level `Server` here, but a high-level
 `build_server_card` reads `version`, `title`, `description`, `website_url`, and
 `icons` off the server, and raises `ValueError` if `version` or `description` is
 unset — a card cannot exist without them. The `name` you pass is the reverse-DNS
-identifier and is validated against the `namespace/name` pattern.
+identifier and is validated against the `namespace/name` pattern. Pass the
+public MCP endpoint as an absolute `url`, without credentials or template
+variables. It becomes the card's Streamable HTTP remote unless you supply
+`remotes` explicitly. The builder does not infer a URL from incoming requests.
 
 Because discovery happens *before* authentication, a client must be able to read
-both routes **unauthenticated**. `mount_server_card` and `mount_ai_catalog` append
-their routes to `app.router.routes`, so they sit *inside* the same app — that
-places them ahead of any per-route auth dependencies, but it does **not** exempt
-them from authentication enforced as global ASGI middleware, which wraps every
-request the app handles. If you gate the app with auth middleware, either exclude
+both routes **unauthenticated**. `mount_server_card` and `mount_ai_catalog` place
+their routes before existing routes, including catch-all routes. They do **not**
+exempt them from authentication enforced as global ASGI middleware. If you gate
+the app with auth middleware, either exclude
 the discovery paths there (e.g. skip enforcement for the card path and
 `/.well-known/ai-catalog.json`) or serve the card and catalog from a separate,
 unauthenticated sub-app mounted alongside the protected one. If you mount the MCP
@@ -132,48 +136,6 @@ If-None-Match: "6b86b273ff34fce19d6b804eff5a3f57…"
 
 The catalog is served from the well-known path
 `/.well-known/ai-catalog.json`.
-
-## Discovering servers from a client
-
-The one-call flow takes a host URL and returns validated `ServerCard` objects for
-every MCP server the host advertises:
-
-```python title="client.py"
---8<-- "docs_src/server_cards/tutorial003.py"
-```
-
-`discover_server_cards` resolves the well-known catalog, then fetches and
-validates each referenced card. Malformed documents raise
-`pydantic.ValidationError`; a card that omits `$schema` is tolerated and
-defaulted to the current v1 schema URL.
-
-Server Cards are advisory. Verify advertised identity, protocol versions and
-other runtime information against the live connection, which takes precedence.
-`Remote.extensions_info` carries pre-connection metadata; it does not indicate
-extension support, which is negotiated through `server/discover`. The client
-helpers retain this metadata only for concrete remote URLs on the same HTTPS
-origin as the fetched card and only if no redirect crossed origins. They omit
-it for inline cards, local files and templated remotes whose origin has not been
-verified after substitution.
-
-If you want to inspect the catalog before fetching cards, compose the lower-level
-helpers — `well_known_ai_catalog_url`, `fetch_ai_catalog`, and
-`fetch_server_card`:
-
-```python title="client_lowlevel.py"
---8<-- "docs_src/server_cards/tutorial004.py"
-```
-
-!!! warning "Discovery fetches untrusted URLs"
-
-    A catalog can advertise cards on other origins. `discover_server_cards`
-    uses a separate client for those cards by default and rejects them when
-    given an `http_client`, so credentials cannot be forwarded. Discovery does
-    not follow cross-origin redirects. Loopback and intranet servers are valid
-    discovery targets; when discovering untrusted hosts, supply a client that
-    enforces your address and timeout policy. To inspect external links before
-    fetching, use the lower-level helpers. To read a card from disk, use
-    `load_server_card`.
 
 ## Catalog identifiers
 

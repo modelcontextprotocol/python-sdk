@@ -7,7 +7,6 @@ suitable for pre-connection discovery. See
 ``mcp.shared.experimental.server_card.types`` for the model definitions.
 
 * Servers generate and serve a card with ``mcp.server.experimental.server_card``.
-* Clients ingest one with ``mcp.client.experimental.server_card``.
 """
 
 from mcp.shared.experimental.server_card.types import (

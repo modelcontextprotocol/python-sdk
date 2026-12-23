@@ -7,7 +7,6 @@ published at ``/.well-known/ai-catalog.json`` for domain-level discovery. See
 ``mcp.shared.experimental.ai_catalog.types`` for the model definitions.
 
 * Servers generate and serve a catalog with ``mcp.server.experimental.ai_catalog``.
-* Clients ingest one with ``mcp.client.experimental.ai_catalog``.
 """
 
 from mcp.shared.experimental.ai_catalog.types import (

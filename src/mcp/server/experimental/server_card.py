@@ -7,11 +7,11 @@ recommended location is ``<streamable-http-url>/server-card`` — pass ``path`` 
 match the MCP endpoint (e.g. ``/mcp/server-card`` when the server is mounted at
 ``/mcp``)::
 
-    card = build_server_card(server, name="com.example/dice-roller", remotes=[...])
+    card = build_server_card(server, name="com.example/dice-roller", url="https://dice.example.com/mcp")
     mount_server_card(server.streamable_http_app(), card, path="/mcp/server-card")
 
-Clients learn the card's URL from a catalog entry, so any reachable path works;
-the convention gives publishers a predictable default.
+``url`` is the server's public MCP endpoint. The card is built from explicit
+configuration and never from a request's ``Host`` header.
 
 A hosted card is only discoverable once it is registered in an AI Catalog (see
 ``mcp.server.experimental.ai_catalog``); clients learn a card's URL from a
@@ -22,6 +22,7 @@ serving it, use ``card.model_dump_json(by_alias=True, exclude_none=True)``.
 from __future__ import annotations
 
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -68,6 +69,7 @@ def build_server_card(
     server: _ServerIdentity,
     *,
     name: str,
+    url: str,
     remotes: list[Remote] | None = None,
     repository: Repository | None = None,
     meta: dict[str, Any] | None = None,
@@ -78,11 +80,16 @@ def build_server_card(
     explicitly because a server's display ``name`` is free-form. The version,
     title, description, website and icons are taken from ``server``.
 
+    ``url`` is the public Streamable HTTP endpoint. Unless ``remotes`` is
+    given, it becomes the card's only remote.
+
     Args:
         server: A low-level ``Server`` or high-level ``MCPServer`` (anything
             exposing the standard identity attributes).
         name: Reverse-DNS server name, e.g. ``"io.modelcontextprotocol/everything"``.
-        remotes: Remote endpoints to advertise.
+        url: Absolute public ``http(s)`` URL of the MCP endpoint, without
+            credentials or template variables.
+        remotes: Remote endpoints to advertise instead of ``url``.
         repository: Optional source repository metadata.
         meta: Optional ``_meta`` extension metadata.
 
@@ -90,11 +97,12 @@ def build_server_card(
         A validated :class:`ServerCard`.
 
     Raises:
-        ValueError: If ``server`` has no ``version`` or ``description`` set; both
-            are required on a card.
+        ValueError: If ``url`` is not a public endpoint URL, or ``server`` has no
+            ``version`` or ``description`` set; both are required on a card.
         pydantic.ValidationError: If the resulting card is invalid (e.g. ``name``
             is not reverse-DNS).
     """
+    _validate_endpoint_url(url)
     if not server.version:
         raise ValueError("server.version must be set to build a Server Card")
     if not server.description:
@@ -106,10 +114,26 @@ def build_server_card(
         title=server.title,
         website_url=server.website_url,
         icons=server.icons,
-        remotes=remotes,
+        remotes=remotes if remotes is not None else [Remote(type="streamable-http", url=url)],
         repository=repository,
         _meta=meta,
     )
+
+
+def _validate_endpoint_url(url: str) -> None:
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        parts = None
+    if (
+        parts is None
+        or parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or "@" in parts.netloc
+        or any(char.isspace() or char in "{}\\" for char in url)
+    ):
+        raise ValueError("url must be an absolute http(s) endpoint URL without credentials or templates")
 
 
 def server_card_route(card: ServerCard, *, path: str = "/server-card") -> Route:

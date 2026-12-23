@@ -3,7 +3,7 @@ from mcp.server.experimental.server_card import build_server_card, mount_server_
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.experimental.ai_catalog import AICatalog
-from mcp.shared.experimental.server_card import Remote, Repository
+from mcp.shared.experimental.server_card import Repository
 
 # The card's identity is read from the server: version and description are
 # required (a card without them cannot be built), title/website/icons are copied
@@ -17,12 +17,13 @@ server = Server(
 )
 
 # `name` is the reverse-DNS `namespace/name` identifier, passed explicitly
-# because the server's display name is free-form. `remotes` advertises where the
-# server can actually be reached.
+# because the server's display name is free-form. Pass the configured public MCP
+# endpoint explicitly; it is not inferred from the request.
+endpoint_url = "https://dice.example.com/mcp"
 card = build_server_card(
     server,
     name="com.example/dice-roller",
-    remotes=[Remote(type="streamable-http", url="https://dice.example.com/mcp")],
+    url=endpoint_url,
     repository=Repository(url="https://github.com/example/dice", source="github"),
 )
 
@@ -42,6 +43,6 @@ security = TransportSecuritySettings(
 app = server.streamable_http_app(transport_security=security)
 mount_server_card(app, card, path="/mcp/server-card")
 
-card_url = "https://dice.example.com/mcp/server-card"
+card_url = f"{endpoint_url}/server-card"
 catalog = AICatalog(spec_version="1.0", entries=[server_card_entry(card, card_url)])
 mount_ai_catalog(app, catalog)
