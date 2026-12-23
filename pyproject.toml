@@ -287,8 +287,9 @@ MD033 = false    # no-inline-html Inline HTML
 MD041 = false    # first-line-heading/first-line-h1
 MD046 = false    # indented-code-blocks
 MD059 = false    # descriptive-link-text
-# no-emphasis-as-heading: the default punctuation, plus the Hindi full stop
-MD036.punctuation = ".,;:!?。，；：！？।"
+# no-emphasis-as-heading: the default punctuation, plus the Hindi full stop.
+# Escaped, because the package build does not read this file as UTF-8 on Windows.
+MD036.punctuation = ".,;:!?\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u0964"
 
 # https://coverage.readthedocs.io/en/latest/config.html#run
 [tool.coverage.run]
