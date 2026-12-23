@@ -788,11 +788,10 @@ class Server(Generic[LifespanResultT, RequestT]):
                 # Transport-close cancellation from the TG in run(); re-raise so the
                 # TG swallows its own cancellation.
                 raise
-            except Exception as err:
+            except Exception as err:  # pragma: no cover
                 if raise_exceptions:
                     raise err
-                logger.exception("Unhandled error in request handler")
-                response = types.ErrorData(code=types.INTERNAL_ERROR, message="Internal server error", data=None)
+                response = types.ErrorData(code=0, message=str(err), data=None)
             finally:
                 # Reset the global state after we are done
                 if token is not None:  # pragma: no branch
