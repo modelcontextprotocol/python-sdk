@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% set content_language = "en" if page.in_english else language.hreflang %}
+{% set only_page_in_section = page.nav|map(attribute="links")|map("length")|sum == 1 %}
+
+{% macro heading_link(heading) %}<a href="#{{ heading.id }}">{{ heading.text }}</a>{% endmacro %}
+
+{% macro contents() %}
+  <ul lang="{{ content_language }}">
+    {% for heading, children in outline(page.headings) %}
+      <li>
+        {{ heading_link(heading) }}
+        {% if children %}<ul>{% for child in children %}<li>{{ heading_link(child) }}</li>{% endfor %}</ul>{% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+
+{% block kind %}{{ "reference" if is_api else "guide" }}{{ " single no-sidebar" if only_page_in_section }}{% endblock %}
+
+{% block body %}
+  {% if page.headings|length > 1 %}
+    <nav class="toc{{ ' long' if page.headings|length > 30 and not is_api }}" aria-labelledby="toc-title">
+      <p id="toc-title">{{ t("On this page") }}</p>
+      {{ contents() }}
+    </nav>
+  {% endif %}
+  <main id="main-content" tabindex="-1">
+    {% if page.headings|length > 1 %}
+      <details class="toc-inline">
+        <summary>
+          {{ icon("right") }}{{ t("On this page") }} <span lang="{{ content_language }}">{{ page.title }}</span>
+        </summary>
+        {{ contents() }}
+      </details>
+    {% endif %}
+    <div class="page-top">
+      <nav class="crumbs" aria-label="{{ t('Breadcrumb') }}">
+        {% for crumb in page.crumbs if (crumb.label, crumb.url) != (page.title, page.url) %}
+          <a href="{{ crumb.url }}">{{ crumb.label }}</a>
+        {% endfor %}
+      </nav>
+      <button class="quiet" data-copy-page="{{ markdown_url }}">
+        {{ icon("copy") }}{{ t("Copy as Markdown") }}
+        {% if language.prefix %}<span lang="en">(English)</span>{% endif %}
+      </button>
+    </div>
+
+    <h1 lang="{{ content_language }}"{% if page.title_id %} id="{{ page.title_id }}"{% endif %}>
+      {{- breakable(page.title) if is_api else page.title -}}
+    </h1>
+    <article class="prose" lang="{{ content_language }}">{{ page.html|safe }}</article>
+
+    {% if page.symbols %}
+      <section class="page-apis">
+        <h2>{{ t("API used on this page") }}</h2>
+        <ul>
+          {% for symbol in page.symbols %}
+            <li><a href="{{ symbol.url }}" data-symbol="{{ symbol.path }}">{{ symbol.name }}</a></li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+    {% if not is_api %}
+      <nav class="pager" aria-label="{{ t('Previous') }} / {{ t('Next') }}">
+        {% if previous %}
+          <a rel="prev" href="{{ previous.url }}"><small>{{ t("Previous") }}</small> {{ previous.title }}</a>
+        {% endif %}
+        {% if next %}
+          <a rel="next" href="{{ next.url }}"><small>{{ t("Next") }}</small> {{ next.title }}</a>
+        {% endif %}
+      </nav>
+      <p class="page-links">
+        <a href="{{ site.repo }}/blob/main/docs/{{ page.source }}">{{ t("View page source") }}</a>
+        <a href="{{ site.repo }}/issues/new/choose">{{ t("Report a problem") }}</a>
+      </p>
+    {% endif %}
+  </main>
+{% endblock %}

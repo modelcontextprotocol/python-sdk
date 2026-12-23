@@ -1,0 +1,267 @@
+/* The sidebar and "On this page". */
+
+.sidebar,
+.toc {
+  position: sticky;
+  inset: var(--top) auto auto;
+  max-height: calc(100dvh - var(--top));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.sidebar {
+  display: block;
+  width: auto;
+  height: calc(100dvh - var(--top));
+  margin: 0 0 0 -0.75rem;
+  padding: 0.6rem 1rem 2rem 0;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+:is(.sidebar, .toc, .toc-inline, .page-apis) ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar p {
+  margin: 1.6rem 0.75rem 0.4rem;
+  color: var(--ink);
+  font-weight: 620;
+}
+
+.sidebar a {
+  display: block;
+  padding: 0.34rem 0.75rem;
+  border-radius: 7px;
+}
+
+.sidebar .menu-only,
+.sidebar summary {
+  display: none;
+}
+
+.sidebar a:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.sidebar a[aria-current] {
+  background: var(--mark);
+  color: var(--ink);
+  font-weight: 580;
+}
+
+.toc {
+  grid-area: 1/3;
+  padding: 2.2rem 0;
+  font-size: 0.8438rem;
+  color: var(--muted);
+}
+
+.toc p {
+  margin: 0 0 0.6rem;
+  color: var(--ink);
+  font-weight: 620;
+}
+
+.toc a {
+  display: block;
+  padding: 0.32rem 0 0.32rem 0.85rem;
+  box-shadow: inset 1px 0 var(--line);
+}
+
+.toc ul ul a {
+  padding-left: 1.6rem;
+}
+
+.toc a:hover {
+  color: var(--ink);
+}
+
+.toc a[aria-current] {
+  color: var(--link);
+  box-shadow: inset 2px 0 var(--link);
+}
+
+/* A long list shows only the subheadings of the current heading. */
+.toc.long li:not(:has([aria-current]), :has(:focus-visible)) > ul {
+  display: none;
+}
+
+.toc-inline {
+  display: none;
+  position: sticky;
+  top: var(--top);
+  z-index: 5;
+  margin: -1.75rem -0.8rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 0.875rem;
+}
+
+.toc-inline summary {
+  white-space: nowrap;
+}
+
+.toc-inline summary span {
+  margin-left: auto;
+  padding-left: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.toc-inline > ul {
+  overscroll-behavior: contain;
+  position: absolute;
+  inset: 100% 0 auto;
+  max-height: 60dvh;
+  padding: 0.5rem 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.toc-inline summary,
+.received summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.8rem;
+  font-weight: 520;
+  list-style: none;
+}
+
+:is(.toc-inline, .received) summary::-webkit-details-marker {
+  display: none;
+}
+
+.toc-inline a {
+  display: block;
+  padding: 0.35rem 1rem;
+  color: var(--link);
+}
+
+.toc-inline ul ul {
+  padding-left: 1rem;
+}
+
+@media (min-width: 60.01rem) {
+  .no-sidebar .sidebar {
+    display: none;
+  }
+
+  .single .toc {
+    display: block;
+    grid-area: 1/1;
+  }
+
+  .single .toc a {
+    padding-block: 0.45rem;
+  }
+
+  .single .toc-inline {
+    display: none;
+  }
+}
+
+@media (max-width: 78rem) {
+  .toc {
+    display: none;
+  }
+
+  .toc-inline {
+    display: block;
+  }
+}
+
+@media (max-width: 60rem) {
+  /* In a narrow window the sidebar is a popover, and it lists every section. */
+  .sidebar {
+    display: none;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(22rem, 90vw);
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0.5rem 0.75rem 2rem;
+    font-size: 1rem;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+  }
+
+  /* A click on the backdrop closes the sidebar without also clicking what is behind it. */
+  body:has(.sidebar:popover-open) {
+    pointer-events: none;
+  }
+
+  .sidebar:popover-open {
+    display: block;
+  }
+
+  .sidebar .menu-only {
+    display: block;
+  }
+
+  .sidebar::backdrop {
+    background: #06121f99;
+  }
+
+  .sidebar a {
+    padding-block: 0.65rem;
+  }
+
+  .sidebar .tool {
+    display: flex;
+    position: sticky;
+    top: 0;
+    margin-left: auto;
+    background: var(--bg);
+    color: var(--ink);
+  }
+
+  .sidebar summary,
+  .section-link a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.7rem 0.75rem;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .sidebar summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .sidebar ul {
+    margin-left: 0.75rem;
+  }
+
+  .sidebar p {
+    margin: 0.9rem 1.5rem 0.2rem;
+    font-size: 0.8438rem;
+  }
+
+  .sidebar .repeat {
+    display: none;
+  }
+}
+
+@media (max-height: 30rem) {
+  .toc-inline {
+    position: relative;
+    top: 0;
+  }
+}

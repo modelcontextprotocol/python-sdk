@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block kind %}home no-sidebar{% endblock %}
+
+{% block body %}
+  <main id="main-content" tabindex="-1">
+    <div class="hero">
+      <svg class="hero-mark" aria-hidden="true"><use href="#i-mcp"></use></svg>
+      <div class="wrap">
+        <h1 id="{{ page.title_id }}">{{ t("Build MCP servers and clients in Python") }}</h1>
+        <p>{{ t("The official Python SDK for the Model Context Protocol, an open standard for connecting AI applications to tools and data.") }}</p>
+        <div class="actions">
+          <a class="button primary" href="{{ language.prefix }}/get-started/first-steps/">{{ t("Build a server") }}</a>
+          <a class="button" href="{{ language.prefix }}/client/">{{ t("Build a client") }}</a>
+          <div class="install">
+            <code>uv add "mcp[cli]"</code>
+            <button class="copy" data-copy aria-label="{{ t('Copy code') }}">{{ icon("copy") }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="wrap">
+      <div class="demo">
+        {{ home.example }}
+        <div class="tabs">
+          <div role="tablist" aria-label="{{ t('What the client receives') }}">
+            {% for call in home.calls %}
+              <button role="tab" id="demo-tab-{{ loop.index }}" aria-controls="demo-panel-{{ loop.index }}"
+                      aria-selected="{{ loop.first|lower }}" tabindex="{{ 0 if loop.first else -1 }}"
+                      data-lines="{{ call.lines }}">{{ call.method }}</button>
+            {% endfor %}
+          </div>
+          {% for call in home.calls %}
+            <div role="tabpanel" id="demo-panel-{{ loop.index }}" aria-labelledby="demo-tab-{{ loop.index }}"
+                 tabindex="0"{{ " hidden" if not loop.first }}>
+              <pre class="call" translate="no"><code>{{ highlight(call.code, "python") }}</code></pre>
+              <pre translate="no"><code>{{ highlight(call.result, "json") }}</code></pre>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+      <p class="caption">{{ t("A complete MCP server, and the main fields of each result that a client receives from it.") }}</p>
+
+      <div lang="{{ 'en' if page.in_english else language.hreflang }}">
+        <div class="prose intro">{{ home.intro }}</div>
+        {% for section in home.sections %}
+          <section class="prose band band-{{ section.id }}">{{ section.heading }}<div>{{ section.body }}</div></section>
+        {% endfor %}
+      </div>
+    </div>
+  </main>
+{% endblock %}

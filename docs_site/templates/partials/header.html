@@ -1,0 +1,46 @@
+<header class="top">
+  <div class="bar">
+    <button class="tool menu-button" popovertarget="site-menu" aria-label="{{ t('Menu') }}">{{ icon("menu") }}</button>
+    <a class="brand" href="{{ language.prefix }}/">{{ icon("mcp") }}<span><b>MCP</b> Python SDK</span></a>
+
+    <button class="version" popovertarget="versions">{{ site.version }}{{ icon("down") }}</button>
+    <div class="menu" id="versions" popover>
+      <a href="{{ page.url }}" aria-current="true">{{ site.version }}</a>
+      <a href="{{ site.url }}/v1/">v1</a>
+      <hr>
+      <a href="{{ language.prefix }}/migration/">{{ t("Migration Guide") }}</a>
+      <a href="{{ site.repo }}/releases">{{ t("Release notes") }}</a>
+    </div>
+
+    <button class="search-button" data-search aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
+      {{ icon("search") }}<span>{{ t("Search") }}</span><kbd aria-hidden="true">Ctrl K</kbd>
+    </button>
+
+    <button class="tool" popovertarget="languages" aria-label="{{ t('Language') }}">{{ icon("globe") }}</button>
+    <div class="menu" id="languages" popover>
+      {% for other in languages %}
+        {% if other == language %}
+          <a lang="{{ other.hreflang }}" href="{{ page.url }}" aria-current="true">{{ other.name }}</a>
+        {% else %}
+          <a lang="{{ other.hreflang }}" href="{{ other.prefix }}{{ english_url or '/' }}">{{ other.name }}</a>
+        {% endif %}
+      {% endfor %}
+    </div>
+
+    <button class="tool" popovertarget="themes" aria-label="{{ t('Theme') }}">{{ icon("theme") }}</button>
+    <div class="menu" id="themes" popover>
+      <button value="">{{ t("System") }}</button>
+      <button value="light">{{ t("Light") }}</button>
+      <button value="dark">{{ t("Dark") }}</button>
+    </div>
+
+    <a class="tool github" href="{{ site.repo }}">{{ icon("github") }}GitHub</a>
+  </div>
+  <nav class="sections" aria-label="{{ t('Sections') }}">
+    {% for section in sections %}
+      <a href="{{ section.url }}"{% if section.label == page.section %} aria-current="true"{% endif %}>
+        {{- section.label -}}
+      </a>
+    {% endfor %}
+  </nav>
+</header>

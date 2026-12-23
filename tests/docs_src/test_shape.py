@@ -37,7 +37,7 @@ symbol is still exported.
 """
 
 _INCLUDE_DIRECTIVE = re.compile(r"(?:--8<--\s*\"|<!-- snippet-source\s+)(docs_src/[^\s\"]+)")
-"""A `--8<-- "docs_src/..."` mkdocs include or a `<!-- snippet-source docs_src/... -->` README marker."""
+"""A `--8<-- "docs_src/..."` include or a `<!-- snippet-source docs_src/... -->` README marker."""
 
 
 def _rel(path: Path) -> str:
@@ -138,7 +138,7 @@ def test_every_example_is_included_by_a_page() -> None:
 def test_every_included_path_exists() -> None:
     """Every `docs_src/` path a page includes exists on disk.
 
-    `zensical build --strict` also enforces this, but only when the docs are
+    `python -m docs_site build` also enforces this, but only when the docs are
     built; this puts the same guarantee inside the ordinary `pytest` run.
     """
     missing = sorted(filterfalse(_is_real_file, _referenced_examples()))

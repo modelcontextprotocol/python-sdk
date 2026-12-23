@@ -1,0 +1,32 @@
+{# The sidebar lists the current section. In a narrow window it is the menu, and also shows the .menu-only parts. #}
+{% macro link(target) -%}
+  <a href="{{ target.url }}"{% if target.url == page.url %} aria-current="page"{% endif %}>{{ target.label }}</a>
+{%- endmacro %}
+<nav class="sidebar" id="site-menu" popover aria-label="{{ t('Pages') }}">
+  <button class="tool menu-only" popovertarget="site-menu" popovertargetaction="hide" autofocus
+          aria-label="{{ t('Close') }}">
+    {{ icon("close") }}
+  </button>
+  {% for section in sections %}
+    {% set here = section.label == page.section %}
+    {% set groups = page.nav if here and page.nav else section.groups %}
+    {% if groups|map(attribute="links")|map("length")|sum > 1 %}
+      <details class="{{ 'here' if here else 'menu-only' }}"{{ " open" if here or (loop.first and not page.nav) }}>
+        <summary>{{ section.label }}{{ icon("right") }}</summary>
+        {% for group in groups %}
+          <p{% if group.label == section.label %} class="repeat"{% endif %}>{{ group.label }}</p>
+          <ul aria-label="{{ group.label }}">
+            {% for target in group.links %}<li>{{ link(target) }}</li>{% endfor %}
+          </ul>
+        {% endfor %}
+      </details>
+    {% else %}
+      <div class="menu-only section-link">{{ link(section) }}</div>
+    {% endif %}
+  {% endfor %}
+  <div class="menu-only">
+    <hr>
+    <a href="{{ site.url }}/v1/">{{ t("v1 docs") }}</a>
+    <a href="{{ site.repo }}">GitHub</a>
+  </div>
+</nav>

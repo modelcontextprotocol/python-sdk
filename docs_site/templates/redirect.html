@@ -1,0 +1,10 @@
+{# GitHub Pages cannot send an HTTP redirect. The script keeps the anchor, which the meta tag would drop. #}
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>This page moved</title>
+<link rel="canonical" href="{{ canonical }}">
+<script>location.replace({{ target | tojson }} + location.hash);</script>
+<meta http-equiv="refresh" content="0; url={{ target }}">
+<a href="{{ url }}">This page moved</a>
+</html>

@@ -1,0 +1,275 @@
+/* API reference. The markup is in reference/templates/page.html. */
+.api-body {
+  container-type: inline-size;
+}
+.api-body :is(p, dd, li) {
+  overflow-wrap: anywhere;
+}
+.api-body .api-lead {
+  margin-top: 0;
+  font-size: 1.125rem;
+  color: var(--muted);
+}
+
+.api-body .api-meta,
+.api-body .api-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+}
+.api-body .api-meta {
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+  scroll-margin-top: 12rem;
+}
+.api-body .api-meta > * {
+  min-width: 0;
+}
+.api-body a.api-source {
+  margin-inline-start: auto;
+  padding-block: 0.125rem;
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.api-body a.api-source:hover {
+  color: var(--link);
+}
+.api-tag {
+  padding: 0 0.5rem;
+  border-radius: 0.3125rem;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 500 0.8125rem/1.7 var(--sans);
+  white-space: nowrap;
+}
+.api-tag.required {
+  background: var(--mark);
+  color: var(--ink);
+}
+.api-tag.deprecated,
+.api-deprecated {
+  background: light-dark(#fdf0ec, #38201b);
+  color: light-dark(#8f2d12, #ffc2b0);
+}
+.api-deprecated {
+  margin: 1rem 0;
+  padding: 0.625rem 1rem;
+  border-radius: var(--radius);
+}
+.api-body .api-deprecated :is(p, strong) {
+  margin: 0;
+  color: inherit;
+}
+
+.api-body pre.sig {
+  margin: 0.75rem 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  overflow-x: auto;
+}
+
+.api-body .api-member {
+  margin-top: 2.5rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--line);
+}
+.api-body h2 + .api-member {
+  margin-top: 1rem;
+  padding-top: 0;
+  border: 0;
+}
+.api-body .api-index + .api-member {
+  padding-top: 0;
+  border: 0;
+}
+.api-body .api-head h3 {
+  margin: 0;
+  min-width: 0;
+  font: 600 1.125rem/1.4 var(--mono);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.api-body .api-head h3 a {
+  color: var(--ink);
+  font-weight: inherit;
+  text-decoration: none;
+}
+.api-body .api-head h3 a:hover {
+  text-decoration: underline;
+}
+.api-body h3:target a,
+.api-body :target > dt .api-name {
+  background: var(--mark);
+  box-shadow: 0 0 0 0.25rem var(--mark);
+}
+.api-body p.api-label {
+  margin: 1.5rem 0 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+.api-body .api-label + * {
+  margin-top: 0;
+}
+
+/* Parameters, fields and exceptions */
+.api-body :is(.api-rows, .api-index) {
+  max-width: none;
+  margin: 0.5rem 0 1rem;
+}
+.api-body :is(.api-rows, .api-index) > div {
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--line);
+}
+.api-body :is(.api-rows, .api-index) :is(dt, dd) {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
+.api-body .api-rows > div[id] {
+  padding: 0.875rem 0;
+}
+.api-body .api-rows dt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.625rem;
+}
+.api-body .api-rows dd > * {
+  margin-block: 0.5rem 0;
+}
+.api-body .api-rows dd > :first-child {
+  margin-top: 0.125rem;
+}
+.api-body :is(code.api-name, code.api-type, .api-default, .api-main code) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 0.8125rem/1.85 var(--mono);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.api-body dt code.api-name,
+.api-body dt code.api-type:first-child {
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.api-body .api-type a {
+  font-weight: inherit;
+}
+
+/* Names with summaries */
+.api-body .api-index {
+  border-bottom: 1px solid var(--line);
+}
+.api-body .api-index dt a {
+  display: inline-block;
+  font: 500 0.875rem/1.75 var(--mono);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.api-body .api-index dt a:hover {
+  text-decoration: underline;
+}
+.api-body .api-index > div:has(:target) {
+  background: var(--mark);
+}
+
+.api-body .api-guides {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 1rem;
+  margin: 1.25rem 0;
+  font-size: 0.875rem;
+  line-height: 1.75;
+}
+.api-guides > span {
+  color: var(--muted);
+}
+.api-guides summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.api-guides details[open] {
+  flex-basis: 100%;
+}
+.api-guides details a {
+  display: inline-block;
+  margin-inline-end: 0.75rem;
+}
+
+/* Landing page */
+.api-main {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.75rem 0;
+}
+.api-body .api-main a {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 1.125rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.api-body .api-main a:hover {
+  border-color: var(--link);
+}
+.api-body .api-main b {
+  color: var(--link);
+  font: 600 1.25rem/1.3 var(--mono);
+  letter-spacing: -0.02em;
+}
+.api-body .api-main a code {
+  margin-top: auto;
+  color: var(--muted);
+}
+.api-package {
+  border-top: 1px solid var(--line);
+}
+.api-package summary {
+  padding: 0.625rem 0;
+  cursor: pointer;
+}
+.api-package summary b {
+  margin-inline: 0.25rem 0.5rem;
+  color: var(--ink);
+  font: 600 0.875rem var(--mono);
+}
+.api-package summary span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.api-body .api-package .api-index {
+  margin: 0 0 0 1.25rem;
+  border: 0;
+}
+
+@container (min-width: 36rem) {
+  .api-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .api-body .api-index > div {
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: baseline;
+  }
+  .api-body .api-package .api-index > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

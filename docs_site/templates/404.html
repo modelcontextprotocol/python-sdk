@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block kind %}not-found no-sidebar{% endblock %}
+
+{% block body %}
+  <main id="main-content" tabindex="-1">
+    <h1>Page not found</h1>
+    <div class="prose">
+      <p>This page may have moved. Search for it, or look in the <a href="{{ site.url }}/v1/">v1 docs</a>.</p>
+      <p><button class="button primary" data-search>Search the docs</button></p>
+    </div>
+  </main>
+{% endblock %}

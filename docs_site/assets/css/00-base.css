@@ -1,0 +1,214 @@
+/* Fonts, colours and element defaults. The files in this directory are joined, in order, into site.css. */
+
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(fonts/geist-latin-wght-normal.woff2);
+  unicode-range: U+0-FF, U+131, U+152-153, U+2000-206F;
+}
+
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(fonts/geist-latin-ext-wght-normal.woff2);
+  unicode-range: U+100-130, U+132-151, U+154-2BA;
+}
+
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(fonts/geist-cyrillic-wght-normal.woff2);
+  unicode-range: U+400-45F, U+490-491;
+}
+
+@font-face {
+  font-family: Geist;
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(fonts/geist-latin-wght-italic.woff2);
+  unicode-range: U+0-FF, U+2000-206F;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url(fonts/geist-mono-latin-wght-normal.woff2);
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #111a26);
+  --surface: light-dark(#f6f8fa, #172231);
+  --surface-2: light-dark(#ebeff4, #213044);
+  --ink: light-dark(#0e1c2b, #f2f5f9);
+  --text: light-dark(#2a3746, #ccd4de);
+  --muted: light-dark(#546274, #9daaba);
+  --line: light-dark(#e1e6ec, #27364a);
+  --line-strong: light-dark(#8592a3, #68778a);
+  --link: light-dark(#175fa6, #86bef5);
+  --mark: light-dark(#fff5cc, #1e3854);
+  --code-bg: light-dark(#f9fafc, #0d151f);
+  --blue: light-dark(#12395f, #102b47);
+  --yellow: #ffd43b;
+  --sans: Geist, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
+  --radius: 10px;
+  --top: 6.25rem;
+  --gutter: 2rem;
+  --measure: 44rem;
+  --shadow: 0 12px 40px -8px light-dark(#0e1c2b38, #000a);
+  scroll-padding-top: calc(var(--top) + 1.25rem);
+  -webkit-text-size-adjust: 100%;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.7 var(--sans);
+  overflow-wrap: break-word;
+  font-variant-ligatures: no-common-ligatures;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+}
+
+summary {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus, var(--link));
+  outline-offset: 2px;
+}
+
+main:focus-visible {
+  outline: 0;
+}
+
+:is(pre, summary, [role="tab"], [role="tabpanel"]):focus-visible,
+:is(.sidebar, .toc, .sections) a:focus-visible {
+  outline-offset: -2px;
+}
+
+.icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.skip {
+  position: fixed;
+  z-index: 30;
+  top: -5rem;
+  left: 1rem;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  background: var(--yellow);
+  color: #0e1c2b;
+  font-weight: 600;
+}
+
+.skip:focus {
+  top: 0.5rem;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+summary .icon {
+  width: 0.9rem;
+}
+
+[open] > summary .icon {
+  rotate: 90deg;
+}
+
+:lang(ja) {
+  line-break: strict;
+}
+
+:lang(ko) {
+  word-break: keep-all;
+}
+
+@media (max-width: 78rem) {
+  :root {
+    scroll-padding-top: calc(var(--top) + 3.75rem);
+  }
+}
+
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 1.5rem;
+  }
+}
+
+@media (max-width: 44rem) {
+  :root {
+    --top: 3.625rem;
+    --gutter: 1rem;
+  }
+}
+
+@media (max-height: 30rem) {
+  :root {
+    scroll-padding-top: 1rem;
+  }
+}

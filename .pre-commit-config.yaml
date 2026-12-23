@@ -11,6 +11,9 @@ repos:
     hooks:
       - id: prettier
         types_or: [yaml, json5]
+      - id: prettier
+        name: prettier (docs site)
+        files: ^docs_site/.*\.(css|js)$
 
   - repo: https://github.com/igorshubovych/markdownlint-cli
     rev: v0.45.0

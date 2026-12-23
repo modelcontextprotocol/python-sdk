@@ -1,0 +1,149 @@
+{# One macro for each class in blocks.py. The styles are in assets/api.css. #}
+
+{% macro type(code) -%}
+<code class="api-type">
+  {%- for text, path in code %}
+    {%- set url = renderer.link(path) %}
+    {%- if url %}<a href="{{ url }}">{{ text }}</a>{% else %}{{ text }}{% endif %}
+  {%- endfor -%}
+</code>
+{%- endmacro %}
+
+{% macro source(obj) -%}
+<a class="api-source" href="{{ renderer.source(obj) }}" aria-label="Source of {{ obj.name }}">Source</a>
+{%- endmacro %}
+
+{% macro intro(block) %}
+<p class="api-lead">{{ block.text }}</p>
+<div class="api-main">
+  {% for link, description, import_line in block.cards %}
+  <a href="{{ link.url }}"><b>{{ link.label }}</b> <span>{{ description }}</span> <code>{{ import_line }}</code></a>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro header(block) %}
+<div class="api-meta" id="{{ block.path }}">
+  <span class="api-tag">{{ block.kind }}</span>
+  {% if block.bases %}
+  <span>Inherits from {% for base in block.bases %}{{ type(base) }}{{ ", " if not loop.last }}{% endfor %}</span>
+  {% endif %}
+  {{ source(block.obj) }}
+</div>
+{% endmacro %}
+
+{% macro heading(block) %}
+<h2 id="{{ block.id }}">{{ block.text }}</h2>
+{% endmacro %}
+
+{% macro prose(block) %}
+{% if block.label %}
+<p class="api-label">{{ block.label }}</p>
+{% endif %}
+{% if block.is_deprecation %}
+<div class="api-deprecated">{{ renderer.prose_html(block) }}</div>
+{% else %}
+{{ renderer.prose_html(block) }}
+{% endif %}
+{% endmacro %}
+
+{% macro signature(block) %}
+<pre class="sig"><code>{{ renderer.signature(block.code) }}</code></pre>
+{% endmacro %}
+
+{% macro rows(block) %}
+{% if block.label %}
+<p class="api-label">{{ block.label }}</p>
+{% endif %}
+<dl class="api-rows">
+  {% for row in block.rows %}
+  <div{% if row.id %} id="{{ row.id }}"{% endif %}>
+    <dt>
+      {% if row.name %}
+      <code class="api-name">{{ row.name }}</code>
+      {% endif %}
+      {% if row.annotation %}
+      {{ type(row.annotation) }}
+      {% endif %}
+      {% if row.required %}
+      <span class="api-tag required">required</span>
+      {% elif row.default %}
+      <span class="api-default">= {{ row.default }}</span>
+      {% endif %}
+    </dt>
+    <dd>{{ renderer.prose_html(row.description) }}</dd>
+  </div>
+  {% endfor %}
+</dl>
+{% endmacro %}
+
+{% macro index_items(items) %}
+<dl class="api-index">
+  {% for item in items %}
+  <div>
+    <dt>
+      {% for id in item.ids %}<span id="{{ id }}"></span>{% endfor %}
+      <a href="{{ item.url }}">{{ item.label | wrappable }}</a>
+    </dt>
+    <dd>
+      {{ item.obj | summary | code_spans }}
+      {% if item.obj | deprecation %}
+      <span class="api-tag deprecated">deprecated</span>
+      {% endif %}
+    </dd>
+  </div>
+  {% endfor %}
+</dl>
+{% endmacro %}
+
+{% macro index(block) %}
+{% if block.collapsed_under %}
+{% set count = block.items | length %}
+<details class="api-package">
+  <summary><b>{{ block.collapsed_under }}</b> <span>{{ count }} module{{ "s" if count > 1 }}</span></summary>
+  {{ index_items(block.items) }}
+</details>
+{% else %}
+{{ index_items(block.items) }}
+{% endif %}
+{% endmacro %}
+
+{% macro guides(block) %}
+<div class="api-guides">
+  <span>Used in these guides</span>
+  {% for link in block.links %}
+  <a href="{{ link.url }}">{{ link.label }}</a>
+  {% endfor %}
+  {% if block.collapsed %}
+  <details>
+    <summary>{{ block.collapsed | length }} more</summary>
+    {% for link in block.collapsed %}
+    <a href="{{ link.url }}">{{ link.label }}</a>
+    {% endfor %}
+  </details>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro member(block) %}
+<div class="api-member">
+  <div class="api-head">
+    <h3 id="{{ block.entry.path }}"><a href="#{{ block.entry.path }}">{{ block.title | wrappable }}</a></h3>
+    {% for tag in block.tags %}
+    <span class="api-tag">{{ tag }}</span>
+    {% endfor %}
+    {{ source(block.entry.obj) }}
+  </div>
+  {{ render(block.blocks) }}
+</div>
+{% endmacro %}
+
+{% macro render(blocks) %}
+{% set macros = dict(
+  Intro=intro, Header=header, Heading=heading, Prose=prose, Signature=signature,
+  Rows=rows, Index=index, Guides=guides, Member=member
+) %}
+{% for block in blocks %}{{ macros[block | block_name](block) }}{% endfor %}
+{% endmacro %}
+
+<div class="api-body">{{ render(blocks) }}</div>

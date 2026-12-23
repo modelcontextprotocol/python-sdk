@@ -143,9 +143,11 @@ What the existing pragmas mean:
 
 When a change affects public API or user-visible behaviour, update the relevant
 page(s) under `docs/` in the same PR. Docs are organised by the `nav:` sections
-in `mkdocs.yml` (Get started, Servers, Inside your handler, Running your server,
-Clients, Advanced), not by the on-disk directory names. Find the page covering
-the feature you touched in `mkdocs.yml` rather than adding a new one.
+in `docs/site.yml`, not by the on-disk directory names. Find the page covering
+the feature you touched in `docs/site.yml` rather than adding a new one.
+
+Check a docs change with `scripts/docs/build.sh --lang en`. The site generator is
+in `docs_site/`; see its `README.md`.
 
 ## Formatting & Type Checking
 
