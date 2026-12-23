@@ -235,6 +235,9 @@ nav:
       - page: advanced/skills.md
         search_title: Serve and use Skills over MCP
         description: Serve skills from a directory or write them in Python, use them in your agent, and offer different skills to different users.
+      - page: advanced/server-cards.md
+        search_title: Publish MCP Server Cards
+        description: Publish a Server Card and AI Catalog so clients can discover your remote MCP server before connecting.
     Write your own:
       - page: advanced/writing-extensions.md
         search_title: Write an MCP extension
