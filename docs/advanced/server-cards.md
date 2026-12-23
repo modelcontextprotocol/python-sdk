@@ -7,9 +7,9 @@ not by guessing the path.
 
 !!! warning "Experimental"
 
-    The SDK provides server-side publishing for
+    The SDK provides publishing and client discovery for
     [SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127).
-    These APIs may change without notice. Client discovery is not included.
+    These APIs may change without notice.
 
 Cards only describe connectivity. Use normal MCP requests to list tools,
 resources, and prompts. If the card and the live connection disagree, the
@@ -40,3 +40,30 @@ composition.
 To publish static JSON instead, call
 `model_dump_json(by_alias=True, exclude_none=True)` on both models and serve the
 files at the same URLs.
+
+## Discover cards as a client
+
+`mcp.client.experimental.server_card` fetches and validates catalogs and cards
+with an `httpx2.AsyncClient`. Pass `http_client=` to reuse your own client, for
+example with custom TLS or a proxy.
+
+```python title="client.py"
+--8<-- "docs_src/server_cards/tutorial002.py"
+```
+
+- `fetch_ai_catalog("example.com")` fetches
+  `https://example.com/.well-known/ai-catalog.json`. `fetch_server_card(url)`
+  fetches one card, such as `<mcp-url>/server-card`.
+- Only HTTPS URLs are accepted, plus HTTP on `localhost`, `127.0.0.1` and
+  `[::1]` for local development.
+- Redirects are never followed, even if your client follows them. A 3xx
+  response raises `ServerCardError`.
+- Pass `etag=` from a previous result to send `If-None-Match`. On a 304,
+  `not_modified` is true and you keep your copy.
+- `trusted_extensions_info` returns a remote's `extensions_info` only when the
+  card came over HTTPS from the remote's own origin. Inline catalog entries are
+  never trusted.
+
+Card contents are advisory. After connecting, compare what matters to you
+with the live connection, for example `card.version` with the initialize
+result's `server_info.version`. If they differ, the live connection wins.
