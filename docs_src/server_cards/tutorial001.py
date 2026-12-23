@@ -1,13 +1,9 @@
-from mcp.server.experimental.ai_catalog import mount_ai_catalog, server_card_entry
-from mcp.server.experimental.server_card import build_server_card, mount_server_card
+from mcp.server.experimental.ai_catalog import ai_catalog_route, server_card_entry
+from mcp.server.experimental.server_card import build_server_card, server_card_route
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.experimental.ai_catalog import AICatalog
-from mcp.shared.experimental.server_card import Repository
 
-# The card's identity is read from the server: version and description are
-# required (a card without them cannot be built), title/website/icons are copied
-# if set.
 server = Server(
     "dice-roller",
     version="1.0.0",
@@ -16,33 +12,14 @@ server = Server(
     website_url="https://dice.example.com",
 )
 
-# `name` is the reverse-DNS `namespace/name` identifier, passed explicitly
-# because the server's display name is free-form. Pass the configured public MCP
-# endpoint explicitly; it is not inferred from the request.
 endpoint_url = "https://dice.example.com/mcp"
-card = build_server_card(
-    server,
-    name="com.example/dice-roller",
-    url=endpoint_url,
-    repository=Repository(url="https://github.com/example/dice", source="github"),
-)
+card = build_server_card(server, name="com.example/dice-roller", url=endpoint_url)
+catalog = AICatalog(spec_version="1.0", entries=[server_card_entry(card, f"{endpoint_url}/server-card")])
 
-# Serve the card next to the MCP endpoint, and advertise it in the host's AI
-# Catalog at `/.well-known/ai-catalog.json`. The catalog entry points at the
-# absolute URL the card is served from.
-#
-# The card advertises a public host (`dice.example.com`), so the transport must
-# accept that host: the default streamable-HTTP app auto-enables DNS-rebinding
-# protection scoped to localhost, which would reject requests to the advertised
-# `Host` with `421 Misdirected Request`. Configure the real host and the browser
-# origins allowed to call it.
+# Allow the advertised host without disabling DNS rebinding protection.
 security = TransportSecuritySettings(
     allowed_hosts=["dice.example.com", "dice.example.com:*"],
     allowed_origins=["https://dice.example.com"],
 )
 app = server.streamable_http_app(transport_security=security)
-mount_server_card(app, card, path="/mcp/server-card")
-
-card_url = f"{endpoint_url}/server-card"
-catalog = AICatalog(spec_version="1.0", entries=[server_card_entry(card, card_url)])
-mount_ai_catalog(app, catalog)
+app.router.routes[0:0] = [server_card_route(card, path="/mcp/server-card"), ai_catalog_route(catalog)]
