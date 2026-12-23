@@ -51,7 +51,7 @@ La biblioteca estándar ya hace lo correcto: la salida de log va a `sys.stderr` 
 
 No tienes que llamar a `logging.basicConfig()` tú mismo. Construir un `MCPServer` ya lo hizo, con un handler apuntado a la salida de error estándar, al nivel que pasas como `log_level=`, así que `MCPServer("Bookshop", log_level="DEBUG")` es todo lo que hace falta para ver tus líneas `logger.debug(...)`.
 
-El valor por defecto es `"INFO"`, y el formateador por defecto trunca cada mensaje de log a 4,096 caracteres.
+El valor por defecto es `"INFO"`, y el formateador por defecto trunca cada mensaje de log en 4096 caracteres.
 
 `logging.basicConfig()` nunca reemplaza handlers que ya existen. Si configuras el logging tú mismo antes de crear el servidor, tu configuración gana.
 
