@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import KW_ONLY, dataclass, replace
 from functools import cached_property, partial
-from typing import TYPE_CHECKING, Any, Generic, cast
+from typing import TYPE_CHECKING, Any, Generic, Literal, cast
 
 import anyio
 import anyio.abc
@@ -616,11 +616,15 @@ async def serve_dual_era_loop(
     a request carrying the 2026-07-28 per-request `_meta` envelope opens a
     modern connection, and anything else - the `initialize` handshake, which
     does not exist at 2026 versions even when a client stamps the envelope on
-    it - opens a legacy one. The deciding frame is replayed into the chosen
-    serving loop along with everything the client sent before it. A later
-    claim from the other era is refused: `initialize` on a modern connection
-    gets UNSUPPORTED_PROTOCOL_VERSION naming the served versions, and an
-    enveloped request on a legacy connection gets INVALID_REQUEST.
+    it - opens a legacy one. An opening `server/discover` probe that fails
+    with a non-UNSUPPORTED_PROTOCOL_VERSION error (such as INVALID_PARAMS for
+    a half-built envelope or METHOD_NOT_FOUND) does not latch the connection
+    to the modern era, so a dual-version client can still fall back to
+    `initialize` on the same stream. The deciding frame is replayed into the
+    chosen serving loop along with everything the client sent before it. A
+    later claim from the other era is refused: `initialize` on a modern
+    connection gets UNSUPPORTED_PROTOCOL_VERSION naming the served versions,
+    and an enveloped request on a legacy connection gets INVALID_REQUEST.
     """
     # This loop owns both streams from the moment it is called, so the write
     # stream is closed even if the client leaves before sending any request.
@@ -631,7 +635,14 @@ async def serve_dual_era_loop(
             )
             if opens_modern:
                 await _serve_modern_stream(
-                    server, replayed, write_stream, lifespan_state=lifespan_state, raise_exceptions=raise_exceptions
+                    server,
+                    replayed,
+                    write_stream,
+                    lifespan_state=lifespan_state,
+                    session_id=session_id,
+                    init_options=init_options,
+                    raise_exceptions=raise_exceptions,
+                    defer_era_latch=opening is not None and opening.method == "server/discover",
                 )
             else:
                 await _serve_legacy_stream(
@@ -759,17 +770,60 @@ async def _serve_modern_stream(
     write_stream: WriteStream[SessionMessage],
     *,
     lifespan_state: LifespanT,
+    session_id: str | None = None,
+    init_options: InitializationOptions | None = None,
     raise_exceptions: bool,
+    defer_era_latch: bool = False,
 ) -> None:
-    """Serve a 2026-07-28 connection: every request carries its own envelope."""
+    """Serve a 2026-07-28 connection: every request carries its own envelope.
+
+    When `defer_era_latch` is True (the opening request was an enveloped
+    `server/discover` probe), the connection latches to modern only once a
+    probe succeeds or returns `UNSUPPORTED_PROTOCOL_VERSION`, or a non-probe
+    modern request arrives. A rejected probe with any other error leaves the
+    era unlatched so a dual-version client can fall back to `initialize` on
+    the same stream.
+    """
     dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(
-        read_stream, write_stream, raise_handler_exceptions=raise_exceptions
+        read_stream,
+        write_stream,
+        raise_handler_exceptions=raise_exceptions,
+        # `initialize` inline so a fallback handshake after an unlatched probe
+        # preserves the same pipelining guarantee as `_serve_legacy_stream`.
+        inline_methods=frozenset({"initialize"}),
     )
     outbound = NotifyOnlyOutbound(dispatcher)
+    era: Literal["modern", "legacy"] | None = None if defer_era_latch else "modern"
+    legacy_connection: Connection | None = None
+    legacy_runner: ServerRunner[LifespanT] | None = None
+
+    def _get_legacy_runner() -> ServerRunner[LifespanT]:
+        nonlocal legacy_connection, legacy_runner
+        if legacy_runner is None:
+            legacy_connection = Connection.for_loop(dispatcher, session_id=session_id)
+            legacy_runner = ServerRunner(server, legacy_connection, lifespan_state, init_options=init_options)
+        return legacy_runner
 
     async def on_request(
         dctx: DispatchContext[TransportContext], method: str, params: Mapping[str, Any] | None
     ) -> dict[str, Any]:
+        nonlocal era
+        if era == "legacy":
+            if method != "initialize" and _has_modern_envelope(params):
+                raise MCPError(
+                    code=INVALID_REQUEST,
+                    message="this connection serves the handshake protocol era; "
+                    "requests carrying the 2026-07-28 envelope are not accepted on it",
+                )
+            return await _get_legacy_runner().on_request(dctx, method, params)
+
+        if era is None:
+            if method == "initialize" or not _has_modern_envelope(params):
+                era = "legacy"
+                return await _get_legacy_runner().on_request(dctx, method, params)
+            if method != "server/discover":
+                era = "modern"
+
         if method == "initialize":
             raise MCPError(
                 code=UNSUPPORTED_PROTOCOL_VERSION,
@@ -778,12 +832,14 @@ async def _serve_modern_stream(
             )
         route = classify_inbound_request({"method": method, "params": params})
         if isinstance(route, InboundLadderRejection):
+            if era is None and route.code == UNSUPPORTED_PROTOCOL_VERSION:
+                era = "modern"
             raise MCPError(code=route.code, message=route.message, data=route.data)
         connection = Connection.from_envelope(
             route.protocol_version, route.client_info, route.client_capabilities, outbound=outbound
         )
         try:
-            return await serve_one(
+            result = await serve_one(
                 server,
                 _NoServerRequestsDispatchContext(dctx),
                 method,
@@ -791,7 +847,11 @@ async def _serve_modern_stream(
                 connection=connection,
                 lifespan_state=lifespan_state,
             )
-        except (MCPError, ValidationError):
+        except MCPError as exc:
+            if era is None and exc.error.code == UNSUPPORTED_PROTOCOL_VERSION:
+                era = "modern"
+            raise
+        except ValidationError:
             # The dispatcher's shared ladder maps these to the wire error.
             raise
         except Exception as exc:
@@ -799,8 +859,14 @@ async def _serve_modern_stream(
                 raise
             error = modern_error_data(exc)
             raise MCPError(code=error.code, message=error.message, data=error.data) from exc
+        if era is None:
+            era = "modern"
+        return result
 
     async def on_notify(dctx: DispatchContext[TransportContext], method: str, params: Mapping[str, Any] | None) -> None:
+        if era == "legacy":
+            await _get_legacy_runner().on_notify(dctx, method, params)
+            return
         # The envelope is request-only, so a notification runs at the latest
         # served version; the modern protocol has nothing version-specific here.
         connection = Connection.from_envelope(LATEST_MODERN_VERSION, None, None, outbound=outbound)
@@ -810,7 +876,11 @@ async def _serve_modern_stream(
         finally:
             await aclose_shielded(connection)
 
-    await dispatcher.run(on_request, on_notify)
+    try:
+        await dispatcher.run(on_request, on_notify)
+    finally:
+        if legacy_connection is not None:
+            await aclose_shielded(legacy_connection)
 
 
 async def serve_one(

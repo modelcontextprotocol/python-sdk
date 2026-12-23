@@ -1710,6 +1710,64 @@ async def test_dual_era_loop_version_without_capabilities_rejects_naming_the_key
 
 
 @pytest.mark.anyio
+async def test_dual_era_loop_half_built_discover_probe_does_not_latch_modern_and_allows_initialize(server: SrvT):
+    """Issue #3851: an opening `server/discover` probe missing required envelope
+    keys fails with INVALID_PARAMS naming the missing key, does not latch the
+    connection to the modern era, and lets a dual-version client fall back to
+    `initialize` on the same stream (which then latches legacy)."""
+    half_built: dict[str, Any] = {"_meta": {PROTOCOL_VERSION_META_KEY: LATEST_MODERN_VERSION}}
+    async with dual_era_client(server) as (client, _):
+        with pytest.raises(MCPError) as discover_exc:
+            await client.send_raw_request("server/discover", half_built)
+        init = await client.send_raw_request("initialize", _initialize_params())
+        assert init["protocolVersion"] == LATEST_HANDSHAKE_VERSION
+        result = await client.send_raw_request("tools/list", None)
+        assert result["tools"][0]["name"] == "t"
+        with pytest.raises(MCPError) as modern_after_legacy:
+            await client.send_raw_request("tools/list", _modern_params())
+    assert discover_exc.value.error.code == INVALID_PARAMS
+    assert CLIENT_CAPABILITIES_META_KEY in discover_exc.value.error.message
+    assert modern_after_legacy.value.error.code == INVALID_REQUEST
+
+
+@pytest.mark.anyio
+async def test_dual_era_loop_rejected_discover_handler_does_not_latch_modern_and_allows_initialize(server: SrvT):
+    """Issue #3851: an opening `server/discover` probe rejected with a
+    non-UNSUPPORTED_PROTOCOL_VERSION error (e.g. METHOD_NOT_FOUND) leaves the
+    connection unlatched so a subsequent `initialize` succeeds on the same
+    stream."""
+
+    async def reject_discover(ctx: Ctx, params: RequestParams | None) -> dict[str, Any]:
+        raise MCPError(code=METHOD_NOT_FOUND, message="Method not found", data="server/discover")
+
+    server.add_request_handler("server/discover", RequestParams, reject_discover)
+    async with dual_era_client(server) as (client, _):
+        with pytest.raises(MCPError) as discover_exc:
+            await client.send_raw_request("server/discover", _modern_params())
+        init = await client.send_raw_request("initialize", _initialize_params())
+        assert init["protocolVersion"] == LATEST_HANDSHAKE_VERSION
+        result = await client.send_raw_request("tools/list", None)
+        assert result["tools"][0]["name"] == "t"
+    assert discover_exc.value.error.code == METHOD_NOT_FOUND
+
+
+@pytest.mark.anyio
+async def test_dual_era_loop_half_built_discover_probe_allows_retry_with_valid_modern_discover(server: SrvT):
+    """After a half-built `server/discover` probe is rejected, a valid modern
+    `server/discover` retry succeeds and latches the connection modern."""
+    half_built: dict[str, Any] = {"_meta": {PROTOCOL_VERSION_META_KEY: LATEST_MODERN_VERSION}}
+    async with dual_era_client(server) as (client, _):
+        with pytest.raises(MCPError) as discover_exc:
+            await client.send_raw_request("server/discover", half_built)
+        discover = await client.send_raw_request("server/discover", _modern_params())
+        assert LATEST_MODERN_VERSION in discover["supportedVersions"]
+        with pytest.raises(MCPError) as init_exc:
+            await client.send_raw_request("initialize", _initialize_params())
+    assert discover_exc.value.error.code == INVALID_PARAMS
+    assert init_exc.value.error.code == UNSUPPORTED_PROTOCOL_VERSION
+
+
+@pytest.mark.anyio
 async def test_dual_era_loop_failed_modern_request_leaves_the_connection_modern(server: SrvT):
     """A well-formed modern request for an unknown method fails on its own;
     the connection is a 2026 one either way, so the next modern request
