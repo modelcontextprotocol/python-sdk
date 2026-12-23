@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # मौजूदा app में जोड़ना {#add-to-an-existing-app}
@@ -79,6 +79,57 @@ Starlette का `Host` route इसी तरह काम करता है:
     ```
 
     session manager को उसके `run()` के अलावा कुछ शुरू नहीं करता।
+
+## FastAPI में mount करना {#mounting-in-fastapi}
+
+किसी FastAPI app में MCP server जोड़ने के लिए उसे mount करें और उसका session manager FastAPI के lifespan में चलाएँ:
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+इसे `uvicorn server:app` से चलाएँ। कोई MCP client `http://127.0.0.1:8000/mcp` से जुड़ता है और `add_note` call करता है, और `GET /notes` सहेजे गए notes लौटाता है।
+
+* अगर आपके app में पहले से lifespan है, तो उसके `yield` के चारों ओर `async with mcp.session_manager.run():` रखें।
+* `app.mount("/", ...)` अपने routes और routers जोड़ने के **बाद** call करें, क्योंकि यह हर path से match करता है।
+* `/` पर mount करने से FastAPI `/notes/` को `/notes` पर redirect करना भी बंद कर देता है।
+
+!!! warning
+    mount किए गए app के लिए FastAPI dependencies नहीं चलतीं, इसलिए `FastAPI(dependencies=[...])`
+    में रखा authentication `/mcp` की रक्षा नहीं करता। access token अनिवार्य करने के लिए
+    **[Authorization](authorization.md)** देखें।
 
 ## दो servers, एक app {#two-servers-one-app}
 

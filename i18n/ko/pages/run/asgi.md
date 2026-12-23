@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # 기존 앱에 추가하기 {#add-to-an-existing-app}
@@ -79,6 +79,56 @@ Starlette의 `Host` 라우트도 같은 방식으로 동작합니다. 경로 대
     ```
 
     세션 매니저를 시작하는 방법은 매니저의 `run()`뿐입니다.
+
+## FastAPI에 마운트하기 {#mounting-in-fastapi}
+
+FastAPI 앱에 MCP 서버를 추가하려면 서버를 마운트하고 FastAPI의 lifespan에서 세션 매니저를 실행하세요.
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+`uvicorn server:app`으로 실행하세요. MCP 클라이언트가 `http://127.0.0.1:8000/mcp`에 연결해 `add_note`를 호출하고, `GET /notes`는 저장된 노트를 반환합니다.
+
+* 앱에 이미 lifespan이 있다면 그 안의 `yield`를 `async with mcp.session_manager.run():`으로 감싸세요.
+* `app.mount("/", ...)` 호출은 모든 경로와 일치하므로, 라우트와 라우터를 모두 추가한 **뒤에** 호출하세요.
+* `/`에 마운트하면 FastAPI가 `/notes/`를 `/notes`로 리다이렉트하지 않게 되기도 합니다.
+
+!!! warning
+    마운트된 앱에는 FastAPI 의존성이 적용되지 않으므로, `FastAPI(dependencies=[...])`에 설정한 인증은
+    `/mcp`를 보호하지 못합니다. 액세스 토큰을 요구하려면 **[인가](authorization.md)**를 확인하세요.
 
 ## 앱 하나에 서버 두 개 {#two-servers-one-app}
 

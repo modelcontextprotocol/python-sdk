@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2 में नया क्या है {#whats-new-in-v2}
@@ -128,6 +128,17 @@ protocol types अब अपने अलग distribution, `mcp-types`, मे�
 `MCPServer(...)` इस बारे में है कि आपका server **क्या है**: उसका नाम, उसके instructions, उसका lifespan, उसका auth। उसे **serve कैसे** किया जाता है, यह अब `run()` और app builders का काम है, और `host`, `port`, `stateless_http`, `json_response`, endpoint paths और `transport_security` वहीं गए (`MCPServer("x", port=9000)` अब `TypeError` है)। overloads हर transport के लिए typed हैं, इसलिए आपका editor बताता है कि `stdio` कौन से options लेता है और `streamable-http` कौन से। एक हटाव जानने लायक है: `mount_path` हट गया है; prefix के नीचे serve करने का supported तरीका ASGI app को mount करना है।
 
 options के लिए **[अपना server चलाना](run/index.md)** देखें; mounting के लिए **[मौजूदा app में जोड़ना](run/asgi.md)**।
+
+### HTTP पर तेज़ tool calls {#faster-tool-calls-over-http}
+
+v2 server, v1 server के मुकाबले Streamable HTTP पर हर सेकंड ज़्यादा tool calls संभालता है:
+
+| server settings | v1.30.0 | v2.4.0 | कितना तेज़ |
+| --- | --- | --- | --- |
+| defaults | 670 calls/s | 960 calls/s | 1.4x |
+| `stateless_http=True, json_response=True` | 550 calls/s | 1,230 calls/s | 2.2x |
+
+ये आँकड़े एक local client से आए हैं, जो protocol version 2025-11-25 पर दो integers जोड़ने वाले tool को call करता है। आपका tool खुद जितना ज़्यादा समय लेगा, तेज़ी उतनी ही कम दिखेगी।
 
 ### बिना import error के बदलने वाला व्यवहार {#behavior-that-changes-without-an-import-error}
 

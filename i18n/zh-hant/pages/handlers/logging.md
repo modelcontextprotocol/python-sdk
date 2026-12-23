@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 15db9fedd60ec589, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # 記錄 {#logging}
@@ -45,7 +45,7 @@ MCP 有一個協定層級的 **logging 能力**：伺服器可以透過 `Context
 
 不需要自己呼叫 `logging.basicConfig()`。建立 `MCPServer` 時就已經呼叫過了：它裝上一個指向標準錯誤的 handler，層級就是你以 `log_level=` 傳入的值，所以只要 `MCPServer("Bookshop", log_level="DEBUG")` 就能看到 `logger.debug(...)` 那些行。
 
-預設值是 `"INFO"`。
+預設值是 `"INFO"`，而預設的 formatter 會把每一則記錄訊息截斷在 4,096 個字元。
 
 `logging.basicConfig()` 永遠不會取代已經存在的 handler。如果在建立伺服器之前就自己設定好記錄，以你的設定為準。
 

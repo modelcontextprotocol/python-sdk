@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 15db9fedd60ec589, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # 로깅 {#logging}
@@ -50,7 +50,7 @@ MCP에는 프로토콜 수준의 **로깅 지원 기능**이 있습니다. 서�
 
 `logging.basicConfig()`를 직접 호출할 필요는 없습니다. `MCPServer`를 생성할 때 이미 호출되며, 표준 오류로 출력하는 핸들러와 `log_level=` 인자로 전달한 레벨이 설정됩니다. 따라서 `MCPServer("Bookshop", log_level="DEBUG")`만으로 `logger.debug(...)` 로그를 볼 수 있습니다.
 
-기본값은 `"INFO"`입니다.
+기본값은 `"INFO"`이며, 기본 포매터는 개별 로그 메시지를 4,096자에서 잘라냅니다.
 
 `logging.basicConfig()`는 이미 있는 핸들러를 절대 교체하지 않습니다. 서버를 만들기 전에 로깅을 직접 설정하면 그 설정이 우선합니다.
 

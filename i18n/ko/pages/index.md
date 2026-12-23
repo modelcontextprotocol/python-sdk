@@ -1,22 +1,36 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [e81da19630149750, 8ecdd311dd3a1cb2, 32662ab4ec7acd30, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, 6de30c69c075f6ce]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
 
-!!! info "현재 안정 릴리스인 v2의 문서"
-    v2가 처음이거나 v1에서 넘어왔다면 **[v2에서 달라진 점](whats-new.md)**에서 변경 사항을 5분 만에 둘러볼 수 있습니다. 호환성이 깨지는 변경 사항은 **[마이그레이션 가이드](migration.md)**에서 모두 다룹니다.
-    아직 v1.x를 사용 중이라면 [v1.x 문서](https://py.sdk.modelcontextprotocol.io/v1/)를 참고하세요.
-    불편하거나 헷갈리는 부분이 있다면 [알려 주세요](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
+**MCP 서버와 클라이언트를 만들기 위한 공식 Python SDK입니다.**
 
-**Model Context Protocol(MCP)**을 사용하면 애플리케이션이 표준화된 방식으로 LLM에 컨텍스트를 제공할 수 있으며, 컨텍스트를 **제공하는** 일을 LLM과의 상호작용 자체에서 분리할 수 있습니다.
+!!! info "이 문서는 v2 기준입니다"
+    v1에서 넘어왔다면 **[v2에서 달라진 점](whats-new.md)**, **[마이그레이션 가이드](migration.md)**, **[v1 문서](https://py.sdk.modelcontextprotocol.io/v1/)**를 참고하세요.
 
-이 SDK는 MCP의 공식 Python SDK이며, 다음과 같은 작업을 할 수 있습니다.
+## MCP 소개 {#what-is-mcp}
 
-* 어떤 MCP 호스트에든 도구, 리소스, 프롬프트를 노출하는 **MCP 서버를 만듭니다**.
-* 어떤 MCP 서버에든 연결하는 **MCP 클라이언트를 만듭니다**.
-* 모든 표준 트랜스포트(stdio, Streamable HTTP, SSE)로 통신합니다.
+[Model Context Protocol](https://modelcontextprotocol.io)을 사용하면 데이터와 기능을 LLM 애플리케이션에 안전하고 표준화된 방식으로 제공하는 서버를 만들 수 있습니다. 웹 API와 비슷하지만 LLM과의 상호작용에 맞게 설계된 것이라고 생각하면 됩니다. 이 SDK로 다음과 같은 일을 할 수 있습니다.
+
+* **MCP 서버 만들기.** 어떤 MCP 호스트에든 도구, 리소스, 프롬프트를 제공합니다.
+* **MCP 클라이언트 만들기.** 어떤 MCP 서버에든 연결합니다.
+* 표준 트랜스포트인 stdio, Streamable HTTP, SSE를 모두 사용합니다.
+
+## 기능 {#features}
+
+* **타입 힌트에서 만들어지는 스키마.** [도구](servers/tools.md), [리소스](servers/resources.md), [프롬프트](servers/prompts.md)를 Python 함수로 작성하세요. SDK가 스키마를 생성하고 인자를 검증합니다.
+* **어떤 MCP 호스트에서든 동작.** [서버를 연결](get-started/real-host.md)해 Claude, Cursor, VS Code 등에서 사용할 수 있습니다. 작성한 서버는 현재 프로토콜 버전과 [이전 버전](run/legacy-clients.md)을 지원합니다.
+* **로컬 또는 원격.** [서버를 실행](run/index.md)할 때 stdio나 Streamable HTTP를 사용하거나, [FastAPI 또는 Starlette 앱에 추가](run/asgi.md)할 수 있습니다.
+* **OAuth를 갖춘 클라이언트.** [어떤 MCP 서버에든 연결](client/index.md)할 수 있습니다. [OAuth 클라이언트](client/oauth.md)가 액세스 토큰을 받아 저장하고 갱신해 줍니다.
+* **프로덕션 준비 완료.** [인가](run/authorization.md)를 요구하고, [OpenTelemetry](run/opentelemetry.md)로 요청을 추적하고, [여러 워커로 실행](run/deploy.md)할 수 있습니다.
+* **확장.** [MCP Apps](advanced/apps.md)로 대화형 UI를 추가하고, [Skills](advanced/skills.md)를 제공하거나 [직접 확장을 작성](advanced/writing-extensions.md)할 수 있습니다.
+* **쉬운 테스트.** 서브프로세스나 포트 없이 메모리에서 [pytest로 서버를 호출](get-started/testing.md)할 수 있습니다.
+
+이 SDK의 일일 다운로드 수는 평균 1,000만 회를 넘습니다. [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), [OpenAI Agents SDK](https://github.com/openai/openai-agents-python), [Strands Agents](https://github.com/strands-agents/harness-sdk) 등의 프로젝트가 이 SDK를 사용합니다.
+
+이 SDK가 유용하다면 [GitHub에서 스타를 눌러 주세요](https://github.com/modelcontextprotocol/python-sdk).
 
 ## 요구 사항 {#requirements}
 
@@ -96,6 +110,7 @@ Hello, World!
 * 특정 오류 메시지를 찾고 있다면 메시지 원문을 기준으로 정리한 **[문제 해결](troubleshooting.md)**을 확인하세요.
 * v2에서 무엇이 바뀌었는지 궁금하다면 **[v2에서 달라진 점](whats-new.md)**에서 5분 만에 둘러볼 수 있습니다.
 * v1에서 마이그레이션한다면 **[마이그레이션 가이드](migration.md)**부터 시작하세요.
+* 이 SDK와 FastMCP의 관계가 궁금하다면 **[MCPServer와 FastMCP](fastmcp.md)**를 참고하세요.
 * 정확한 시그니처를 찾고 있다면 소스에서 생성한 **[API 레퍼런스](api/mcp/index.md)**를 확인하세요.
 * LLM으로 이 문서를 읽는다면 함께 제공되는 [llms.txt](https://llmstxt.org/) 형식을 이용할 수 있습니다.
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt)는 페이지 색인이고,

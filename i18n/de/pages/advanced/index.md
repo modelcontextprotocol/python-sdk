@@ -1,30 +1,27 @@
 ---
 translation:
-  sections: [04e68739373f6079]
+  sections: [91b80dbbd2aa1aa1]
   tool: 1
 ---
 # Für Fortgeschrittene {#advanced}
 
-Alles, was ein gewöhnlicher Server oder Client braucht, hat in den Abschnitten oben sein thematisches Zuhause.
+Die anderen Abschnitte decken alles ab, was ein gewöhnlicher Server oder Client braucht.
 Dieser Abschnitt versammelt die Notausgänge, zu denen du greifst, wenn die Komfortschicht
 von `MCPServer` im Weg ist:
 
 * **[Der Low-Level-Server](low-level-server.md)**: die Klasse, auf der `MCPServer` aufbaut.
   Handgeschriebene Schemas, `on_*`-Handler, keine Prüfungen, die dir abgenommen werden, und
   eigene JSON-RPC-Methoden.
-* **[Paginierung](pagination.md)** und **[Middleware](middleware.md)**: zwei Dinge, die
-  *nur* auf dem Low-Level-`Server` gehen.
-* **[Header-Parameter](header-parameters.md)**: lassen ein Gateway einen Tool-Aufruf anhand
-  eines seiner Argumente routen.
-* **[Erweiterungen verwenden](extensions.md)**: Aktiviere optionale Features wie **[MCP Apps](apps.md)**
-  und **[Skills](skills.md)**.
-* **[Eine Erweiterung schreiben](writing-extensions.md)**: Ergänze MCP um dein eigenes Feature.
-  Unter **[Erweiterungspunkte](extension-points.md)** stehen die APIs, auf die Erweiterungen zugreifen.
+* **[Paginierung](pagination.md)**: eine lange Liste seitenweise aus dem Low-Level-`Server` zurückgeben.
+* **[Middleware](middleware.md)**: eigenen Code um jeden Request und jede Benachrichtigung herum ausführen.
+* **[Header-Parameter](header-parameters.md)**: ein Gateway einen Tool-Aufruf anhand
+  eines seiner Argumente routen lassen.
 
 Einiges, was du mit gutem Grund hier suchen könntest, steht stattdessen dort, wo du es
 tatsächlich einsetzt:
 
-* **Autorisierung** steht unter **[Den Server betreiben](../run/index.md)**, weil du
+* **MCP Apps**, **Skills** und das **Schreiben einer Erweiterung** stehen unter **[Erweiterungen](extensions.md)**.
+* **Autorisierung** steht unter **[Betreiben und bereitstellen](../run/index.md)**, weil du
   einen Server dort schützt, wo du ihn bereitstellst.
 * **OAuth**, **Identity Assertion**, die Verbindung zu **mehreren Servern** und der
   Response-**Cache** stehen alle unter **[Clients](../client/index.md)**.
@@ -33,6 +30,6 @@ tatsächlich einsetzt:
   Handler *tut*.
 * **URI-Templates** steht unter **[Server](../servers/index.md)**, neben den Ressourcen.
 * **[Protokollversionen](../protocol-versions.md)** und
-  **[Veraltete Features](../deprecated.md)** haben jeweils eine eigene Seite auf oberster Ebene.
+  **[Veraltete Features](../deprecated.md)** stehen unter **Einstieg**.
 
 Wenn du nicht sicher bist, ob du diesen Abschnitt brauchst, brauchst du ihn nicht.

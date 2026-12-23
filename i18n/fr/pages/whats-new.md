@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # Nouveautés de la v2 {#whats-new-in-v2}
@@ -18,7 +18,7 @@ Cette page fait le tour des deux volets, une section par grand titre, chacune se
 
 ### `FastMCP` s’appelle désormais `MCPServer` {#fastmcp-is-now-mcpserver}
 
-La classe de serveur haut niveau a été renommée, et son module avec elle. C’est la première chose sur laquelle bute tout serveur v1, car l’ancien chemin d’import a disparu au lieu d’être simplement obsolète :
+La classe de serveur haut niveau a été renommée, et son module avec elle. C’est la première chose sur laquelle bute tout serveur v1, car l’ancien chemin d’import a disparu au lieu d’être simplement rendu obsolète :
 
 ```python
 from mcp.server import MCPServer  # v1: from mcp.server.fastmcp import FastMCP
@@ -129,6 +129,17 @@ Sur ces types, chaque attribut Python est désormais en snake_case : `result.is_
 `MCPServer(...)` décrit ce que votre serveur *est* : son nom, ses instructions, son cycle de vie (lifespan), son authentification. La façon dont il est *servi* relève désormais de `run()` et des constructeurs d’application, et c’est là que sont passés `host`, `port`, `stateless_http`, `json_response`, les chemins des points de terminaison et `transport_security` (`MCPServer("x", port=9000)` est une `TypeError`). Les surcharges sont typées par transport, si bien que votre éditeur vous indique quelles options accepte `stdio` et lesquelles accepte `streamable-http`. Une suppression à connaître : `mount_path` a disparu ; monter l’application ASGI est la façon prise en charge de servir sous un préfixe.
 
 **[Exécuter votre serveur](run/index.md)** couvre les options ; **[Ajouter à une application existante](run/asgi.md)** couvre le montage.
+
+### Des appels d’outil plus rapides en HTTP {#faster-tool-calls-over-http}
+
+Un serveur v2 traite plus d’appels d’outil par seconde en Streamable HTTP qu’un serveur v1 :
+
+| Réglages du serveur | v1.30.0 | v2.4.0 | Gain |
+| --- | --- | --- | --- |
+| Valeurs par défaut | 670 appels/s | 960 appels/s | 1,4x |
+| `stateless_http=True, json_response=True` | 550 appels/s | 1 230 appels/s | 2,2x |
+
+Ces chiffres proviennent d’un seul client local appelant un outil qui additionne deux entiers, avec la version de protocole 2025-11-25. Plus votre outil prend lui-même de temps, plus le gain est faible.
 
 ### Les comportements qui changent sans erreur d’import {#behavior-that-changes-without-an-import-error}
 

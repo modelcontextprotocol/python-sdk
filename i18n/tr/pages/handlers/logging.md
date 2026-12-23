@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 15db9fedd60ec589, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # Log tutma {#logging}
@@ -51,7 +51,7 @@ Standart kütüphane zaten doğru olanı yapar: log çıktısı varsayılan olar
 
 `logging.basicConfig()`'i kendiniz çağırmanız gerekmez. Bir `MCPServer` oluşturmak bunu zaten yaptı: standart hataya yönlendirilmiş bir işleyiciyle, `log_level=` olarak geçirdiğiniz düzeyde. Yani `logger.debug(...)` satırlarınızı görmek için `MCPServer("Bookshop", log_level="DEBUG")` yeterlidir.
 
-Varsayılan değer `"INFO"`.
+Varsayılan değer `"INFO"` ve varsayılan biçimlendirici her bir log mesajını 4.096 karakterde keser.
 
 `logging.basicConfig()` hâlihazırda var olan işleyicileri asla değiştirmez. Sunucuyu oluşturmadan önce log yapılandırmasını kendiniz yaparsanız sizin yapılandırmanız geçerli olur.
 

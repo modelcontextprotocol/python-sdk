@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # Was ist neu in v2 {#whats-new-in-v2}
@@ -129,6 +129,17 @@ Bei `MCPServer(...)` geht es darum, was dein Server *ist*: sein Name, seine Inst
 
 **[Den Server betreiben](run/index.md)** behandelt die Optionen; **[In eine bestehende App einbinden](run/asgi.md)** das Mounten.
 
+### Schnellere Tool-Aufrufe über HTTP {#faster-tool-calls-over-http}
+
+Ein v2-Server verarbeitet über Streamable HTTP mehr Tool-Aufrufe pro Sekunde als ein v1-Server:
+
+| Server-Einstellungen | v1.30.0 | v2.4.0 | Beschleunigung |
+| --- | --- | --- | --- |
+| Standardwerte | 670 Aufrufe/s | 960 Aufrufe/s | 1,4x |
+| `stateless_http=True, json_response=True` | 550 Aufrufe/s | 1.230 Aufrufe/s | 2,2x |
+
+Diese Zahlen stammen von einem einzelnen lokalen Client, der ein Tool aufruft, das zwei Ganzzahlen addiert, mit der Protokollversion 2025-11-25. Je mehr Zeit dein Tool selbst braucht, desto kleiner fällt die Beschleunigung aus.
+
 ### Verhalten, das sich ohne Importfehler ändert {#behavior-that-changes-without-an-import-error}
 
 Die Umbenennungen machen sich selbst bemerkbar. Diese Änderungen nicht:
@@ -136,7 +147,7 @@ Die Umbenennungen machen sich selbst bemerkbar. Diese Änderungen nicht:
 * **Synchrone Funktionen laufen auf einem Worker-Thread.** Ein `def`-Tool (oder eine Ressource, ein Prompt oder ein Resolver) blockiert die Event-Loop nicht mehr; der Preis dafür ist, dass sein Body nicht mehr *auf* dem Event-Loop-Thread läuft, was für threadgebundenen Code eine Rolle spielt. `async def`-Handler sind nicht betroffen. **[Migrationsleitfaden](migration.md#sync-handler-functions-now-run-on-a-worker-thread)**.
 * **Ein in einem Tool ausgelöster `MCPError` (in v1 `McpError`) ist jetzt ein Protokollfehler.** Das Modell sieht ihn nie. Jede andere Exception wird weiterhin zu einem Result mit `is_error=True`, aber nur die Meldung eines `ToolError` erreicht das Modell: Jede andere Exception lautet jetzt `Error executing tool <name>`, der Traceback steht in deinem Server-Log. Die Aufteilung steht in **[Fehler behandeln](servers/handling-errors.md)**.
 * **Results werden validiert, bevor sie hinausgehen.** Ein von Hand gebautes `Tool`, dessen `input_schema` `{}` ist, lässt jetzt `tools/list` fehlschlagen (die Spezifikation verlangt `"type": "object"`). Server, die auf `@mcp.tool()` aufbauen, sehen das nie; das SDK schreibt ihre Schemas.
-* **Dein Client validiert, was er empfängt.** `list_tools()` und `call_tool()` prüfen die Antwort des Servers gegen die ausgehandelte Protokollversion, sodass ein nicht ganz valider Server, den das nachsichtige Parsen von v1 tolerierte, jetzt `pydantic.ValidationError` auslöst. Wenn du dich mit Servern verbindest, die du nicht kontrollierst, rechne damit, dass du sie findest; die Details stehen im **[Migrationsleitfaden](migration.md#client-validates-inbound-traffic-against-the-protocol-schema)**.
+* **Dein Client validiert, was er empfängt.** `list_tools()` und `call_tool()` prüfen die Response des Servers gegen die ausgehandelte Protokollversion, sodass ein nicht ganz valider Server, den das nachsichtige Parsen von v1 tolerierte, jetzt `pydantic.ValidationError` auslöst. Wenn du dich mit Servern verbindest, die du nicht kontrollierst, rechne damit, dass du sie findest; die Details stehen im **[Migrationsleitfaden](migration.md#client-validates-inbound-traffic-against-the-protocol-schema)**.
 * **URI-Templates sind jetzt echtes RFC 6570.** `{+path}`, `{?query}` und Verwandte funktionieren, der Abgleich ist exakt statt Regex-locker, und Path Traversal in extrahierten Werten wird standardmäßig abgelehnt. Strengere Templates schlagen beim Dekorieren fehl, nicht beim ersten Request. **[URI-Templates](servers/uri-templates.md)**.
 * **Der Lifespan bei Streamable HTTP läuft einmal**, beim Start, und sein Zustand wird von jeder Session und jedem Request geteilt. In v1 lief er einmal pro Session und unter `stateless_http=True` einmal pro Request. Pools und Caches, die in einem Lifespan gebaut werden, werden drastisch billiger; alles, was dort eine Ressource pro Verbindung beschafft hat, gehört jetzt in den Handler-Body. **[Lifespan](handlers/lifespan.md)**.
 * **`mcp dev` und `mcp install` pinnen die Umgebung, die sie starten,** auf deine installierte SDK-Version. Beide Befehle führen deinen Server in einer frischen `uv run --with ...`-Umgebung aus, die `mcp` früher auf das neueste stabile Release auflöste statt auf die Version, gegen die du entwickelst. **[Migrationsleitfaden](migration.md#mcp-dev-and-mcp-install-pin-the-spawned-environment-to-your-sdk-version)**.

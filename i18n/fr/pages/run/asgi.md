@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # Ajouter à une application existante {#add-to-an-existing-app}
@@ -79,6 +79,56 @@ La route `Host` de Starlette fonctionne de la même façon : remplacez `Mount("/
     ```
 
     Rien ne démarre le gestionnaire de sessions, si ce n’est sa méthode `run()`.
+
+## Monter dans FastAPI {#mounting-in-fastapi}
+
+Pour ajouter un serveur MCP à une application FastAPI, montez-le et exécutez son gestionnaire de sessions dans le cycle de vie de FastAPI :
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+Exécutez-la avec `uvicorn server:app`. Un client MCP se connecte à `http://127.0.0.1:8000/mcp` et appelle `add_note`, et `GET /notes` renvoie les notes enregistrées.
+
+* Si votre application possède déjà un cycle de vie, placez `async with mcp.session_manager.run():` autour de son `yield`.
+* Appelez `app.mount("/", ...)` **après** avoir ajouté vos routes et vos routeurs, car il correspond à tous les chemins.
+* Un montage sur `/` empêche aussi FastAPI de rediriger `/notes/` vers `/notes`.
+
+!!! warning
+    Les dépendances FastAPI ne s’exécutent pas pour une application montée, donc l’authentification déclarée dans `FastAPI(dependencies=[...])`
+    ne protège pas `/mcp`. Pour exiger un jeton d’accès, voir **[Autorisation](authorization.md)**.
 
 ## Deux serveurs, une application {#two-servers-one-app}
 

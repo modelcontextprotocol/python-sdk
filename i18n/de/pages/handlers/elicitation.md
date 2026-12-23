@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, acc04e904c1f506e, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
+  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, 1b2d000c3460f1f3, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
   tool: 1
 ---
 # Elicitation {#elicitation}
@@ -89,7 +89,8 @@ Dieses Schema ist das Formular. `Field(description=...)` ist die Beschriftung; e
 !!! warning
     Ein Elicitation-Schema ist nicht so ausdrucksstark wie das Input-Schema eines Tools. Nur flache,
     primitive Felder: `str`, `int`, `float`, `bool` oder ein `Literal` oder `Enum` aus Strings (daraus wird ein `enum`).
-    Mit einer `list` aus einem solchen `Literal` oder `Enum` kann die Person mehrere Werte auswählen.
+    Mit einer `list` aus einem solchen `Literal` oder `Enum` kann die Person mehrere Werte auswählen (bis zu
+    1.000 Einträge pro Feld; längere Listen scheitern an der Validierung von `ElicitResult`).
 
     Steckst du ein Modell in das Modell, löst `ctx.elicit` eine Exception aus, bevor irgendetwas an den Client geht.
     Der Tool-Aufruf schlägt mit `Error executing tool <name>` fehl, und dein Server-Log nennt den Grund:

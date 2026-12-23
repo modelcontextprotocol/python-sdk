@@ -1,22 +1,36 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [e81da19630149750, 8ecdd311dd3a1cb2, 32662ab4ec7acd30, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, 6de30c69c075f6ce]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
 
-!!! info "Это документация v2 — текущей стабильной ветки релизов"
-    Впервые работаете с v2 или переходите с v1? **[Что нового в v2](whats-new.md)** — пятиминутный обзор изменений, а **[Руководство по миграции](migration.md)** описывает каждое несовместимое изменение.
-    Всё ещё на v1.x? Документация к ней находится в [документации v1.x](https://py.sdk.modelcontextprotocol.io/v1/).
-    Что-то работает плохо или сбивает с толку? [Сообщите нам](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
+**Официальный Python SDK для создания MCP-серверов и клиентов.**
 
-**Model Context Protocol (MCP)** позволяет приложениям предоставлять контекст LLM стандартизированным способом, отделяя задачу *предоставления* контекста от самого взаимодействия с LLM.
+!!! info "Это документация для v2"
+    Переходите с v1? См. **[Что нового в v2](whats-new.md)**, **[Руководство по миграции](migration.md)** или **[документацию v1](https://py.sdk.modelcontextprotocol.io/v1/)**.
 
-Это официальный Python SDK для него. С его помощью можно:
+## Что такое MCP? {#what-is-mcp}
+
+[Model Context Protocol](https://modelcontextprotocol.io) позволяет создавать серверы, которые безопасно и единообразно предоставляют данные и функциональность приложениям на основе LLM. Это похоже на веб-API, только рассчитанный на взаимодействие с LLM. С этим SDK можно:
 
 * **Создавать MCP-серверы**, которые предоставляют инструменты, ресурсы и промпты любому MCP-хосту.
-* **Создавать MCP-клиенты**, которые подключаются к любому MCP-серверу.
-* Работать по всем стандартным транспортам: stdio, Streamable HTTP и SSE.
+* **Создавать MCP-клиенты**, подключающиеся к любому MCP-серверу.
+* Использовать все стандартные транспорты: stdio, Streamable HTTP и SSE.
+
+## Возможности {#features}
+
+* **Схемы по аннотациям типов.** Пишите [инструменты](servers/tools.md), [ресурсы](servers/resources.md) и [промпты](servers/prompts.md) как обычные функции Python. SDK генерирует схемы и проверяет аргументы.
+* **Работает с любым MCP-хостом.** [Подключите сервер](get-started/real-host.md) к Claude, Cursor, VS Code и другим. Сервер поддерживает текущую версию протокола и [более ранние версии](run/legacy-clients.md).
+* **Локально или удалённо.** [Запускайте сервер](run/index.md) по stdio или Streamable HTTP либо [добавьте его в приложение на FastAPI или Starlette](run/asgi.md).
+* **Клиент с OAuth.** [Подключайтесь к любому MCP-серверу](client/index.md). [OAuth-клиент](client/oauth.md) сам получает, хранит и обновляет токены доступа.
+* **Готов к production.** Требуйте [авторизацию](run/authorization.md), отслеживайте запросы с помощью [OpenTelemetry](run/opentelemetry.md) и [запускайте несколько рабочих процессов](run/deploy.md).
+* **Расширения.** Добавляйте интерактивные интерфейсы с помощью [MCP Apps](advanced/apps.md), предоставляйте [Skills](advanced/skills.md) или [напишите собственное расширение](advanced/writing-extensions.md).
+* **Удобно тестировать.** [Вызывайте сервер из pytest](get-started/testing.md) в памяти — без подпроцессов и портов.
+
+У SDK в среднем более 10 миллионов загрузок в день. Его используют, в частности, [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) и [Strands Agents](https://github.com/strands-agents/harness-sdk).
+
+Если SDK окажется полезным, [поставьте ему звезду на GitHub](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Требования {#requirements}
 
@@ -96,6 +110,7 @@ Hello, World!
 * Ищете точный текст ошибки? Раздел **[Устранение неполадок](troubleshooting.md)** упорядочен по дословным сообщениям.
 * Интересно, что изменилось в v2? **[Что нового в v2](whats-new.md)** — пятиминутный обзор.
 * Переходите с v1? Начните с **[Руководства по миграции](migration.md)**.
+* Интересно, как этот SDK связан с FastMCP? См. **[MCPServer и FastMCP](fastmcp.md)**.
 * Ищете точную сигнатуру? **[Справочник API](api/mcp/index.md)** генерируется из исходного кода.
 * Читаете вместе с LLM? Эта документация также публикуется в формате [llms.txt](https://llmstxt.org/):
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) — это указатель страниц, а

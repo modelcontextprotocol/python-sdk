@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 15db9fedd60ec589, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # Logging {#logging}
@@ -50,7 +50,7 @@ standard library पहले से सही काम करती है: lo
 
 आपको `logging.basicConfig()` खुद call करने की ज़रूरत नहीं है। `MCPServer` बनाते ही यह पहले से हो चुका है, standard error की ओर इशारा करते handler के साथ, उस level पर जो आप `log_level=` में देते हैं, इसलिए अपनी `logger.debug(...)` lines देखने के लिए `MCPServer("Bookshop", log_level="DEBUG")` ही काफ़ी है।
 
-default `"INFO"` है।
+default `"INFO"` है, और default formatter हर log message को 4,096 characters पर काट देता है।
 
 `logging.basicConfig()` पहले से मौजूद handlers को कभी नहीं बदलता। अगर आप server बनाने से पहले खुद logging configure करते हैं, तो आपका configuration ही चलता है।
 

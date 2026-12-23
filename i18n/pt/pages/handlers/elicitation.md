@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, acc04e904c1f506e, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
+  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, 1b2d000c3460f1f3, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
   tool: 1
 ---
 # Elicitação {#elicitation}
@@ -89,7 +89,8 @@ Esse schema é o formulário. `Field(description=...)` é o rótulo; um valor pa
 !!! warning
     Um schema de elicitação não é tão expressivo quanto o schema de entrada de uma ferramenta.
     Só campos planos e primitivos: `str`, `int`, `float`, `bool` ou um `Literal` ou `Enum` de strings
-    (que vira um `enum`). Uma `list` desse `Literal` ou `Enum` permite que o usuário escolha várias opções.
+    (que vira um `enum`). Uma `list` desse `Literal` ou `Enum` permite que o usuário escolha várias
+    opções (até 1.000 itens por campo; listas mais longas falham na validação de `ElicitResult`).
 
     Coloque um modelo dentro do modelo e `ctx.elicit` lança uma exceção
     antes de qualquer coisa ser enviada ao cliente. A chamada da ferramenta falha com

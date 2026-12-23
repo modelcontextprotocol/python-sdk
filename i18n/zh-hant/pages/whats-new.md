@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2 的新功能 {#whats-new-in-v2}
@@ -123,6 +123,17 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.ContentB
 `MCPServer(...)` 管的是你的伺服器**是什麼**：名稱、instructions、生命週期、授權。它**怎麼提供服務**現在歸 `run()` 和各個 app 建構器管，`host`、`port`、`stateless_http`、`json_response`、端點路徑和 `transport_security` 都搬到那裡去了（`MCPServer("x", port=9000)` 是 `TypeError`）。多載依傳輸方式各自有型別，所以編輯器會告訴你 `stdio` 接受哪些選項、`streamable-http` 接受哪些。有一項移除值得知道：`mount_path` 沒了；要在前綴底下提供服務，支援的做法是掛載 ASGI 應用程式。
 
 **[執行伺服器](run/index.md)** 說明這些選項；**[加入現有的應用程式](run/asgi.md)** 說明掛載。
+
+### HTTP 上的工具呼叫更快了 {#faster-tool-calls-over-http}
+
+在 Streamable HTTP 上，v2 伺服器每秒能處理的工具呼叫比 v1 伺服器多：
+
+| 伺服器設定 | v1.30.0 | v2.4.0 | 加速倍數 |
+| --- | --- | --- | --- |
+| 預設值 | 670 次呼叫/秒 | 960 次呼叫/秒 | 1.4 倍 |
+| `stateless_http=True, json_response=True` | 550 次呼叫/秒 | 1,230 次呼叫/秒 | 2.2 倍 |
+
+這些數字來自一個本機用戶端呼叫一個把兩個整數相加的工具，協定版本為 2025-11-25。工具本身花的時間越多，加速的幅度就越小。
 
 ### 不會出現 import 錯誤的行為變更 {#behavior-that-changes-without-an-import-error}
 

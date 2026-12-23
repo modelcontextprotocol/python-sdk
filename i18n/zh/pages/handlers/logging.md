@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 15db9fedd60ec589, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # 日志 {#logging}
@@ -45,7 +45,7 @@ MCP 在协议层面有一个**日志能力**（logging capability）：服务器
 
 不需要自己调用 `logging.basicConfig()`。构造 `MCPServer` 时已经调用过了：配了一个指向标准错误的 handler，级别就是你通过 `log_level=` 传入的值。所以只要 `MCPServer("Bookshop", log_level="DEBUG")`，就能看到你的 `logger.debug(...)` 输出。
 
-默认值是 `"INFO"`。
+默认值是 `"INFO"`，并且默认的格式化器会把单条日志消息截断到 4,096 个字符。
 
 `logging.basicConfig()` 永远不会替换已经存在的 handler。如果你在创建服务器之前自己配置了日志，以你的配置为准。
 

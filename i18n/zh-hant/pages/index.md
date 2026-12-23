@@ -1,20 +1,36 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [e81da19630149750, 8ecdd311dd3a1cb2, 32662ab4ec7acd30, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, 6de30c69c075f6ce]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
 
-!!! info "這裡是 v2 的說明文件，也就是目前的穩定發行版本"
-    剛接觸 v2，或是從 v1 過來？**[v2 的新功能](whats-new.md)** 用五分鐘帶你看過有哪些改變，**[遷移指南](migration.md)** 則涵蓋每一項破壞性變更。還在用 v1.x？它的說明文件在 [v1.x 文件](https://py.sdk.modelcontextprotocol.io/v1/)。哪裡卡住或看不懂？[告訴我們](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml)。
+**建立 MCP 伺服器與用戶端的官方 Python SDK。**
 
-**Model Context Protocol（MCP）** 讓應用程式能以標準化的方式為 LLM 提供上下文，把**提供**上下文這件事和與 LLM 的互動本身分開。
+!!! info "這份說明文件是 v2 的"
+    從 v1 過來？請見 **[v2 的新功能](whats-new.md)**、**[遷移指南](migration.md)** 或 **[v1 說明文件](https://py.sdk.modelcontextprotocol.io/v1/)**。
 
-這是它的官方 Python SDK。有了它，你可以：
+## 什麼是 MCP？ {#what-is-mcp}
 
-* **建立 MCP 伺服器**，向任何 MCP 主機（host）公開工具、資源和提示詞。
+[Model Context Protocol](https://modelcontextprotocol.io) 讓你建立伺服器，以安全、標準化的方式把資料和功能提供給 LLM 應用程式。可以把它想成 web API，只是專為 LLM 互動而設計。有了這個 SDK，你可以：
+
+* **建立 MCP 伺服器**，把工具、資源和提示詞提供給任何 MCP 主機（host）。
 * **建立 MCP 用戶端**，連線到任何 MCP 伺服器。
-* 支援每一種標準傳輸方式：stdio、Streamable HTTP 和 SSE。
+* 使用每一種標準傳輸方式：stdio、Streamable HTTP 和 SSE。
+
+## 功能特色 {#features}
+
+* **從型別提示產生 schema。** 把[工具](servers/tools.md)、[資源](servers/resources.md)和[提示詞](servers/prompts.md)寫成 Python 函式，SDK 會產生 schema 並驗證引數。
+* **適用於任何 MCP 主機。** [把伺服器連接](get-started/real-host.md)到 Claude、Cursor、VS Code 等。伺服器支援目前的協定版本，也支援[較早的版本](run/legacy-clients.md)。
+* **本機或遠端皆可。** [執行伺服器](run/index.md)可以透過 stdio 或 Streamable HTTP，也可以[把它加進 FastAPI 或 Starlette 應用程式](run/asgi.md)。
+* **內建 OAuth 的用戶端。** [連線到任何 MCP 伺服器](client/index.md)。[OAuth 用戶端](client/oauth.md)會替你取得、儲存並更新存取權杖。
+* **可直接上線。** 要求[授權](run/authorization.md)、用 [OpenTelemetry](run/opentelemetry.md) 追蹤請求，並[執行多個 worker](run/deploy.md)。
+* **擴充功能。** 用 [MCP Apps](advanced/apps.md) 加入互動式 UI、提供 [Skills](advanced/skills.md)，或[自己寫一個擴充功能](advanced/writing-extensions.md)。
+* **容易測試。** [從 pytest 呼叫伺服器](get-started/testing.md)，在記憶體內進行，不需要子處理程序或連接埠。
+
+這個 SDK 平均每天的下載量超過 1000 萬次。使用它的專案包括 [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python)、[FastMCP](https://github.com/PrefectHQ/fastmcp)、[Google ADK](https://github.com/google/adk-python)、[OpenAI Agents SDK](https://github.com/openai/openai-agents-python) 和 [Strands Agents](https://github.com/strands-agents/harness-sdk)。
+
+如果覺得這個 SDK 有用，歡迎[在 GitHub 上給它一顆星](https://github.com/modelcontextprotocol/python-sdk)。
 
 ## 環境需求 {#requirements}
 
@@ -93,5 +109,6 @@ Hello, World!
 * 在找某個確切的錯誤訊息？**[疑難排解](troubleshooting.md)** 以原文字串為索引。
 * 想知道 v2 改了什麼？**[v2 的新功能](whats-new.md)** 是五分鐘導覽。
 * 從 v1 遷移？從 **[遷移指南](migration.md)** 開始。
+* 想知道這個 SDK 和 FastMCP 的關係？請見 **[MCPServer 與 FastMCP](fastmcp.md)**。
 * 在找確切的函式簽章？**[API 參考](api/mcp/index.md)** 是從原始碼產生的。
 * 和 LLM 一起閱讀？這份說明文件也以 [llms.txt](https://llmstxt.org/) 格式發布：[llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) 是各頁面的索引，[llms-full.txt](https://py.sdk.modelcontextprotocol.io/llms-full.txt) 則把每一頁放進單一檔案。

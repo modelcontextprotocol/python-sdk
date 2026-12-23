@@ -1,22 +1,36 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [e81da19630149750, 8ecdd311dd3a1cb2, 32662ab4ec7acd30, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, 6de30c69c075f6ce]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
 
-!!! info "Esta documentação cobre a v2, a linha de versões estável atual"
-    Começando na v2 ou vindo da v1? **[Novidades da v2](whats-new.md)** é o tour de cinco minutos pelo que mudou, e o **[Guia de migração](migration.md)** cobre todas as mudanças incompatíveis.
-    Ainda na v1.x? A documentação dela fica nos [docs da v1.x](https://py.sdk.modelcontextprotocol.io/v1/).
-    Encontrou algo mal-acabado ou confuso? [Conte para nós](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
+**O SDK Python oficial para construir servidores e clientes MCP.**
 
-O **Model Context Protocol (MCP)** permite que aplicações forneçam contexto a LLMs de forma padronizada, separando a responsabilidade de *fornecer* contexto da interação com o LLM em si.
+!!! info "Esta documentação é da v2"
+    Vindo da v1? Veja **[Novidades da v2](whats-new.md)**, o **[Guia de migração](migration.md)** ou a **[documentação da v1](https://py.sdk.modelcontextprotocol.io/v1/)**.
 
-Este é o SDK Python oficial do protocolo. Com ele, você pode:
+## O que é o MCP? {#what-is-mcp}
 
-* **Construir servidores MCP** que expõem ferramentas (tools), recursos e prompts a qualquer host MCP.
+O [Model Context Protocol](https://modelcontextprotocol.io) permite construir servidores que expõem dados e funcionalidades para aplicações de LLM de um jeito seguro e padronizado. Pense nele como uma API web, mas desenhada para interações com LLMs. Com este SDK você pode:
+
+* **Construir servidores MCP** que expõem ferramentas, recursos e prompts para qualquer host MCP.
 * **Construir clientes MCP** que se conectam a qualquer servidor MCP.
-* Comunicar-se por todos os transportes padrão: stdio, Streamable HTTP e SSE.
+* Falar todos os transportes padrão: stdio, Streamable HTTP e SSE.
+
+## Funcionalidades {#features}
+
+* **Schemas a partir de anotações de tipo.** Escreva [ferramentas](servers/tools.md), [recursos](servers/resources.md) e [prompts](servers/prompts.md) como funções Python. O SDK gera os schemas e valida os argumentos.
+* **Funciona com qualquer host MCP.** [Conecte seu servidor](get-started/real-host.md) ao Claude, ao Cursor, ao VS Code e a outros. Seu servidor suporta a versão atual do protocolo e [versões anteriores](run/legacy-clients.md).
+* **Local ou remoto.** [Execute seu servidor](run/index.md) por stdio ou Streamable HTTP, ou [adicione-o a um app FastAPI ou Starlette](run/asgi.md).
+* **Um cliente com OAuth.** [Conecte-se a qualquer servidor MCP](client/index.md). O [cliente OAuth](client/oauth.md) obtém, armazena e renova os tokens de acesso para você.
+* **Pronto para produção.** Exija [autorização](run/authorization.md), rastreie requisições com [OpenTelemetry](run/opentelemetry.md) e [execute múltiplos workers](run/deploy.md).
+* **Extensões.** Adicione UIs interativas com [MCP Apps](advanced/apps.md), sirva [Skills](advanced/skills.md) ou [escreva sua própria extensão](advanced/writing-extensions.md).
+* **Fácil de testar.** [Chame seu servidor a partir do pytest](get-started/testing.md) em memória, sem subprocesso nem porta.
+
+O SDK tem uma média de mais de 10 milhões de downloads por dia. Entre os projetos que o usam estão o [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), o [FastMCP](https://github.com/PrefectHQ/fastmcp), o [Google ADK](https://github.com/google/adk-python), o [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) e o [Strands Agents](https://github.com/strands-agents/harness-sdk).
+
+Se o SDK for útil para você, [dê uma estrela no GitHub](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Requisitos {#requirements}
 
@@ -96,6 +110,7 @@ Você escreveu duas funções Python com anotações de tipo e uma docstring. O 
 * Atrás de uma mensagem de erro específica? **[Solução de problemas](troubleshooting.md)** é organizada pelo texto exato das mensagens.
 * Quer saber o que mudou na v2? **[Novidades da v2](whats-new.md)** é o tour de cinco minutos.
 * Migrando da v1? Comece pelo **[Guia de migração](migration.md)**.
+* Quer entender como este SDK se relaciona com o FastMCP? Veja **[MCPServer e FastMCP](fastmcp.md)**.
 * Atrás de uma assinatura exata? A **[Referência da API](api/mcp/index.md)** é gerada a partir do código-fonte.
 * Lendo com um LLM? Esta documentação também é publicada no formato [llms.txt](https://llmstxt.org/):
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) é um índice das páginas, e
