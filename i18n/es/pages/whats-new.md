@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # Novedades de la v2 {#whats-new-in-v2}
@@ -114,7 +114,7 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.ContentB
 
 El ejemplo es el patrón. De forma más general: todos los handlers tienen la misma forma, con params tipados de entrada y un tipo de resultado completo de salida; la antigua comprobación con jsonschema de los argumentos de las herramientas desapareció; una excepción es un error de protocolo, nunca un resultado de herramienta con `is_error=True`; y la ContextVar ambiental `server.request_context` desapareció. Los métodos personalizados con espacio de nombres de proveedor son de primera clase mediante `add_request_handler(method, params_type, handler)`, que valida los params entrantes contra tu modelo antes de que se ejecute tu handler. Y una lista `middleware` (marcada deliberadamente como provisional) envuelve cada mensaje entrante, sustituyendo a los métodos privados `_handle_*` que la gente solía sobrescribir.
 
-Por debajo, el bucle de recepción `BaseSession` de la v1 se reemplazó por un motor de despacho que ahora comparten el cliente y el servidor, y es lo que hace ciertas varias cosas de esta página a la vez: un solo objeto `Server` sirve ambas generaciones del protocolo, `Client(server)` despacha en proceso sin enmarcado JSON-RPC, y una solicitud de cliente que agota su tiempo de espera ahora cancela de verdad el handler del lado del servidor.
+Por debajo, el bucle de recepción `BaseSession` de la v1 se reemplazó por un motor de despacho que ahora comparten el cliente y el servidor, y es lo que hace que varias cosas de esta página sean ciertas a la vez: un solo objeto `Server` sirve ambas generaciones del protocolo, `Client(server)` despacha en proceso sin enmarcado JSON-RPC, y una solicitud de cliente que agota su tiempo de espera ahora cancela de verdad el handler del lado del servidor.
 
 **[El Server de bajo nivel](advanced/low-level-server.md)** es la página; la **[Guía de migración](migration.md#lowlevel-server-decorator-based-handlers-replaced-with-constructor-on_-params)** recorre cada gancho eliminado. Si nunca bajaste por debajo de `MCPServer`, nada de esto te afecta.
 
@@ -129,6 +129,17 @@ En esos tipos, cada atributo de Python es ahora snake_case: `result.is_error`, `
 `MCPServer(...)` trata de lo que tu servidor *es*: su nombre, sus instrucciones, su lifespan (ciclo de vida del servidor), su autenticación. Cómo se *sirve* pertenece ahora a `run()` y a los constructores de la app, que es adonde fueron `host`, `port`, `stateless_http`, `json_response`, las rutas de los endpoints y `transport_security` (`MCPServer("x", port=9000)` es un `TypeError`). Las sobrecargas están tipadas por transporte, así que tu editor te dice qué opciones acepta `stdio` y cuáles `streamable-http`. Una eliminación que conviene conocer: `mount_path` desapareció; montar la app ASGI es la forma admitida de servir bajo un prefijo.
 
 **[Ejecutar tu servidor](run/index.md)** cubre las opciones; **[Añadir a una app existente](run/asgi.md)** cubre el montaje.
+
+### Llamadas a herramientas más rápidas sobre HTTP {#faster-tool-calls-over-http}
+
+Un servidor v2 atiende más llamadas a herramientas por segundo sobre Streamable HTTP que un servidor v1:
+
+| Configuración del servidor | v1.30.0 | v2.4.0 | Mejora |
+| --- | --- | --- | --- |
+| Valores por defecto | 670 llamadas/s | 960 llamadas/s | 1.4x |
+| `stateless_http=True, json_response=True` | 550 llamadas/s | 1,230 llamadas/s | 2.2x |
+
+Estas cifras provienen de un solo cliente local que llama a una herramienta que suma dos enteros, con la versión de protocolo 2025-11-25. Cuanto más tiempo tarde tu propia herramienta, menor será la mejora.
 
 ### Comportamiento que cambia sin un error de import {#behavior-that-changes-without-an-import-error}
 

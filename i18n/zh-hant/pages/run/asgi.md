@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # 加到現有的應用程式中 {#add-to-an-existing-app}
@@ -66,6 +66,55 @@ Starlette 的 `Host` 路由用法相同：把 `Mount("/", ...)` 換成 `Host("mc
     ```
 
     除了它自己的 `run()`，沒有任何東西會啟動工作階段管理器。
+
+## 掛載到 FastAPI {#mounting-in-fastapi}
+
+要把 MCP 伺服器加進 FastAPI 應用程式，就把它掛載起來，並在 FastAPI 的生命週期裡執行它的工作階段管理器：
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+用 `uvicorn server:app` 執行。MCP 用戶端連到 `http://127.0.0.1:8000/mcp` 並呼叫 `add_note`，而 `GET /notes` 會回傳已儲存的筆記。
+
+* 如果應用程式已經有生命週期，就把 `async with mcp.session_manager.run():` 包在它的 `yield` 外面。
+* 在加完你自己的路由和 router **之後**再呼叫 `app.mount("/", ...)`，因為它會比對到每一個路徑。
+* 掛載在 `/` 也會讓 FastAPI 不再把 `/notes/` 重新導向到 `/notes`。
+
+!!! warning
+    FastAPI 的相依性不會為被掛載的應用程式執行，所以寫在 `FastAPI(dependencies=[...])` 裡的驗證並不會保護 `/mcp`。若要求必須提供存取權杖，請見 **[授權](authorization.md)**。
 
 ## 兩個伺服器，一個應用程式 {#two-servers-one-app}
 

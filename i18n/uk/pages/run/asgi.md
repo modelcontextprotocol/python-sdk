@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # Додавання до наявного застосунку {#add-to-an-existing-app}
@@ -79,6 +79,56 @@ uvicorn server:app
     ```
 
     Ніщо не запускає менеджер сесій, окрім його `run()`.
+
+## Монтування у FastAPI {#mounting-in-fastapi}
+
+Щоб додати MCP-сервер до застосунку FastAPI, змонтуйте його й запустіть його менеджер сесій у життєвому циклі FastAPI:
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+Запустіть його командою `uvicorn server:app`. MCP-клієнт під'єднується до `http://127.0.0.1:8000/mcp` і викликає `add_note`, а `GET /notes` повертає збережені нотатки.
+
+* Якщо у вашого застосунку вже є життєвий цикл, обгорніть його `yield` у `async with mcp.session_manager.run():`.
+* Викликайте `app.mount("/", ...)` **після** того, як додасте свої маршрути й роутери, бо він збігається з кожним шляхом.
+* Монтування на `/` також позбавляє FastAPI перенаправлення з `/notes/` на `/notes`.
+
+!!! warning
+    Залежності FastAPI не виконуються для змонтованого застосунку, тож автентифікація у `FastAPI(dependencies=[...])`
+    не захищає `/mcp`. Як вимагати токен доступу, описано на сторінці **[Авторизація](authorization.md)**.
 
 ## Два сервери, один застосунок {#two-servers-one-app}
 

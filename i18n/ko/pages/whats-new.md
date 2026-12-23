@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2에서 달라진 점 {#whats-new-in-v2}
@@ -128,6 +128,17 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.ContentB
 `MCPServer(...)`는 서버가 **무엇인지**를 정의합니다. 이름, 지침, lifespan, 인증이 여기에 해당합니다. 서버를 **실행하는** 방법은 이제 `run()`과 앱 빌더가 담당하며, `host`, `port`, `stateless_http`, `json_response`, 엔드포인트 경로, `transport_security`도 그쪽으로 이동했습니다(`MCPServer("x", port=9000)` 호출은 `TypeError`를 발생시킵니다). 오버로드는 트랜스포트별로 타입이 지정되어 있어서 `stdio`가 받는 옵션과 `streamable-http`가 받는 옵션을 편집기가 알려 줍니다. 제거된 항목 중 알아 둘 것이 하나 있습니다. `mount_path`가 없어졌으며, 경로 접두사 아래에서 실행할 때 지원되는 방법은 ASGI 앱을 마운트하는 것입니다.
 
 옵션은 **[서버 실행하기](run/index.md)**에서, 마운트는 **[기존 앱에 추가하기](run/asgi.md)**에서 다룹니다.
+
+### HTTP에서 더 빨라진 도구 호출 {#faster-tool-calls-over-http}
+
+v2 서버는 Streamable HTTP에서 v1 서버보다 초당 더 많은 도구 호출을 처리합니다.
+
+| 서버 설정 | v1.30.0 | v2.4.0 | 속도 향상 |
+| --- | --- | --- | --- |
+| 기본값 | 초당 670회 | 초당 960회 | 1.4배 |
+| `stateless_http=True, json_response=True` | 초당 550회 | 초당 1,230회 | 2.2배 |
+
+이 수치는 로컬 클라이언트 하나가 프로토콜 버전 2025-11-25로 정수 두 개를 더하는 도구를 호출해 측정한 것입니다. 도구 자체가 오래 걸릴수록 속도 향상 폭은 작아집니다.
 
 ### 임포트 오류 없이 달라지는 동작 {#behavior-that-changes-without-an-import-error}
 

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, acc04e904c1f506e, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
+  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, 1b2d000c3460f1f3, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
   tool: 1
 ---
 # 사용자 입력 요청(elicitation) {#elicitation}
@@ -89,7 +89,8 @@ translation:
 !!! warning
     사용자 입력 요청 스키마는 도구의 입력 스키마만큼 표현력이 높지 않습니다. 중첩 없는 원시 타입 필드만
     쓸 수 있으며, `str`, `int`, `float`, `bool`, 문자열로 이루어진 `Literal`이나 `Enum`(`enum`으로 변환됨)이 여기에 해당합니다.
-    이런 `Literal`이나 `Enum`의 `list`를 쓰면 사용자가 여러 개를 고를 수 있습니다.
+    이런 `Literal`이나 `Enum`의 `list`를 쓰면 사용자가 여러 개를 고를 수 있습니다(필드당 최대 1,000개이며,
+    더 긴 목록은 `ElicitResult` 검증에 실패합니다).
 
     모델 안에 모델을 넣으면 클라이언트에 무언가를 보내기도 전에 `ctx.elicit`이 예외를 발생시킵니다.
     도구 호출은 `Error executing tool <name>` 오류와 함께 실패하고, 이유는 서버 로그에 남습니다.

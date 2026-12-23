@@ -1,22 +1,36 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [e81da19630149750, 8ecdd311dd3a1cb2, 32662ab4ec7acd30, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, 6de30c69c075f6ce]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
 
-!!! info "Bu belgeler, mevcut kararlı sürüm hattı olan v2'yi anlatır"
-    v2'ye yeni mi başladınız, yoksa v1'den mi geliyorsunuz? **[v2'deki yenilikler](whats-new.md)** nelerin değiştiğine beş dakikalık bir bakış sunar, **[Geçiş kılavuzu](migration.md)** ise uyumluluğu bozan her değişikliği ele alır.
-    Hâlâ v1.x'te misiniz? Onun belgeleri [v1.x belgeleri](https://py.sdk.modelcontextprotocol.io/v1/) adresinde.
-    Pürüzlü ya da kafa karıştırıcı bir şey mi var? [Bize bildirin](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
+**MCP sunucuları ve istemcileri oluşturmak için resmi Python SDK'sı.**
 
-**Model Context Protocol (MCP)**, uygulamaların LLM'lere standart bir biçimde bağlam sağlamasına olanak tanır; bağlam *sağlama* işini LLM etkileşiminin kendisinden ayırır.
+!!! info "Bu belgeler v2 içindir"
+    v1'den mi geliyorsunuz? **[v2'deki yenilikler](whats-new.md)**, **[Geçiş kılavuzu](migration.md)** ya da **[v1 belgeleri](https://py.sdk.modelcontextprotocol.io/v1/)** sayfalarına bakın.
 
-Bu, onun resmi Python SDK'sı. Bununla şunları yapabilirsiniz:
+## MCP nedir? {#what-is-mcp}
 
-* Herhangi bir MCP host'una araç, kaynak ve prompt sunan **MCP sunucuları oluşturun**.
-* Herhangi bir MCP sunucusuna bağlanan **MCP istemcileri oluşturun**.
-* Tüm standart aktarımları konuşun: stdio, Streamable HTTP ve SSE.
+[Model Context Protocol](https://modelcontextprotocol.io), LLM uygulamalarına veri ve işlevsellik sunan sunucular oluşturmanızı sağlar; hem de güvenli ve standart bir biçimde. Bunu bir web API'si gibi düşünün, ancak LLM etkileşimleri için tasarlanmış. Bu SDK ile:
+
+* Herhangi bir MCP host'una araçlar, kaynaklar ve prompt'lar sunan **MCP sunucuları oluşturabilirsiniz**.
+* Herhangi bir MCP sunucusuna bağlanan **MCP istemcileri oluşturabilirsiniz**.
+* Tüm standart aktarımları konuşabilirsiniz: stdio, Streamable HTTP ve SSE.
+
+## Özellikler {#features}
+
+* **Tür ipuçlarından şemalar.** [Araçları](servers/tools.md), [kaynakları](servers/resources.md) ve [prompt'ları](servers/prompts.md) Python fonksiyonu olarak yazın. Şemaları SDK üretir, argümanları da o doğrular.
+* **Her MCP host'uyla çalışır.** [Sunucunuzu](get-started/real-host.md) Claude, Cursor, VS Code ve diğerlerine bağlayın. Sunucunuz güncel protokol sürümünü ve [daha eski sürümleri](run/legacy-clients.md) destekler.
+* **Yerel ya da uzak.** [Sunucunuzu](run/index.md) stdio veya Streamable HTTP üzerinden çalıştırın ya da [bir FastAPI veya Starlette uygulamasına ekleyin](run/asgi.md).
+* **OAuth'lu bir istemci.** [Herhangi bir MCP sunucusuna bağlanın](client/index.md). [OAuth istemcisi](client/oauth.md) erişim token'larını sizin için alır, saklar ve yeniler.
+* **Üretime hazır.** [Yetkilendirme](run/authorization.md) zorunlu kılın, istekleri [OpenTelemetry](run/opentelemetry.md) ile izleyin ve [birden fazla worker çalıştırın](run/deploy.md).
+* **Uzantılar.** [MCP Apps](advanced/apps.md) ile etkileşimli arayüzler ekleyin, [Skills](advanced/skills.md) sunun ya da [kendi uzantınızı yazın](advanced/writing-extensions.md).
+* **Test etmesi kolay.** [Sunucunuzu pytest'ten çağırın](get-started/testing.md): bellek içinde, alt süreç ya da port olmadan.
+
+SDK günde ortalama 10 milyonun üzerinde indirme alır. SDK'yı kullanan projeler arasında [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) ve [Strands Agents](https://github.com/strands-agents/harness-sdk) var.
+
+SDK'yı faydalı buluyorsanız lütfen [GitHub'da yıldız verin](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Gereksinimler {#requirements}
 
@@ -96,6 +110,7 @@ Tür ipuçları ve bir docstring içeren iki Python fonksiyonu yazdınız. Geris
 * Belirli bir hata mesajının peşinde misiniz? **[Sorun giderme](troubleshooting.md)** sayfası birebir metne göre düzenlenmiştir.
 * v2'de nelerin değiştiğini mi merak ediyorsunuz? **[v2'deki yenilikler](whats-new.md)** beş dakikalık bir tur.
 * v1'den mi geçiyorsunuz? **[Geçiş kılavuzu](migration.md)** ile başlayın.
+* Bu SDK'nın FastMCP ile ilişkisini mi merak ediyorsunuz? **[MCPServer ve FastMCP](fastmcp.md)** sayfasına bakın.
 * Belirli bir imzanın peşinde misiniz? **[API referansı](api/mcp/index.md)** kaynak koddan üretilir.
 * Bir LLM ile mi okuyorsunuz? Bu belgeler [llms.txt](https://llmstxt.org/) biçiminde de yayımlanır:
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) sayfaların bir dizinidir,

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
+  sections: [3d58228e81b99543, e651736db1e5e6b7, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cf10439777b5605f]
   tool: 1
 ---
 # Усунення несправностей {#troubleshooting}
@@ -20,6 +20,26 @@ uv run mcp run server.py --transport streamable-http
 ```
 
 Помилки, які цитує ця сторінка, справжні: власний набір тестів SDK відтворює кожну з них.
+
+## `ModuleNotFoundError: No module named 'mcp.server.fastmcp'` {#modulenotfounderror-no-module-named-mcpserverfastmcp}
+
+Код написано для v1 цього SDK, а встановлено у вас v2. У v2 клас `FastMCP` перейменовано на `MCPServer`.
+
+Якщо це ваш код, змініть імпорт і ім'я класу:
+
+```python
+from mcp.server import MCPServer
+
+mcp = MCPServer("Weather")
+```
+
+Решту змін у v2 перелічено в **[Посібнику з міграції](migration.md)**.
+
+Щоб запустити код без змін, встановіть v1 командою `uv add "mcp<2"` або `pip install "mcp<2"`. Якщо ви запускаєте чужий сервер через `uvx`, додайте `--with`:
+
+```console
+uvx --with "mcp<2" <package>
+```
 
 ## `ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)` {#exceptiongroup-unhandled-errors-in-a-taskgroup-1-sub-exception}
 
@@ -490,6 +510,7 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 
 ## Підсумки {#recap}
 
+* `No module named 'mcp.server.fastmcp'` означає, що код v1 працює на v2. Використовуйте `MCPServer` або встановіть `mcp<2`.
 * `ExceptionGroup: unhandled errors in a TaskGroup` ніколи не є самою помилкою. Читайте **останній рядок**; перехоплення `MCPError` *всередині* блоку `async with Client(...)` повністю оминає обгортання.
 * `call_tool` не викидає виняток для інструмента, що завершився збоєм. `Error executing tool ...` і `Unknown tool: ...` — це результати: перевіряйте `result.is_error`. Якщо після імені інструмента немає повідомлення, він упав, а трасування — у лозі сервера.
 * `Client must be used within an async context manager` -> використовуйте `async with`. `Use @tool() instead of @tool` -> додайте дужки.

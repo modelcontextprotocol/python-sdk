@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # Mevcut bir uygulamaya ekleme {#add-to-an-existing-app}
@@ -80,6 +80,57 @@ Starlette'in `Host` rotası aynı şekilde çalışır: yola göre değil ana bi
     ```
 
     Oturum yöneticisini kendi `run()`'ından başka hiçbir şey başlatmaz.
+
+## FastAPI içinde mount etme {#mounting-in-fastapi}
+
+Bir FastAPI uygulamasına MCP sunucusu eklemek için sunucuyu mount edin ve oturum yöneticisini FastAPI lifespan'i içinde çalıştırın:
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+`uvicorn server:app` ile çalıştırın. Bir MCP istemcisi `http://127.0.0.1:8000/mcp` adresine bağlanıp `add_note`'u çağırır, `GET /notes` ise kaydedilen notları döndürür.
+
+* Uygulamanızın zaten bir lifespan'i varsa, `async with mcp.session_manager.run():` ifadesini onun `yield`'inin etrafına koyun.
+* `app.mount("/", ...)` çağrısını rotalarınızı ve router'larınızı ekledikten **sonra** yapın; çünkü her yolla eşleşir.
+* `/` yolundaki bir mount, FastAPI'nin `/notes/` yolunu `/notes` yoluna yönlendirmesini de engeller.
+
+!!! warning
+    FastAPI bağımlılıkları mount edilmiş bir uygulama için çalışmaz; bu yüzden `FastAPI(dependencies=[...])`
+    içindeki kimlik doğrulama `/mcp` yolunu korumaz. Erişim token'ı zorunlu kılmak için
+    **[Yetkilendirme](authorization.md)** sayfasına bakın.
 
 ## İki sunucu, tek uygulama {#two-servers-one-app}
 

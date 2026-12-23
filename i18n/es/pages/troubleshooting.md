@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
+  sections: [3d58228e81b99543, e651736db1e5e6b7, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cf10439777b5605f]
   tool: 1
 ---
 # Solución de problemas {#troubleshooting}
@@ -20,6 +20,26 @@ uv run mcp run server.py --transport streamable-http
 ```
 
 Los errores que cita esta página son reales: la propia suite de pruebas del SDK reproduce cada uno de ellos.
+
+## `ModuleNotFoundError: No module named 'mcp.server.fastmcp'` {#modulenotfounderror-no-module-named-mcpserverfastmcp}
+
+El código se escribió para la v1 de este SDK, y tienes instalada la v2. La v2 renombró `FastMCP` a `MCPServer`.
+
+Si es tu código, cambia el import y el nombre de la clase:
+
+```python
+from mcp.server import MCPServer
+
+mcp = MCPServer("Weather")
+```
+
+La **[Guía de migración](migration.md)** enumera los demás cambios de la v2.
+
+Para ejecutar el código sin cambios, instala la v1 con `uv add "mcp<2"` o `pip install "mcp<2"`. Si arrancas el servidor de otra persona con `uvx`, añade `--with`:
+
+```console
+uvx --with "mcp<2" <package>
+```
 
 ## `ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)` {#exceptiongroup-unhandled-errors-in-a-taskgroup-1-sub-exception}
 
@@ -489,6 +509,7 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 
 ## Resumen {#recap}
 
+* `No module named 'mcp.server.fastmcp'` significa que código de la v1 se está ejecutando en la v2. Usa `MCPServer` o instala `mcp<2`.
 * `ExceptionGroup: unhandled errors in a TaskGroup` nunca es el error. Lee la **última línea**; capturar `MCPError` *dentro* del bloque `async with Client(...)` evita el envoltorio por completo.
 * `call_tool` no lanza nada para una herramienta que falla. `Error executing tool ...` y `Unknown tool: ...` son resultados: comprueba `result.is_error`. Si no hay mensaje después del nombre de la herramienta, se cayó, y el traceback está en el log del servidor.
 * `Client must be used within an async context manager` -> usa `async with`. `Use @tool() instead of @tool` -> añade los paréntesis.

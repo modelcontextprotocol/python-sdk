@@ -120,6 +120,8 @@ ask for it."
   quantities keep the source's form, decimal point included (2.5 segundos),
   since decimal conventions differ across the Spanish-speaking world. A
   space between number and unit (100 MB, 30 s); % as in the source (100%).
+- Never copy an English thousands comma, which many readers take for a decimal
+  comma: 1,000 → 1000, and 10,000 → 10 000.
 - e.g. → por ejemplo, i.e. → es decir, vs → frente a, etc. stays; & → y,
   and y → e / o → u also before English words (clientes e IDE).
 - Loanwords kept in English are plain type — no italics, no quotes — with a

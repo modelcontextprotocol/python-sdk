@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2'deki yenilikler {#whats-new-in-v2}
@@ -128,6 +128,17 @@ Bu türlerde her Python özniteliği artık snake_case: `result.is_error`, `tool
 `MCPServer(...)` sunucunuzun *ne olduğuyla* ilgilidir: adı, talimatları, lifespan'i (yaşam döngüsü), kimlik doğrulaması. Nasıl *sunulduğu* artık `run()`'a ve uygulama kurucularına ait; `host`, `port`, `stateless_http`, `json_response`, endpoint yolları ve `transport_security` oraya gitti (`MCPServer("x", port=9000)` bir `TypeError`'dır). Aşırı yüklemeler aktarıma göre tiplendirilmiştir; böylece editörünüz `stdio`'nun hangi seçenekleri aldığını, `streamable-http`'nin hangilerini aldığını söyler. Bilmeye değer bir kaldırma: `mount_path` gitti; bir önek altında sunmanın desteklenen yolu ASGI uygulamasını bağlamaktır (mount).
 
 Seçenekleri **[Sunucunuzu çalıştırma](run/index.md)**, bağlamayı **[Mevcut bir uygulamaya ekleme](run/asgi.md)** sayfası anlatır.
+
+### HTTP üzerinden daha hızlı araç çağrıları {#faster-tool-calls-over-http}
+
+Bir v2 sunucusu, Streamable HTTP üzerinden saniyede bir v1 sunucusundan daha fazla araç çağrısı işler:
+
+| Sunucu ayarları | v1.30.0 | v2.4.0 | Hızlanma |
+| --- | --- | --- | --- |
+| Varsayılanlar | 670 çağrı/s | 960 çağrı/s | 1,4x |
+| `stateless_http=True, json_response=True` | 550 çağrı/s | 1.230 çağrı/s | 2,2x |
+
+Bu sayılar, 2025-11-25 protokol sürümüyle, iki tam sayıyı toplayan bir aracı çağıran tek bir yerel istemciden alındı. Aracınızın kendisi ne kadar uzun sürerse hızlanma o kadar küçülür.
 
 ### Import hatası vermeden değişen davranışlar {#behavior-that-changes-without-an-import-error}
 

@@ -1,30 +1,27 @@
 ---
 translation:
-  sections: [04e68739373f6079]
+  sections: [91b80dbbd2aa1aa1]
   tool: 1
 ---
 # Avanzado {#advanced}
 
-Todo lo que necesita un servidor o un cliente normal tiene su sitio temático en las secciones anteriores.
+Las demás secciones cubren todo lo que necesita un servidor o un cliente normal.
 Esta sección reúne las vías de escape a las que recurres cuando la capa de conveniencia de `MCPServer`
 te estorba:
 
 * **[El Server de bajo nivel](low-level-server.md)**: la clase sobre la que está construido `MCPServer`.
   Esquemas escritos a mano, handlers `on_*`, nada se comprueba por ti, y métodos JSON-RPC
   personalizados propios.
-* **[Paginación](pagination.md)** y **[Middleware](middleware.md)**: dos cosas que
-  *solo* puedes hacer en el `Server` de bajo nivel.
+* **[Paginación](pagination.md)**: devuelve una lista larga por páginas desde el `Server` de bajo nivel.
+* **[Middleware](middleware.md)**: ejecuta tu propio código alrededor de cada solicitud y notificación.
 * **[Parámetros de cabecera](header-parameters.md)**: permiten que un gateway enrute una llamada a una
   herramienta según uno de sus argumentos.
-* **[Usar extensiones](extensions.md)**: activa funcionalidades opcionales como **[MCP Apps](apps.md)**
-  y **[Skills](skills.md)**.
-* **[Escribir una extensión](writing-extensions.md)**: añade tu propia funcionalidad a MCP.
-  **[Puntos de extensión](extension-points.md)** enumera las API que usan las extensiones.
 
 Algunas cosas que sería razonable buscar aquí viven, en cambio, donde realmente las
 usarías:
 
-* **Autorización** está en **[Ejecutar tu servidor](../run/index.md)**, porque un
+* **MCP Apps**, **Skills** y **escribir una extensión** están en **[Extensiones](extensions.md)**.
+* La **autorización** está en **[Ejecutar y desplegar](../run/index.md)**, porque un
   servidor se protege donde se despliega.
 * **OAuth**, la **aserción de identidad**, la conexión a **varios servidores** y la
   **caché** de respuestas están en **[Clientes](../client/index.md)**.
@@ -33,6 +30,6 @@ usarías:
   handler *hace*.
 * Las **plantillas de URI** están en **[Servidores](../servers/index.md)**, junto a Recursos.
 * **[Versiones del protocolo](../protocol-versions.md)** y
-  **[Funcionalidades obsoletas](../deprecated.md)** tienen cada una su propia página de nivel superior.
+  **[Funcionalidades obsoletas](../deprecated.md)** están en **Empieza aquí**.
 
 Si no tienes claro si necesitas esta sección, no la necesitas.

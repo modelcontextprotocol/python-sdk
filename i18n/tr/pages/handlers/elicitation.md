@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, acc04e904c1f506e, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
+  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, 1b2d000c3460f1f3, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
   tool: 1
 ---
 # Elicitation {#elicitation}
@@ -89,7 +89,8 @@ Bu şema formun kendisidir. `Field(description=...)` etikettir; bir varsayılan 
 !!! warning
     Elicitation şemasının ifade gücü, aracın girdi şemasına göre daha sınırlıdır. Yalnızca
     düz, ilkel alanlar: `str`, `int`, `float`, `bool` veya dizelerden oluşan bir `Literal` ya da `Enum` (`enum`'a dönüşür).
-    Bu `Literal` ya da `Enum`'dan oluşan bir `list`, kullanıcının birden fazla seçim yapabilmesini sağlar.
+    Bu `Literal` ya da `Enum`'dan oluşan bir `list`, kullanıcının birden fazla seçim yapmasını sağlar (alan başına en fazla
+    1.000 öğe; daha uzun listeler `ElicitResult` doğrulamasından geçemez).
 
     Modelin içine bir model koyarsanız `ctx.elicit`, istemciye hiçbir şey gönderilmeden istisna fırlatır.
     Araç çağrısı `Error executing tool <name>` ile başarısız olur, nedeni de sunucu log'unuzdadır:

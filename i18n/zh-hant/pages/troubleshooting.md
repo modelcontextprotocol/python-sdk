@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
+  sections: [3d58228e81b99543, e651736db1e5e6b7, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cf10439777b5605f]
   tool: 1
 ---
 # 疑難排解 {#troubleshooting}
@@ -20,6 +20,26 @@ uv run mcp run server.py --transport streamable-http
 ```
 
 這一頁引用的錯誤都是真的：SDK 自己的測試套件會重現每一個。
+
+## `ModuleNotFoundError: No module named 'mcp.server.fastmcp'` {#modulenotfounderror-no-module-named-mcpserverfastmcp}
+
+這段程式碼是為這個 SDK 的 v1 寫的，而你裝的是 v2。v2 把 `FastMCP` 改名為 `MCPServer`。
+
+如果是你自己的程式碼，就改掉匯入和類別名稱：
+
+```python
+from mcp.server import MCPServer
+
+mcp = MCPServer("Weather")
+```
+
+**[遷移指南](migration.md)** 列出了 v2 的其他變更。
+
+如果想原封不動地執行這段程式碼，就用 `uv add "mcp<2"` 或 `pip install "mcp<2"` 安裝 v1。如果是用 `uvx` 啟動別人的伺服器，加上 `--with`：
+
+```console
+uvx --with "mcp<2" <package>
+```
 
 ## `ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)` {#exceptiongroup-unhandled-errors-in-a-taskgroup-1-sub-exception}
 
@@ -472,6 +492,7 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 
 ## 重點回顧 {#recap}
 
+* `No module named 'mcp.server.fastmcp'` 表示 v1 的程式碼跑在 v2 上。改用 `MCPServer`，或安裝 `mcp<2`。
 * `ExceptionGroup: unhandled errors in a TaskGroup` 永遠不是錯誤本身。讀**最後一行**；在 `async with Client(...)` 區塊**裡面**攔截 `MCPError` 就完全跳過包裝。
 * `call_tool` 不會因為工具失敗而引發例外。`Error executing tool ...` 和 `Unknown tool: ...` 是結果：檢查 `result.is_error`。工具名稱後面沒有訊息表示它當掉了，traceback 在伺服器記錄裡。
 * `Client must be used within an async context manager` -> 用 `async with`。`Use @tool() instead of @tool` -> 加上括號。

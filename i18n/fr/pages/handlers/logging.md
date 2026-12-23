@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 9418a0e7f0dc52a8, 4a0391691a674ae4, 41065528745c98d1]
+  sections: [c93a3e1aefd77955, 7851abd5ec54393b, f49d1ca2f330f9cd, 15db9fedd60ec589, 4a0391691a674ae4, 41065528745c98d1]
   tool: 1
 ---
 # Journalisation {#logging}
@@ -50,7 +50,7 @@ La bibliothèque standard fait déjà ce qu’il faut : la sortie des journaux v
 
 Vous n’avez pas à appeler `logging.basicConfig()` vous-même. La construction d’un `MCPServer` l’a déjà fait, avec un gestionnaire de journalisation pointé vers la sortie d’erreur standard, au niveau que vous passez via `log_level=` ; `MCPServer("Bookshop", log_level="DEBUG")` suffit donc pour voir vos lignes `logger.debug(...)`.
 
-La valeur par défaut est `"INFO"`.
+La valeur par défaut est `"INFO"`, et le formateur par défaut tronque chaque message de journal à 4 096 caractères.
 
 `logging.basicConfig()` ne remplace jamais des gestionnaires de journalisation qui existent déjà. Si vous configurez la journalisation vous-même avant de créer le serveur, votre configuration l’emporte.
 

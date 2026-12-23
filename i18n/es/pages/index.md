@@ -1,22 +1,36 @@
 ---
 translation:
-  sections: [154c4309937b9f85, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, cf0b1f13978c6623]
+  sections: [e81da19630149750, 8ecdd311dd3a1cb2, 32662ab4ec7acd30, 683a41491a442156, a07f3f5b151ab746, bf6e476b712930c0, 6de30c69c075f6ce]
   tool: 1
 ---
 # MCP Python SDK {#mcp-python-sdk}
 
-!!! info "Esta documentación describe v2, la línea de versiones estable actual"
-    ¿Eres nuevo en v2 o vienes de v1? **[Novedades de v2](whats-new.md)** es el recorrido de cinco minutos por lo que cambió, y la **[Guía de migración](migration.md)** cubre cada cambio incompatible.
-    ¿Sigues en v1.x? Su documentación está en la [documentación de v1.x](https://py.sdk.modelcontextprotocol.io/v1/).
-    ¿Algo quedó tosco o confuso? [Cuéntanos](https://github.com/modelcontextprotocol/python-sdk/issues/new?template=v2-feedback.yaml).
+**El SDK oficial de Python para crear servidores y clientes MCP.**
 
-El **Model Context Protocol (MCP)** permite que las aplicaciones proporcionen contexto a los LLM de forma estandarizada, separando la tarea de *proporcionar* contexto de la interacción con el LLM en sí.
+!!! info "Esta documentación es para v2"
+    ¿Vienes de v1? Consulta **[Novedades de v2](whats-new.md)**, la **[Guía de migración](migration.md)** o la **[documentación de v1](https://py.sdk.modelcontextprotocol.io/v1/)**.
 
-Este es su SDK oficial para Python. Con él puedes:
+## ¿Qué es MCP? {#what-is-mcp}
 
-* **Crear servidores MCP** que exponen herramientas, recursos y prompts a cualquier host MCP.
-* **Crear clientes MCP** que se conectan a cualquier servidor MCP.
+El [Model Context Protocol](https://modelcontextprotocol.io) te permite crear servidores que exponen datos y funcionalidad a las aplicaciones de LLM de forma segura y estandarizada. Piénsalo como una API web, pero diseñada para las interacciones con LLM. Con este SDK puedes:
+
+* **Crear servidores MCP** que expongan herramientas, recursos y prompts a cualquier host MCP.
+* **Crear clientes MCP** que se conecten a cualquier servidor MCP.
 * Hablar todos los transportes estándar: stdio, Streamable HTTP y SSE.
+
+## Funcionalidades {#features}
+
+* **Esquemas a partir de anotaciones de tipo.** Escribe [herramientas](servers/tools.md), [recursos](servers/resources.md) y [prompts](servers/prompts.md) como funciones de Python. El SDK genera los esquemas y valida los argumentos.
+* **Funciona con cualquier host MCP.** [Conecta tu servidor](get-started/real-host.md) a Claude, Cursor, VS Code y otros. Tu servidor admite la versión actual del protocolo y las [versiones anteriores](run/legacy-clients.md).
+* **Local o remoto.** [Ejecuta tu servidor](run/index.md) sobre stdio o Streamable HTTP, o [añádelo a una app de FastAPI o Starlette](run/asgi.md).
+* **Un cliente con OAuth.** [Conéctate a cualquier servidor MCP](client/index.md). El [cliente OAuth](client/oauth.md) obtiene, almacena y actualiza los tokens de acceso por ti.
+* **Listo para producción.** Exige [autorización](run/authorization.md), traza las solicitudes con [OpenTelemetry](run/opentelemetry.md) y [ejecuta varios workers](run/deploy.md).
+* **Extensiones.** Añade interfaces interactivas con [MCP Apps](advanced/apps.md), sirve [Skills](advanced/skills.md) o [escribe tu propia extensión](advanced/writing-extensions.md).
+* **Fácil de probar.** [Llama a tu servidor desde pytest](get-started/testing.md) en memoria, sin subprocesos ni puertos.
+
+El SDK promedia más de 10 millones de descargas al día. Entre los proyectos que lo usan están el [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-python), [FastMCP](https://github.com/PrefectHQ/fastmcp), [Google ADK](https://github.com/google/adk-python), el [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) y [Strands Agents](https://github.com/strands-agents/harness-sdk).
+
+Si el SDK te resulta útil, [dale una estrella en GitHub](https://github.com/modelcontextprotocol/python-sdk).
 
 ## Requisitos {#requirements}
 
@@ -49,7 +63,7 @@ Crea un archivo `server.py`:
 --8<-- "docs_src/index/tutorial001.py"
 ```
 
-Eso es un servidor MCP completo.
+Ese es un servidor MCP completo.
 
 Expone una **herramienta**, `add`, y un **recurso** con plantilla, `greeting://{name}`.
 
@@ -96,6 +110,7 @@ Escribiste dos funciones de Python con anotaciones de tipo y un docstring. El SD
 * ¿Buscas un mensaje de error exacto? **[Solución de problemas](troubleshooting.md)** está organizada por el texto literal.
 * ¿Te preguntas qué cambió en v2? **[Novedades de v2](whats-new.md)** es el recorrido de cinco minutos.
 * ¿Migras desde v1? Empieza por la **[Guía de migración](migration.md)**.
+* ¿Te preguntas qué relación tiene este SDK con FastMCP? Consulta **[MCPServer y FastMCP](fastmcp.md)**.
 * ¿Buscas una firma exacta? La **[Referencia de la API](api/mcp/index.md)** se genera a partir del código fuente.
 * ¿Lees con un LLM? Esta documentación también se publica en el formato [llms.txt](https://llmstxt.org/):
   [llms.txt](https://py.sdk.modelcontextprotocol.io/llms.txt) es un índice de las páginas, y

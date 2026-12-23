@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # v2 の新機能 {#whats-new-in-v2}
@@ -123,6 +123,17 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[types.ContentB
 `MCPServer(...)` が扱うのは、サーバーが「何であるか」です。名前、インストラクション、ライフスパン、認証がそうです。「どう配信するか」は `run()` とアプリビルダーの役目になりました。`host`、`port`、`stateless_http`、`json_response`、エンドポイントのパス、`transport_security` の移った先がそこです（`MCPServer("x", port=9000)` は `TypeError` です）。オーバーロードはトランスポートごとに型付けされているので、`stdio` が取るオプションと `streamable-http` が取るオプションはエディターが教えてくれます。知っておきたい削除が 1 つあります。`mount_path` はなくなりました。プレフィックスの下で配信するには、ASGI アプリをマウントするのがサポートされた方法です。
 
 オプションは**[サーバーの実行](run/index.md)**、マウントは**[既存のアプリに追加する](run/asgi.md)**で扱います。
+
+### HTTP 上でのツール呼び出しが高速に {#faster-tool-calls-over-http}
+
+Streamable HTTP では、v2 のサーバーは v1 のサーバーよりも多くのツール呼び出しを毎秒処理します。
+
+| サーバーの設定 | v1.30.0 | v2.4.0 | 高速化 |
+| --- | --- | --- | --- |
+| デフォルト | 670 回/秒 | 960 回/秒 | 1.4 倍 |
+| `stateless_http=True, json_response=True` | 550 回/秒 | 1,230 回/秒 | 2.2 倍 |
+
+これらの数値は、プロトコルバージョン 2025-11-25 で、2 つの整数を足すツールを 1 つのローカルクライアントから呼び出して計測したものです。ツール自体の処理に時間がかかるほど、高速化の幅は小さくなります。
 
 ### インポートエラーなしに変わる動作 {#behavior-that-changes-without-an-import-error}
 

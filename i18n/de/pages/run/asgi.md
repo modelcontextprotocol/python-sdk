@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
+  sections: [1062ef792791488a, 4be2b831547184a9, 374b049e770385f2, b72f6947089e6de0, bc0c69a80897f11f, b172c9db7831bb31, 10394c6f16601638, cba78e052898c3f6, f06bdb541cb0b469, 6dc898ccc5a903f9]
   tool: 1
 ---
 # In eine bestehende App einbinden {#add-to-an-existing-app}
@@ -79,6 +79,56 @@ Starlettes `Host`-Route funktioniert genauso: Ersetze `Mount("/", ...)` durch `H
     ```
 
     Nichts startet den Session-Manager außer seinem `run()`.
+
+## In FastAPI mounten {#mounting-in-fastapi}
+
+Um einen MCP-Server zu einer FastAPI-App hinzuzufügen, mountest du ihn und betreibst seinen Session-Manager im Lifespan von FastAPI:
+
+```python title="server.py" hl_lines="19-22 25 33"
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from mcp.server import MCPServer
+
+mcp = MCPServer("Notes")
+notes: list[str] = []
+
+
+@mcp.tool()
+def add_note(text: str) -> str:
+    """Save a note."""
+    notes.append(text)
+    return f"Saved: {text}"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/notes")
+def list_notes() -> list[str]:
+    return notes
+
+
+app.mount("/", mcp.streamable_http_app())
+```
+
+Starte ihn mit `uvicorn server:app`. Ein MCP-Client verbindet sich mit `http://127.0.0.1:8000/mcp` und ruft `add_note` auf, und `GET /notes` gibt die gespeicherten Notizen zurück.
+
+* Hat deine App schon einen Lifespan, dann lege `async with mcp.session_manager.run():` um dessen `yield`.
+* Rufe `app.mount("/", ...)` **nach** dem Hinzufügen deiner Routen und Router auf, denn es passt auf jeden Pfad.
+* Ein Mount auf `/` verhindert außerdem, dass FastAPI von `/notes/` auf `/notes` weiterleitet.
+
+!!! warning
+    FastAPI-Dependencies laufen bei einer gemounteten App nicht, eine Authentifizierung in `FastAPI(dependencies=[...])`
+    schützt `/mcp` also nicht. Wie du ein Access Token verlangst, steht in **[Autorisierung](authorization.md)**.
 
 ## Zwei Server, eine App {#two-servers-one-app}
 

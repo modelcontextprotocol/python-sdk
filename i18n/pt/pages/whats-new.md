@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [cfe01c0c5863dfa2, 0321bfb0290a56f3, bd42ee3a268f6ea4, 875eb2889263424e]
+  sections: [cfe01c0c5863dfa2, 4300bbf0c1420c1e, bd42ee3a268f6ea4, 875eb2889263424e]
   tool: 1
 ---
 # O que há de novo na v2 {#whats-new-in-v2}
@@ -129,6 +129,17 @@ Nesses tipos, todo atributo Python agora é snake_case: `result.is_error`, `tool
 `MCPServer(...)` diz respeito ao que o seu servidor *é*: o nome, as instruções, o lifespan, a autenticação. Como ele é *servido* agora é assunto de `run()` e dos construtores de app, e foi para lá que `host`, `port`, `stateless_http`, `json_response`, os caminhos dos endpoints e `transport_security` foram (`MCPServer("x", port=9000)` é um `TypeError`). As sobrecargas são tipadas por transporte, então o seu editor diz quais opções `stdio` aceita e quais `streamable-http` aceita. Uma remoção que vale conhecer: `mount_path` sumiu; montar o app ASGI é o jeito suportado de servir sob um prefixo.
 
 **[Executando seu servidor](run/index.md)** cobre as opções; **[Adicionar a um app existente](run/asgi.md)** cobre a montagem.
+
+### Chamadas de ferramenta mais rápidas sobre HTTP {#faster-tool-calls-over-http}
+
+Um servidor v2 atende mais chamadas de ferramenta por segundo sobre Streamable HTTP do que um servidor v1:
+
+| Configurações do servidor | v1.30.0 | v2.4.0 | Ganho |
+| --- | --- | --- | --- |
+| Padrões | 670 chamadas/s | 960 chamadas/s | 1,4x |
+| `stateless_http=True, json_response=True` | 550 chamadas/s | 1.230 chamadas/s | 2,2x |
+
+Esses números vêm de um único cliente local chamando uma ferramenta que soma dois inteiros, com a versão de protocolo 2025-11-25. Quanto mais tempo a sua própria ferramenta levar, menor o ganho.
 
 ### Comportamento que muda sem erro de import {#behavior-that-changes-without-an-import-error}
 

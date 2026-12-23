@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, acc04e904c1f506e, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
+  sections: [335ca2a0b266f003, d1ad562d3fe87bc0, 1b2d000c3460f1f3, d1cb1235bb9ee267, 833179c09d239c83, e5d6dec2d2e655e8]
   tool: 1
 ---
 # Elicitación {#elicitation}
@@ -89,7 +89,8 @@ Ese esquema es el formulario. `Field(description=...)` es la etiqueta; un valor 
 !!! warning
     Un esquema de elicitación no es tan expresivo como el esquema de entrada de una herramienta.
     Solo campos planos y primitivos: `str`, `int`, `float`, `bool`, o un `Literal` o `Enum` de cadenas (se
-    convierte en un `enum`). Una `list` de ese `Literal` o `Enum` permite al usuario elegir varias opciones.
+    convierte en un `enum`). Una `list` de ese `Literal` o `Enum` permite al usuario elegir varias opciones
+    (hasta 1000 elementos por campo; las listas más largas no pasan la validación de `ElicitResult`).
 
     Pon un modelo dentro del modelo y `ctx.elicit` lanza una excepción
     antes de que se envíe nada al cliente. La llamada a la herramienta falla con

@@ -1,6 +1,6 @@
 ---
 translation:
-  sections: [3d58228e81b99543, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, 48afa0edc8a796bd]
+  sections: [3d58228e81b99543, e651736db1e5e6b7, ef9ccfa6e48eff7e, 17d61fad0a50d62b, 2938cd3e40caa7a5, 8a6e351ec756904d, 137454d469c867f5, fcf984fa0615ed11, c5f3ecb92cff4302, 41126fa9c4fe432f, 84d341ba3171984d, 4d45df89fe104f1a, ebbed3449c499db4, aa7e535076d8e278, 81ef1a8a63242bd7, 30fd31be74169d9a, 1e384f1728234e4b, c2dc3b1007d2e987, 0501f971f60f7238, d6eabf60cc366341, f798e815252852c2, 0cba47bae78d04eb, cf10439777b5605f]
   tool: 1
 ---
 # 문제 해결 {#troubleshooting}
@@ -20,6 +20,26 @@ uv run mcp run server.py --transport streamable-http
 ```
 
 이 페이지에 인용된 오류는 실제 오류입니다. SDK의 자체 테스트 스위트가 하나도 빠짐없이 재현합니다.
+
+## `ModuleNotFoundError: No module named 'mcp.server.fastmcp'` {#modulenotfounderror-no-module-named-mcpserverfastmcp}
+
+이 SDK의 v1용으로 작성된 코드인데 설치된 버전은 v2인 경우입니다. v2에서는 `FastMCP`가 `MCPServer`로 이름이 바뀌었습니다.
+
+직접 작성한 코드라면 임포트와 클래스 이름을 바꾸세요.
+
+```python
+from mcp.server import MCPServer
+
+mcp = MCPServer("Weather")
+```
+
+v2에서 달라진 나머지 사항은 **[마이그레이션 가이드](migration.md)**에 정리되어 있습니다.
+
+코드를 그대로 실행하려면 `uv add "mcp<2"` 또는 `pip install "mcp<2"`로 v1을 설치하세요. 다른 사람이 만든 서버를 `uvx`로 시작한다면 `--with` 옵션을 추가하세요.
+
+```console
+uvx --with "mcp<2" <package>
+```
 
 ## `ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)` {#exceptiongroup-unhandled-errors-in-a-taskgroup-1-sub-exception}
 
@@ -489,6 +509,7 @@ mcp = MCPServer("Weather", request_state_security=RequestStateSecurity(keys=[key
 
 ## 요약 {#recap}
 
+* `No module named 'mcp.server.fastmcp'` 메시지는 v1 코드를 v2에서 실행하고 있다는 뜻입니다. `MCPServer`를 사용하거나 `mcp<2`를 설치하세요.
 * `ExceptionGroup: unhandled errors in a TaskGroup`은 결코 실제 오류가 아닙니다. **마지막 줄**을 읽으세요. `async with Client(...)` 블록 **안에서** `MCPError`를 잡으면 아예 그룹으로 감싸지지 않습니다.
 * `call_tool`은 도구가 실패해도 예외를 발생시키지 않습니다. `Error executing tool ...` 및 `Unknown tool: ...` 메시지는 결과이므로 `result.is_error`를 확인하세요. 도구 이름 뒤에 메시지가 없으면 비정상 종료했다는 뜻이며, 트레이스백은 서버 로그에 있습니다.
 * `Client must be used within an async context manager` -> `async with`를 사용하세요. `Use @tool() instead of @tool` -> 괄호를 추가하세요.
