@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,13 +14,49 @@ from mcp.cli.cli import app
 
 INSPECTOR = ["@modelcontextprotocol/inspector", "uv", "run", "--with", mcp_requirement()]
 
+DATACLASS_SERVER = """\
+from __future__ import annotations
+from dataclasses import dataclass
+from mcp.server import MCPServer
+
+mcp = MCPServer("Bookshop")
+
+@dataclass
+class Book:
+    title: str
+
+@mcp.tool()
+def find_book(title: str) -> Book:
+    return Book(title)
+"""
+
+NESTED_MODEL_SERVER = """\
+from __future__ import annotations
+from pydantic import BaseModel
+from mcp.server import MCPServer
+
+mcp = MCPServer("Bookshop")
+
+class Author(BaseModel):
+    name: str
+
+class Book(BaseModel):
+    author: Author
+
+@mcp.tool()
+def add_book(book: Book) -> str:
+    return book.author.name
+"""
+
 
 @pytest.fixture(autouse=True)
-def isolated_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def isolated_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Run in an empty directory, and undo what the CLI changes on `sys`."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    yield
+    sys.modules.pop("server_module", None)
 
 
 @pytest.fixture
@@ -88,3 +125,18 @@ def test_dev_installs_the_dependencies_a_server_declares(file_spec: str, npx_cal
     with pytest.warns(MCPDeprecationWarning):
         assert run_mcp("dev", file_spec) == 0
     assert npx_calls[-1] == [*INSPECTOR, "--with", "pandas", "mcp", "run", file_spec]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(DATACLASS_SERVER, id="dataclass"),
+        pytest.param(NESTED_MODEL_SERVER, id="nested-pydantic-model"),
+    ],
+)
+def test_dev_loads_a_server_that_postpones_annotations(source: str, npx_calls: list[list[str]]) -> None:
+    """SDK-defined: string annotations on dataclasses and nested Pydantic models resolve as in a normal import."""
+    Path("server.py").write_text(source, encoding="utf-8")
+
+    assert run_mcp("dev", "server.py") == 0
+    assert npx_calls[-1] == [*INSPECTOR, "mcp", "run", "server.py"]
