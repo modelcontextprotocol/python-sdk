@@ -1295,3 +1295,15 @@ def test_a_shared_key_policy_without_a_real_name_must_set_an_audience(name: str 
     MCPServer(name)
     MCPServer(name, request_state_security=RequestStateSecurity(keys=[_KEY], audience="svc"))
     MCPServer("named", request_state_security=RequestStateSecurity(keys=[_KEY]))
+
+
+def test_request_identity_matches_equal_json_numbers() -> None:
+    from mcp.server.request_state import _request_identity
+
+    d_int = _request_identity("tools/call", {"name": "calc", "arguments": {"n": 1, "z": 0, "items": [2, {"x": 100}]}})
+    d_float = _request_identity("tools/call", {"name": "calc", "arguments": {"n": 1.0, "z": -0.0, "items": [2.0, {"x": 1e2}]}})
+    assert d_int == d_float
+
+    assert d_int != _request_identity("tools/call", {"name": "calc", "arguments": {"n": True, "z": 0, "items": [2, {"x": 100}]}})
+    assert d_int != _request_identity("tools/call", {"name": "calc", "arguments": {"n": 1.5, "z": 0, "items": [2, {"x": 100}]}})
+    assert d_int != _request_identity("tools/call", {"name": "calc", "arguments": {"n": "1", "z": 0, "items": [2, {"x": 100}]}})

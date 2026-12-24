@@ -268,6 +268,26 @@ def _reject(method: str, reason: str) -> NoReturn:
     )
 
 
+def _canonicalize_numbers(value: Any) -> Any:
+    """Normalize finite integer-valued floats (e.g. ``1.0`` -> ``1``, ``-0.0`` -> ``0``).
+
+    Preserves ``bool`` separately from ``int`` (since ``bool`` subclasses ``int``),
+    keeps non-integer floats unchanged, and avoids precision loss outside IEEE 754
+    exact integer range.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer() and abs(value) <= (1 << 53):
+        return int(value)
+    if isinstance(value, Mapping):
+        return {k: _canonicalize_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_canonicalize_numbers(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_canonicalize_numbers(v) for v in value)
+    return value
+
+
 def _request_identity(method: str, params: Mapping[str, Any] | None) -> tuple[str, str]:
     """Salient (target, args-digest) for the request a token binds to.
 
@@ -279,7 +299,8 @@ def _request_identity(method: str, params: Mapping[str, Any] | None) -> tuple[st
         target = str(p.get("uri", ""))
     else:
         target, args = str(p.get("name", "")), p.get("arguments") or args
-    return target, _b64u(hashlib.sha256(compact_json(args, sort_keys=True).encode()).digest()[:16])
+    canonical = _canonicalize_numbers(args)
+    return target, _b64u(hashlib.sha256(compact_json(canonical, sort_keys=True).encode()).digest()[:16])
 
 
 def _principal_claim(principal: str) -> str:
