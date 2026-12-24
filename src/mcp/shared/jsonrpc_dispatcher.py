@@ -531,6 +531,9 @@ class JSONRPCDispatcher(Dispatcher[TransportT]):
                                         self._read_stream, "last_context", None
                                     )
                                     await self._dispatch(item, on_request, on_notify, sender_ctx)
+                                    # Drop the loop variable before awaiting the next message, so the
+                                    # last delivered item is not kept alive while the connection is idle.
+                                    del item
                             except anyio.ClosedResourceError:
                                 # Receive end closed under us (stateless SHTTP teardown); same as EOF.
                                 logger.debug("read stream closed by transport; treating as EOF")

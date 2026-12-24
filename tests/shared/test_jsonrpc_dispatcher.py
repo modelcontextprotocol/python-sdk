@@ -1,8 +1,10 @@
 """JSON-RPC-specific dispatcher tests; contract tests shared with `DirectDispatcher` live in `test_dispatcher.py`."""
 
 import contextvars
+import gc
 import json
 import logging
+import weakref
 from collections.abc import Mapping
 from types import TracebackType
 from typing import Any
@@ -2580,3 +2582,64 @@ async def test_send_raw_request_with_caller_supplied_string_id_is_verbatim_on_th
         for stream in (c2s_send, c2s_recv, s2c_send, s2c_recv):
             stream.close()
     assert result_box == [{"ok": True}]
+
+
+class _WeakPayload(str):
+    """A JSON-compatible string that supports weak references."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["response", "request", "notification"])
+async def test_run_releases_last_inbound_item_while_idle(kind: str):
+    """The receive loop must not keep the last delivered item alive while it waits for the next one."""
+    feed_send, feed_recv = anyio.create_memory_object_stream[SessionMessage | Exception](4)
+    out_send, out_recv = anyio.create_memory_object_stream[SessionMessage | Exception](4)
+    dispatcher: JSONRPCDispatcher[TransportContext] = JSONRPCDispatcher(feed_recv, out_send)
+    _, on_notify = echo_handlers(Recorder())
+    notified = anyio.Event()
+
+    async def on_request(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> dict[str, Any]:
+        # Don't record params: the recorder would keep the payload alive itself.
+        return {}
+
+    async def notify(ctx: DCtx, method: str, params: Mapping[str, Any] | None) -> None:
+        notified.set()
+
+    payload = _WeakPayload("payload")
+    ref = weakref.ref(payload)
+    alive = True
+    try:
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                await tg.start(dispatcher.run, on_request, notify if kind == "notification" else on_notify)
+                if kind == "response":
+                    await feed_send.send(
+                        SessionMessage(message=JSONRPCRequest(jsonrpc="2.0", id=1, method="demo", params=None))
+                    )
+                    await out_recv.receive()
+                    await feed_send.send(
+                        SessionMessage(message=JSONRPCResponse(jsonrpc="2.0", id=1, result={"value": payload}))
+                    )
+                elif kind == "request":
+                    await feed_send.send(
+                        SessionMessage(
+                            message=JSONRPCRequest(jsonrpc="2.0", id=1, method="demo", params={"value": payload})
+                        )
+                    )
+                    await out_recv.receive()
+                else:
+                    await feed_send.send(
+                        SessionMessage(
+                            message=JSONRPCNotification(jsonrpc="2.0", method="demo", params={"value": payload})
+                        )
+                    )
+                    await notified.wait()
+                del payload
+                await anyio.wait_all_tasks_blocked()
+                gc.collect()
+                alive = ref() is not None
+                tg.cancel_scope.cancel()
+    finally:
+        for stream in (feed_send, feed_recv, out_send, out_recv):
+            stream.close()
+    assert not alive, f"the dispatcher still holds the last inbound {kind}"
