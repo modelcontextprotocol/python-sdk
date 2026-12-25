@@ -22,8 +22,10 @@ class ToolManager:
     def __init__(self, warn_on_duplicate_tools: bool = True, *, tools: list[Tool] | None = None):
         self._tools: dict[str, Tool] = {}
         for tool in tools or ():
-            if warn_on_duplicate_tools and tool.name in self._tools:
-                logger.warning(f"Tool already exists: {tool.name}")
+            if tool.name in self._tools:
+                if warn_on_duplicate_tools:
+                    logger.warning(f"Tool already exists: {tool.name}")
+                continue
             self._tools[tool.name] = tool
 
         self.warn_on_duplicate_tools = warn_on_duplicate_tools
