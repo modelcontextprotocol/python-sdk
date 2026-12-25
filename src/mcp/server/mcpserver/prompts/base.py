@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, TypeAdapter, validate_call
 from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
 from mcp.server.mcpserver.utilities._signature import warn_on_unpassable_parameters
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
-from mcp.server.mcpserver.utilities.func_metadata import func_metadata
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, func_metadata
 from mcp.server.mcpserver.utilities.types import Audio, Image
 from mcp.shared._callable_inspection import is_async_callable
 from mcp.shared.exceptions import MCPError
@@ -95,6 +95,7 @@ class Prompt(BaseModel):
     fn: Callable[..., PromptResult | Awaitable[PromptResult]] = Field(exclude=True)
     icons: list[Icon] | None = Field(default=None, description="Optional list of icons for this prompt")
     context_kwarg: str | None = Field(None, description="Name of the kwarg that should receive context", exclude=True)
+    fn_metadata: FuncMetadata = Field(exclude=True)
     meta: dict[str, Any] | None = Field(default=None, description="Optional metadata for this prompt")
 
     @classmethod
@@ -160,6 +161,7 @@ class Prompt(BaseModel):
             fn=fn,
             icons=icons,
             context_kwarg=context_kwarg,
+            fn_metadata=func_arg_metadata,
             meta=meta,
         )
 
@@ -186,8 +188,11 @@ class Prompt(BaseModel):
                 raise InvalidPromptParamsError(f"Missing required arguments: {missing}")
 
         try:
+            # `prompts/get` arguments are strings. Decode a JSON array or object for a
+            # non-text parameter the same way a tool does; a string parameter stays as written.
+            supplied = self.fn_metadata.pre_parse_json(arguments or {})
             # Add context to arguments if needed
-            call_args = inject_context(self.fn, arguments or {}, context, self.context_kwarg)
+            call_args = inject_context(self.fn, supplied, context, self.context_kwarg)
 
             fn = self.fn
             if is_async_callable(fn):

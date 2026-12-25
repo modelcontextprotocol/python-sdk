@@ -30,7 +30,7 @@ That is what a client gets back from `prompts/list`:
 }
 ```
 
-There is no JSON Schema here. Prompt arguments are a flat list of **named string values**: a form a person fills in, not a payload a model constructs.
+There is no JSON Schema here. Prompt arguments are a flat list of **named string values**: a form a person fills in, not a payload a model constructs. A non-text parameter such as `list[str]` still arrives as a string, and a JSON array or object in that string is decoded before the function runs. A string parameter is left as written.
 
 ### Rendering it
 

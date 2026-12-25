@@ -14,6 +14,7 @@ from mcp_types import (
     TextResourceContents,
 )
 
+from mcp import Client
 from mcp.server.mcpserver import AssistantMessage, Audio, Context, Image, MCPServer, Message, UserMessage
 from mcp.server.mcpserver.prompts.base import Prompt
 
@@ -329,3 +330,22 @@ async def test_prompt_returning_media_with_an_unreadable_file_fails_to_render(tm
 
     with pytest.raises(ValueError):
         await Prompt.from_function(fn).render(None, Context())
+
+
+@pytest.mark.anyio
+async def test_a_json_array_sent_as_a_prompt_argument_reaches_a_list_parameter() -> None:
+    """SDK-defined: `prompts/get` arguments are strings, so a list parameter is filled from
+    the JSON array the client sends. A string parameter keeps text that happens to be JSON.
+    """
+    mcp = MCPServer("prompter")
+
+    @mcp.prompt()
+    def tags(values: list[str], note: str) -> str:
+        return f"{values!r}|{note}"
+
+    async with Client(mcp) as client:
+        result = await client.get_prompt("tags", {"values": '["a", "b"]', "note": '["keep"]'})
+
+    content = result.messages[0].content
+    assert isinstance(content, TextContent)
+    assert content.text == "['a', 'b']|[\"keep\"]"
