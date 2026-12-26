@@ -2366,6 +2366,9 @@ class TestCIMD:
             # Invalid URLs - None or empty
             (None, False),
             ("", False),
+            # Invalid URLs - missing hostname (#3768)
+            ("https:///client-metadata.json", False),
+            ("https://:443/client-metadata.json", False),
             # Invalid URLs - malformed (triggers urlparse exception)
             ("http://[::1/foo/", False),
         ],
