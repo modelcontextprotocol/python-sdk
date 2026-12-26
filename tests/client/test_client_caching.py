@@ -1572,3 +1572,34 @@ async def test_a_closed_client_raises_on_every_cacheable_verb_instead_of_serving
         await client.read_resource("memo://a")
 
     assert len(fetched) == 5  # nothing was served from the cache and nothing reached the server
+
+
+async def test_misdecoded_cache_entry_is_treated_as_a_cache_miss() -> None:
+    """A store returning a model of the wrong result type must fall back to a fresh fetch."""
+    from dataclasses import replace
+
+    class _MisdecodedStore(InMemoryResponseCacheStore):
+        async def get(self, key: CacheKey) -> CacheEntry | None:
+            entry = await super().get(key)
+            if entry is not None and key.method == "tools/list":
+                return replace(entry, value=ListResourcesResult(resources=[]))
+            return entry
+
+    calls = 0
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
+        nonlocal calls
+        calls += 1
+        return ListToolsResult(tools=[Tool(name="echo", input_schema={"type": "object"})], ttl_ms=60_000)
+
+    server = Server("demo", on_list_tools=list_tools)
+    config = CacheConfig(store=_MisdecodedStore(), partition="p", target_id="demo", default_ttl_ms=60_000)
+
+    async with Client(server, cache=config) as client:
+        first = await client.list_tools()
+        assert [t.name for t in first.tools] == ["echo"]
+        assert calls == 1
+
+        second = await client.list_tools()
+        assert [t.name for t in second.tools] == ["echo"]
+        assert calls == 2

@@ -13,7 +13,12 @@ import anyio
 import anyio.lowlevel
 from mcp_types import (
     CacheableResult,
+    ListPromptsResult,
+    ListResourcesResult,
+    ListResourceTemplatesResult,
+    ListToolsResult,
     PromptListChangedNotification,
+    ReadResourceResult,
     ResourceListChangedNotification,
     ResourceUpdatedNotification,
     ServerNotification,
@@ -39,6 +44,14 @@ without serving, `"bypass"` skips the cache entirely."""
 
 MAX_TTL_MS: Final[int] = 24 * 60 * 60 * 1000
 """Cap on any entry's time-to-live (24 hours, in milliseconds); larger `ttlMs` values are clamped down."""
+
+_METHOD_RESULT_TYPES: Final[dict[str, type[CacheableResult]]] = {
+    "tools/list": ListToolsResult,
+    "resources/list": ListResourcesResult,
+    "resources/templates/list": ListResourceTemplatesResult,
+    "prompts/list": ListPromptsResult,
+    "resources/read": ReadResourceResult,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,7 +247,11 @@ class ClientResponseCache:
                 if entry is not None and entry.scope != "public":
                     # Never serve an entry the server scoped "private" out of the shared arm.
                     entry = None
-            copied: CacheableResult | None = None if entry is None else entry.value.model_copy(deep=True)
+            expected_type = _METHOD_RESULT_TYPES.get(method)
+            if entry is None or (expected_type is not None and not isinstance(entry.value, expected_type)):
+                copied: CacheableResult | None = None
+            else:
+                copied = entry.value.model_copy(deep=True)
         except Exception:  # boundary around user store code: any read-path failure is a miss, never a failed call
             self._warn_store_failure("get")
             return None
