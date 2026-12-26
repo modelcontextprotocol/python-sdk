@@ -39,7 +39,7 @@ def get_claude_config_path() -> Path | None:  # pragma: no cover
     elif sys.platform == "darwin":
         path = Path(Path.home(), "Library", "Application Support", "Claude")
     elif sys.platform.startswith("linux"):
-        path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"), "Claude")
+        path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config", "Claude")
     else:
         return None
 

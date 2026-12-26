@@ -211,3 +211,18 @@ def test_windows_drive_letter_not_split(
 
     assert seen == ["C:\\Users\\server.py"]
     assert _read_server(config_dir, "s")["args"][-1] == expected_last_arg
+
+
+def test_get_claude_config_path_empty_xdg_config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Empty XDG_CONFIG_HOME must fall back to ~/.config per the XDG Base Directory spec."""
+    import sys
+
+    from mcp.cli.claude import get_claude_config_path
+
+    expected = tmp_path / ".config" / "Claude"
+    expected.mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+
+    assert get_claude_config_path() == expected
