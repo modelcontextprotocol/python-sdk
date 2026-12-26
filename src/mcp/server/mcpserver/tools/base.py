@@ -70,8 +70,11 @@ class Tool(BaseModel):
             return arguments
         names: dict[str, str] = {}
         for field_name, field in self.fn_metadata.arg_model.model_fields.items():
-            # `func_metadata` prefixes a parameter that would shadow a `BaseModel` method, such as `schema`.
-            name = field_name if field_name in accepted else field_name.removeprefix("field_")
+            # `func_metadata` records the original name so a renamed reserved parameter such as `schema`
+            # still receives its argument when the published name is an alias.
+            name = self.fn_metadata.arg_model.original_param_names.get(
+                field_name, field_name if field_name in accepted else field_name.removeprefix("field_")
+            )
             if field.alias and name in accepted:
                 names[field.alias] = name
         return {names.get(key, key): value for key, value in arguments.items()}

@@ -1652,6 +1652,68 @@ def test_basemodel_reserved_names_with_json_preparsing():
     assert result["normal"] == "plain string"
 
 
+@pytest.mark.anyio
+async def test_basemodel_reserved_name_collision_keeps_every_parameter():
+    mcp = MCPServer("repro")
+
+    @mcp.tool()
+    def validate_doc(schema: str, field_schema: str) -> str:
+        """Validate a document."""
+        return f"{schema}|{field_schema}"
+
+    (tool,) = await mcp.list_tools()
+    assert tool.input_schema["properties"] == {
+        "schema": {"type": "string"},
+        "field_schema": {"type": "string"},
+    }
+    assert tool.input_schema["required"] == ["schema", "field_schema"]
+
+    meta = func_metadata(validate_doc)
+    assert meta.validate_arguments({"schema": "doc", "field_schema": "f"}) == {
+        "schema": "doc",
+        "field_schema": "f",
+    }
+
+    result = await mcp.call_tool("validate_doc", {"schema": "doc", "field_schema": "f"})
+    assert isinstance(result, CallToolResult)
+    assert result.content == [TextContent(type="text", text="doc|f")]
+
+
+@pytest.mark.anyio
+async def test_basemodel_reserved_name_collision_checks_every_declared_name():
+    mcp = MCPServer("repro")
+
+    @mcp.tool()
+    def validate_doc(schema: str, field_schema: str, field_field_schema: str) -> str:
+        return f"{schema}|{field_schema}|{field_field_schema}"
+
+    (tool,) = await mcp.list_tools()
+    assert set(tool.input_schema["properties"]) == {"schema", "field_schema", "field_field_schema"}
+
+    result = await mcp.call_tool(
+        "validate_doc",
+        {"schema": "doc", "field_schema": "f", "field_field_schema": "ff"},
+    )
+    assert isinstance(result, CallToolResult)
+    assert result.content == [TextContent(type="text", text="doc|f|ff")]
+
+
+@pytest.mark.anyio
+async def test_basemodel_reserved_name_collision_keeps_explicit_alias():
+    mcp = MCPServer("repro")
+
+    @mcp.tool()
+    def validate_doc(field_schema: str, schema: str = Field(alias="schemaName")) -> str:
+        return f"{schema}|{field_schema}"
+
+    (tool,) = await mcp.list_tools()
+    assert set(tool.input_schema["properties"]) == {"field_schema", "schemaName"}
+
+    result = await mcp.call_tool("validate_doc", {"field_schema": "f", "schemaName": "doc"})
+    assert isinstance(result, CallToolResult)
+    assert result.content == [TextContent(type="text", text="doc|f")]
+
+
 def test_disallowed_type_qualifier():
     def func_disallowed_qualifier() -> Final[int]:  # type: ignore
         pass  # pragma: no cover

@@ -5,7 +5,7 @@ import sys
 from collections.abc import Awaitable, Callable, Sequence
 from itertools import chain
 from types import NoneType
-from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin
+from typing import Annotated, Any, ClassVar, NotRequired, Union, cast, get_args, get_origin
 
 import anyio
 import anyio.to_thread
@@ -132,6 +132,9 @@ def _inline_root_ref(schema: dict[str, Any]) -> dict[str, Any]:
 
 class ArgModelBase(BaseModel):
     """A model representing the arguments to a function."""
+
+    # Generated field name -> the Python parameter name it represents.
+    original_param_names: ClassVar[dict[str, str]] = {}
 
     def model_dump_one_level(self) -> dict[str, Any]:
         """Return a dict of the model's fields, one level deep.
@@ -325,6 +328,13 @@ class FuncMetadata(BaseModel):
     )
 
 
+def _collision_free_field_name(field_name: str, taken: set[str]) -> str:
+    candidate = f"field_{field_name}"
+    while candidate in taken:
+        candidate = f"field_{candidate}"
+    return candidate
+
+
 def func_metadata(
     func: Callable[..., Any],
     skip_names: Sequence[str] = (),
@@ -380,6 +390,8 @@ def func_metadata(
         raise InvalidSignature(f"Unable to evaluate type annotations for callable {func.__name__!r}") from e
     params = sig.parameters
     dynamic_pydantic_model_params: dict[str, Any] = {}
+    taken_field_names = set(params)
+    original_param_names: dict[str, str] = {}
     for param in params.values():
         if param.name.startswith("_"):  # pragma: no cover
             raise InvalidSignature(f"Parameter {param.name} of {func.__name__} cannot start with '_'")
@@ -398,8 +410,10 @@ def func_metadata(
         if hasattr(BaseModel, field_name) and callable(getattr(BaseModel, field_name)):
             # Use an alias to avoid the shadowing warning
             field_kwargs["alias"] = field_name
-            # Use a prefixed field name
-            field_name = f"field_{field_name}"
+            field_name = _collision_free_field_name(field_name, taken_field_names)
+
+        taken_field_names.add(field_name)
+        original_param_names[field_name] = param.name
 
         if param.default is not inspect.Parameter.empty:
             dynamic_pydantic_model_params[field_name] = (
@@ -414,6 +428,7 @@ def func_metadata(
         __base__=ArgModelBase,
         **dynamic_pydantic_model_params,
     )
+    arguments_model.original_param_names = original_param_names
 
     if structured_output is False:
         return FuncMetadata(arg_model=arguments_model)
