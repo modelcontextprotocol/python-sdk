@@ -22,7 +22,12 @@ from mcp.server.mcpserver.resolve import (
 )
 from mcp.server.mcpserver.utilities._signature import warn_on_unpassable_parameters
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter
-from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, UntitledJsonSchema, func_metadata
+from mcp.server.mcpserver.utilities.func_metadata import (
+    FuncMetadata,
+    UntitledJsonSchema,
+    func_metadata,
+    original_param_name,
+)
 from mcp.shared._callable_inspection import accepted_keywords, is_async_callable
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import find_invalid_x_mcp_header
@@ -72,8 +77,10 @@ class Tool(BaseModel):
         for field_name, field in self.fn_metadata.arg_model.model_fields.items():
             # `func_metadata` records the original name so a renamed reserved parameter such as `schema`
             # still receives its argument when the published name is an alias.
-            name = self.fn_metadata.arg_model.original_param_names.get(
-                field_name, field_name if field_name in accepted else field_name.removeprefix("field_")
+            name = original_param_name(
+                self.fn_metadata.arg_model,
+                field_name,
+                field_name if field_name in accepted else field_name.removeprefix("field_"),
             )
             if field.alias and name in accepted:
                 names[field.alias] = name

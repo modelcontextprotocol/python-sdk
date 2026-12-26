@@ -5,7 +5,8 @@ import sys
 from collections.abc import Awaitable, Callable, Sequence
 from itertools import chain
 from types import NoneType
-from typing import Annotated, Any, ClassVar, NotRequired, Union, cast, get_args, get_origin
+from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin
+from weakref import WeakKeyDictionary
 
 import anyio
 import anyio.to_thread
@@ -132,9 +133,6 @@ def _inline_root_ref(schema: dict[str, Any]) -> dict[str, Any]:
 
 class ArgModelBase(BaseModel):
     """A model representing the arguments to a function."""
-
-    # Generated field name -> the Python parameter name it represents.
-    original_param_names: ClassVar[dict[str, str]] = {}
 
     def model_dump_one_level(self) -> dict[str, Any]:
         """Return a dict of the model's fields, one level deep.
@@ -328,11 +326,19 @@ class FuncMetadata(BaseModel):
     )
 
 
+_ORIGINAL_PARAM_NAMES: WeakKeyDictionary[type[ArgModelBase], dict[str, str]] = WeakKeyDictionary()
+
+
 def _collision_free_field_name(field_name: str, taken: set[str]) -> str:
     candidate = f"field_{field_name}"
     while candidate in taken:
         candidate = f"field_{candidate}"
     return candidate
+
+
+def original_param_name(arg_model: type[ArgModelBase], field_name: str, default: str) -> str:
+    """Return the Python parameter name recorded for a generated argument field."""
+    return _ORIGINAL_PARAM_NAMES.get(arg_model, {}).get(field_name, default)
 
 
 def func_metadata(
@@ -428,7 +434,7 @@ def func_metadata(
         __base__=ArgModelBase,
         **dynamic_pydantic_model_params,
     )
-    arguments_model.original_param_names = original_param_names
+    _ORIGINAL_PARAM_NAMES[arguments_model] = original_param_names
 
     if structured_output is False:
         return FuncMetadata(arg_model=arguments_model)
