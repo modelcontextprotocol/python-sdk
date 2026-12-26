@@ -29,9 +29,10 @@ def extract_field_from_www_auth(response: Response, field_name: str) -> str | No
     if not www_auth_header:
         return None
 
-    # Pattern matches: field_name="value" or field_name=value (unquoted)
-    pattern = rf'{field_name}=(?:"([^"]+)"|([^\s,]+))'
-    match = re.search(pattern, www_auth_header)
+    # Pattern matches: field_name="value" or field_name=value (unquoted),
+    # requiring a header/delimiter boundary before field_name and matching case-insensitively (RFC 9110).
+    pattern = rf'(?:^|[\s,]){re.escape(field_name)}=(?:"([^"]+)"|([^\s,]+))'
+    match = re.search(pattern, www_auth_header, re.IGNORECASE)
 
     if match:
         # Return quoted value if present, otherwise unquoted value

@@ -2292,6 +2292,9 @@ class TestWWWAuthenticate:
                 "resource_metadata",
                 "https://api.example.com/auth/metadata?version=1",
             ),
+            # Case-insensitive parameter name (RFC 9110) and boundary separation (#3009)
+            ('Bearer SCOPE="read write"', "scope", "read write"),
+            ('Bearer my_scope="wrong", scope="read write"', "scope", "read write"),
         ],
     )
     def test_extract_field_from_www_auth_valid_cases(
@@ -2326,6 +2329,8 @@ class TestWWWAuthenticate:
             # Malformed field (empty value)
             ("Bearer scope=", "scope", "malformed scope parameter"),
             ("Bearer resource_metadata=", "resource_metadata", "malformed resource_metadata parameter"),
+            # Field name only appears as a suffix of another parameter (#3009)
+            ('Bearer my_scope="read write"', "scope", "field name is only a suffix of another parameter"),
         ],
     )
     def test_extract_field_from_www_auth_invalid_cases(
