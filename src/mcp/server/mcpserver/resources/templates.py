@@ -239,6 +239,11 @@ class ResourceTemplate(BaseModel):
             if isinstance(result, InputRequiredResult):
                 return result
 
+            if isinstance(result, Resource):
+                if result.meta is None and self.meta is not None:
+                    return result.model_copy(update={"meta": self.meta})
+                return result
+
             # Async because `FunctionResource.read()` waits for a worker thread to call a sync function.
             async def get_result() -> Any:
                 return result

@@ -642,3 +642,21 @@ def test_template_return_annotation_is_not_run_through_tool_output_schema_deriva
 
     template = ResourceTemplate.from_function(charts, uri_template="charts://{year}")
     assert template.uri_template == "charts://{year}"
+@pytest.mark.anyio
+async def test_create_resource_preserves_returned_resource_mime_type_and_meta():
+    """When a template handler returns a Resource instance, preserve its mime_type and meta (#3874)."""
+    from mcp.server.mcpserver.resources.types import BinaryResource
+
+    def get_blob(name: str) -> BinaryResource:
+        return BinaryResource(
+            uri=f"blob://{name}",  # type: ignore[arg-type]
+            data=b"\x89PNG",
+            mime_type="image/png",
+            meta={"source": "db"},
+        )
+
+    template = ResourceTemplate.from_function(fn=get_blob, uri_template="blob://{name}")
+    resource = await template.create_resource("blob://logo.png", {"name": "logo.png"}, Context())
+    assert isinstance(resource, BinaryResource)
+    assert resource.mime_type == "image/png"
+    assert resource.meta == {"source": "db"}
