@@ -71,7 +71,7 @@ async def test_client_span_records_error_status_when_peer_answers_with_jsonrpc_e
     async def list_prompts(
         ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
     ) -> types.ListPromptsResult:
-        raise MCPError(types.INVALID_PARAMS, message)
+        raise MCPError(types.INTERNAL_ERROR, message)
 
     server = Server("test", on_list_tools=list_tools, on_list_prompts=list_prompts)
 
@@ -80,7 +80,7 @@ async def test_client_span_records_error_status_when_peer_answers_with_jsonrpc_e
         with pytest.raises(MCPError) as exc_info:
             await client.list_prompts()
 
-    assert exc_info.value.error.code == types.INVALID_PARAMS
+    assert exc_info.value.error.code == types.INTERNAL_ERROR
 
     # logfire also exports a `pending_span` marker under each span's name when it starts.
     spans = {
@@ -95,8 +95,34 @@ async def test_client_span_records_error_status_when_peer_answers_with_jsonrpc_e
     assert failed.status.status_code == StatusCode.ERROR
     assert failed.status.description == message
     assert failed.attributes is not None
-    assert failed.attributes["error.type"] == str(types.INVALID_PARAMS)
-    assert failed.attributes["rpc.response.status_code"] == str(types.INVALID_PARAMS)
+    assert failed.attributes["error.type"] == str(types.INTERNAL_ERROR)
+    assert failed.attributes["rpc.response.status_code"] == str(types.INTERNAL_ERROR)
+
+
+async def test_client_span_stays_unset_for_caller_error_codes(capfire: CaptureLogfire):
+    """Caller-error JSON-RPC codes (-32602 etc.) keep client span UNSET and omit error.type (#3811)."""
+
+    async def list_prompts(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListPromptsResult:
+        raise MCPError(types.INVALID_PARAMS, "unknown cursor")
+
+    server = Server("test", on_list_prompts=list_prompts)
+    async with Client(server, mode="legacy") as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.list_prompts()
+
+    assert exc_info.value.error.code == types.INVALID_PARAMS
+    spans = {
+        span.name: span
+        for span in capfire.exporter.exported_spans
+        if (span.attributes or {}).get("logfire.span_type") != "pending_span"
+    }
+    caller_err = spans["MCP send prompts/list"]
+    assert caller_err.status.status_code == StatusCode.UNSET
+    assert caller_err.attributes is not None
+    assert "error.type" not in caller_err.attributes
+    assert caller_err.attributes["rpc.response.status_code"] == str(types.INVALID_PARAMS)
 
 
 def span_outcomes(capfire: CaptureLogfire, method: str) -> dict[str, tuple[StatusCode, AttributeValue | None]]:

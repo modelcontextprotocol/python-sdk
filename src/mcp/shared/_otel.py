@@ -58,6 +58,10 @@ class SendSpan:
         self.response = None
 
 
+# OTel GenAI MCP semantic conventions: caller-error JSON-RPC codes MUST NOT mark the client span ERROR (#3811).
+_CALLER_ERROR_CODES: frozenset[int] = frozenset({-32700, -32600, -32601, -32602, -32002})
+
+
 @contextmanager
 def send_span(method: str, params: Mapping[str, Any]) -> Generator[SendSpan]:
     """Create the span of an outgoing request, and record the response when the span ends."""
@@ -73,8 +77,10 @@ def send_span(method: str, params: Mapping[str, Any]) -> Generator[SendSpan]:
         finally:
             if isinstance(sent.response, ErrorData):
                 code = str(sent.response.code)
-                span.set_attributes({"error.type": code, "rpc.response.status_code": code})
-                span.set_status(StatusCode.ERROR, sent.response.message)
+                span.set_attribute("rpc.response.status_code", code)
+                if sent.response.code not in _CALLER_ERROR_CODES:
+                    span.set_attribute("error.type", code)
+                    span.set_status(StatusCode.ERROR, sent.response.message)
             else:
                 record_result(span, method, sent.response)
     if error is not None:
