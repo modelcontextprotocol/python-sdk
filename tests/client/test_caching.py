@@ -871,6 +871,18 @@ async def test_an_entry_rehydrated_into_the_wrong_shape_is_a_warned_miss(
     assert len(caplog.records) == 1
 
 
+async def test_an_entry_rehydrated_as_an_incompatible_model_is_a_warned_miss(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A custom store returning another `CacheableResult` model degrades to a warned miss under `expected_type`."""
+    rehydrated = CacheEntry(value=_read_result(ttl_ms=60_000), scope="private", expires_at=2_000_000.0)
+    cache = _coordinator(_RehydratingStore(rehydrated))
+    with caplog.at_level(logging.WARNING, logger="mcp.client.caching"):
+        assert await cache.read("tools/list", "", expected_type=ListToolsResult) is None
+        assert await cache.read("tools/list", "", expected_type=ListToolsResult) is None
+    assert len(caplog.records) == 1
+
+
 async def test_a_raising_opposite_arm_delete_aborts_the_write() -> None:
     """Setting after a failed opposite-arm delete could leave both arms populated."""
     store = _FailingStore(fail_delete=True)

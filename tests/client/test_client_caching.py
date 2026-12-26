@@ -1572,3 +1572,100 @@ async def test_a_closed_client_raises_on_every_cacheable_verb_instead_of_serving
         await client.read_resource("memo://a")
 
     assert len(fetched) == 5  # nothing was served from the cache and nothing reached the server
+
+
+async def test_a_misdecoded_store_entry_is_treated_as_a_miss_and_refetched() -> None:
+    """Regression test for #4237: a custom store returning the wrong `CacheableResult` model
+    must degrade cleanly to a cache miss and refetch from the server for all five cacheable verbs."""
+    fetched: list[str] = []
+
+    async def list_tools(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListToolsResult:
+        fetched.append("tools/list")
+        return ListToolsResult(tools=[Tool(name="ping", input_schema={"type": "object"})])
+
+    async def list_prompts(ctx: ServerRequestContext, params: types.PaginatedRequestParams | None) -> ListPromptsResult:
+        fetched.append("prompts/list")
+        return ListPromptsResult(prompts=[types.Prompt(name="greet")])
+
+    async def list_resources(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> ListResourcesResult:
+        fetched.append("resources/list")
+        return ListResourcesResult(resources=[types.Resource(uri="memo://a", name="memo-a")])
+
+    async def list_templates(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> ListResourceTemplatesResult:
+        fetched.append("resources/templates/list")
+        return ListResourceTemplatesResult(
+            resource_templates=[types.ResourceTemplate(uri_template="memo://{id}", name="memo-tpl")]
+        )
+
+    async def read(ctx: ServerRequestContext, params: types.ReadResourceRequestParams) -> ReadResourceResult:
+        fetched.append(f"resources/read {params.uri}")
+        return ReadResourceResult(contents=[TextResourceContents(uri=params.uri, text="body")])
+
+    hint = CacheHint(ttl_ms=60_000)
+    server = Server(
+        "misdecoded",
+        on_list_tools=list_tools,
+        on_list_prompts=list_prompts,
+        on_list_resources=list_resources,
+        on_list_resource_templates=list_templates,
+        on_read_resource=read,
+        cache_hints={
+            "tools/list": hint,
+            "prompts/list": hint,
+            "resources/list": hint,
+            "resources/templates/list": hint,
+            "resources/read": hint,
+        },
+    )
+
+    class _MisdecodedStore(InMemoryResponseCacheStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.inject_mismatch = True
+
+        async def get(self, key: CacheKey) -> CacheEntry | None:
+            if self.inject_mismatch:
+                wrong_value: Any = (
+                    ListResourcesResult(resources=[]) if key.method == "tools/list" else ListToolsResult(tools=[])
+                )
+                return CacheEntry(value=wrong_value, scope="private", expires_at=2_000_000.0)
+            return await super().get(key)
+
+    store = _MisdecodedStore()
+    client = Client(
+        server,
+        cache=CacheConfig(store=store, partition="p", target_id="svc", clock=_ManualClock()),
+    )
+    async with client:
+        tools_res = await client.list_tools()
+        assert [t.name for t in tools_res.tools] == ["ping"]
+
+        prompts_res = await client.list_prompts()
+        assert [p.name for p in prompts_res.prompts] == ["greet"]
+
+        resources_res = await client.list_resources()
+        assert [str(r.uri) for r in resources_res.resources] == ["memo://a"]
+
+        templates_res = await client.list_resource_templates()
+        assert [t.name for t in templates_res.resource_templates] == ["memo-tpl"]
+
+        read_res = await client.read_resource("memo://a")
+        assert isinstance(read_res.contents[0], TextResourceContents)
+        assert read_res.contents[0].text == "body"
+
+        assert len(fetched) == 5
+
+        # Once the store returns properly typed entries, warm hits skip the server.
+        store.inject_mismatch = False
+        assert [t.name for t in (await client.list_tools()).tools] == ["ping"]
+        assert [p.name for p in (await client.list_prompts()).prompts] == ["greet"]
+        assert [str(r.uri) for r in (await client.list_resources()).resources] == ["memo://a"]
+        assert [t.name for t in (await client.list_resource_templates()).resource_templates] == ["memo-tpl"]
+        warm_read = await client.read_resource("memo://a")
+        assert isinstance(warm_read.contents[0], TextResourceContents)
+        assert warm_read.contents[0].text == "body"
+        assert len(fetched) == 5

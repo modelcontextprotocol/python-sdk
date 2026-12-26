@@ -727,6 +727,7 @@ class Client:
         self,
         method: str,
         *,
+        expected_type: type[_CacheableT],
         cursor: str | None,
         meta: RequestParamsMeta | None,
         cache_mode: CacheMode,
@@ -753,10 +754,9 @@ class Client:
                 if e.code == INVALID_PARAMS:
                     await cache.evict_method(method)
                 raise
-        if cache_mode == "use" and (hit := await cache.read(method, "")) is not None:
+        if cache_mode == "use" and (hit := await cache.read(method, "", expected_type=expected_type)) is not None:
             # The hit is a private deep copy, so absorption may mutate it freely.
-            served = cast(_CacheableT, hit)
-            return served if absorb is None else absorb(served)
+            return hit if absorb is None else absorb(hit)
         gen = cache.capture(method, "")
         result = await send()
         await cache.write(method, "", result, gen, cache_mode)
@@ -772,6 +772,7 @@ class Client:
         """List available resources from the server."""
         return await self._cached_fetch(
             "resources/list",
+            expected_type=ListResourcesResult,
             cursor=cursor,
             meta=meta,
             cache_mode=cache_mode,
@@ -788,6 +789,7 @@ class Client:
         """List available resource templates from the server."""
         return await self._cached_fetch(
             "resources/templates/list",
+            expected_type=ListResourceTemplatesResult,
             cursor=cursor,
             meta=meta,
             cache_mode=cache_mode,
@@ -844,9 +846,12 @@ class Client:
         if meta is not None and cache_mode == "use":
             # Calls carrying meta always reach the server (mirrors `_cached_fetch`).
             cache_mode = "refresh"
-        if cache_mode == "use" and (hit := await cache.read("resources/read", uri)) is not None:
+        if (
+            cache_mode == "use"
+            and (hit := await cache.read("resources/read", uri, expected_type=ReadResourceResult)) is not None
+        ):
             # Only terminal first-round results are stored, so a hit legitimately skips the driver.
-            return cast(ReadResourceResult, hit)
+            return hit
         gen = cache.capture("resources/read", uri)
         first = await retry(None, None)
         if not isinstance(first, InputRequiredResult):
@@ -1029,6 +1034,7 @@ class Client:
         """List available prompts from the server."""
         return await self._cached_fetch(
             "prompts/list",
+            expected_type=ListPromptsResult,
             cursor=cursor,
             meta=meta,
             cache_mode=cache_mode,
@@ -1127,6 +1133,7 @@ class Client:
         """List available tools from the server."""
         return await self._cached_fetch(
             "tools/list",
+            expected_type=ListToolsResult,
             cursor=cursor,
             meta=meta,
             cache_mode=cache_mode,

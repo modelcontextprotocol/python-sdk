@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal, Protocol, TypeVar, overload
 
 import anyio
 import anyio.lowlevel
@@ -178,6 +178,9 @@ _STORE_CLEANUP_TIMEOUT: Final[float] = 5
 a wedged store delete must not hold client teardown uncancellably."""
 
 
+_ExpectedT = TypeVar("_ExpectedT", bound=CacheableResult)
+
+
 class ClientResponseCache:
     """Coordinates the `Client` caching verbs with a `ResponseCacheStore`: keys, era gate, TTL/scope, eviction."""
 
@@ -220,12 +223,24 @@ class ClientResponseCache:
             fields.append(self._partition)
         return json.dumps(fields)
 
-    async def read(self, method: str, params_key: str) -> CacheableResult | None:
+    @overload
+    async def read(self, method: str, params_key: str) -> CacheableResult | None: ...
+
+    @overload
+    async def read(self, method: str, params_key: str, *, expected_type: type[_ExpectedT]) -> _ExpectedT | None: ...
+
+    async def read(
+        self,
+        method: str,
+        params_key: str,
+        *,
+        expected_type: type[CacheableResult] | None = None,
+    ) -> CacheableResult | None:
         """Serve a fresh entry for the key, or `None`; the served result is a deep copy."""
         # A hit completes without any other yielding await, so checkpoint here: a poll
         # loop over a fresh entry must not starve spawned tasks (eviction dispatch).
         await anyio.lowlevel.checkpoint()
-        # A wrong-shape entry raises as late as the copy, so the boundary wraps the whole read path.
+        # A wrong-shape or unexpected-model entry raises before being served, so the boundary wraps the read path.
         try:
             entry = await self._get_fresh(CacheKey(method, params_key, self._arm("private")))
             if entry is None:
@@ -234,7 +249,15 @@ class ClientResponseCache:
                 if entry is not None and entry.scope != "public":
                     # Never serve an entry the server scoped "private" out of the shared arm.
                     entry = None
-            copied: CacheableResult | None = None if entry is None else entry.value.model_copy(deep=True)
+            if entry is None:
+                copied: CacheableResult | None = None
+            else:
+                if expected_type is not None and not isinstance(entry.value, expected_type):
+                    raise TypeError(
+                        f"cached value for {method!r} has type {type(entry.value).__name__}, "
+                        f"expected {expected_type.__name__}"
+                    )
+                copied = entry.value.model_copy(deep=True)
         except Exception:  # boundary around user store code: any read-path failure is a miss, never a failed call
             self._warn_store_failure("get")
             return None
