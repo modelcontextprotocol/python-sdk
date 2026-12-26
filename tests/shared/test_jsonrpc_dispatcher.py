@@ -2022,8 +2022,18 @@ async def test_progress_with_string_token_reaches_callback_for_int_keyed_request
 
 def test_coerce_request_id_passes_through_non_numeric_string_and_int():
     assert coerce_request_id("7") == 7
+    assert coerce_request_id("-3") == -3
+    assert coerce_request_id("0") == 0
     assert coerce_request_id("not-an-int") == "not-an-int"
     assert coerce_request_id(42) == 42
+
+
+def test_coerce_request_id_does_not_fold_non_canonical_numeric_strings():
+    """Non-canonical numeric strings are distinct on the JSON-RPC wire and must not alias ints (#3432)."""
+    for raw in ("007", "+7", "1_000", " 7 ", "\u0667"):
+        result = coerce_request_id(raw)
+        assert result == raw
+        assert isinstance(result, str)
 
 
 @pytest.mark.anyio

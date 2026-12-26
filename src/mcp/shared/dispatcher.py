@@ -62,9 +62,13 @@ def coerce_request_id(request_id: RequestId) -> RequestId:
     """
     if isinstance(request_id, str):
         try:
-            return int(request_id)
+            parsed = int(request_id)
         except ValueError:
-            pass
+            return request_id
+        # Only fold canonical base-10 integer strings (e.g. "7", "-3", "0"),
+        # leaving wire-distinct forms like "007", "+7", "1_000", " 7 ", or non-ASCII digits intact (#3432).
+        if str(parsed) == request_id:
+            return parsed
     return request_id
 
 
