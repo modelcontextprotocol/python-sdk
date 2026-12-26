@@ -13,7 +13,10 @@ import anyio.lowlevel
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
+    InputRequiredResult,
     ListPromptsResult,
+    ListResourcesResult,
+    ListResourceTemplatesResult,
     ListToolsResult,
     LoggingMessageNotification,
     LoggingMessageNotificationParams,
@@ -856,8 +859,9 @@ async def test_a_raising_store_get_is_a_cache_miss() -> None:
     [
         CacheEntry(value={"tools": []}, scope="private", expires_at=2_000_000.0),
         {"value": {"tools": []}, "scope": "private", "expires_at": 2_000_000.0},
+        CacheEntry(value=ListResourcesResult(resources=[]), scope="private", expires_at=2_000_000.0),
     ],
-    ids=["dict-value", "dict-entry"],
+    ids=["dict-value", "dict-entry", "wrong-result-model"],
 )
 async def test_an_entry_rehydrated_into_the_wrong_shape_is_a_warned_miss(
     rehydrated: Any, caplog: pytest.LogCaptureFixture
@@ -869,6 +873,13 @@ async def test_an_entry_rehydrated_into_the_wrong_shape_is_a_warned_miss(
         assert await cache.read("tools/list", "") is None
         assert await cache.read("tools/list", "") is None
     assert len(caplog.records) == 1
+
+
+async def test_a_cached_input_required_result_is_a_miss_for_resource_read() -> None:
+    """SDK-defined: only terminal resource read results can be served from the cache."""
+    entry = CacheEntry(value=InputRequiredResult(request_state="resume"), scope="private", expires_at=2_000_000.0)
+    cache = _coordinator(_RehydratingStore(entry))
+    assert await cache.read("resources/read", "memo://a") is None
 
 
 async def test_a_raising_opposite_arm_delete_aborts_the_write() -> None:
@@ -1066,21 +1077,20 @@ async def test_notifications_evict_exactly_their_mapped_entries(
     store = InMemoryResponseCacheStore()
     cache = _coordinator(store)
     seeded = [
-        ("tools/list", ""),
-        ("prompts/list", ""),
-        ("resources/list", ""),
-        ("resources/templates/list", ""),
-        ("resources/read", "file:///a"),
-        ("resources/read", "file:///b"),
+        ("tools/list", "", _wire_result()),
+        ("prompts/list", "", ListPromptsResult(prompts=[])),
+        ("resources/list", "", ListResourcesResult(resources=[])),
+        ("resources/templates/list", "", ListResourceTemplatesResult(resource_templates=[])),
+        ("resources/read", "file:///a", _read_result(ttl_ms=60_000)),
+        ("resources/read", "file:///b", _read_result(ttl_ms=60_000)),
     ]
-    for method, params_key in seeded:
-        # The value's content is irrelevant to eviction; any cacheable model serves.
+    for method, params_key, value in seeded:
         await store.set(
             CacheKey(method, params_key, _private_arm()),
-            CacheEntry(value=_wire_result(), scope="private", expires_at=2_000_000.0),
+            CacheEntry(value=value, scope="private", expires_at=2_000_000.0),
         )
     await cache.evict_for_notification(notification)
-    for method, params_key in seeded:
+    for method, params_key, _ in seeded:
         if (method, params_key) in evicted:
             assert await cache.read(method, params_key) is None
         else:

@@ -19,6 +19,7 @@ from mcp_types import (
     ServerNotification,
     ToolListChangedNotification,
 )
+from mcp_types.methods import MONOLITH_RESULTS
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 __all__ = [
@@ -225,7 +226,7 @@ class ClientResponseCache:
         # A hit completes without any other yielding await, so checkpoint here: a poll
         # loop over a fresh entry must not starve spawned tasks (eviction dispatch).
         await anyio.lowlevel.checkpoint()
-        # A wrong-shape entry raises as late as the copy, so the boundary wraps the whole read path.
+        # A misdecoded entry can be a valid model for the wrong method, so check before copying.
         try:
             entry = await self._get_fresh(CacheKey(method, params_key, self._arm("private")))
             if entry is None:
@@ -234,7 +235,12 @@ class ClientResponseCache:
                 if entry is not None and entry.scope != "public":
                     # Never serve an entry the server scoped "private" out of the shared arm.
                     entry = None
-            copied: CacheableResult | None = None if entry is None else entry.value.model_copy(deep=True)
+            copied: CacheableResult | None = None
+            if entry is not None:
+                value = entry.value
+                if not isinstance(value, CacheableResult) or not isinstance(value, MONOLITH_RESULTS[method]):
+                    raise TypeError(f"Cached response for {method!r} has an incompatible result type")
+                copied = value.model_copy(deep=True)
         except Exception:  # boundary around user store code: any read-path failure is a miss, never a failed call
             self._warn_store_failure("get")
             return None

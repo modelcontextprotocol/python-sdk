@@ -393,6 +393,29 @@ async def test_a_second_list_tools_within_the_ttl_is_served_from_the_cache() -> 
     assert second == first
 
 
+@pytest.mark.parametrize("scope", ["private", "public"])
+async def test_a_cached_wrong_result_model_refetches_and_replaces_the_entry(
+    scope: Literal["private", "public"],
+) -> None:
+    """SDK-defined: a misdecoded store entry is a miss, and later calls use the repaired entry."""
+    server, fetches = _varying_tools_server(scope=scope)
+    store = InMemoryResponseCacheStore()
+    clock = _ManualClock()
+    config = CacheConfig(store=store, partition="p", target_id="svc", clock=clock)
+
+    async with Client(server, cache=config) as client:
+        assert _tool_names(await client.list_tools()) == ["t0"]
+        key = CacheKey("tools/list", "", _coordinator(client)._arm(scope))
+        await store.set(
+            key,
+            CacheEntry(value=ListResourcesResult(resources=[]), scope=scope, expires_at=clock() + 60),
+        )
+        assert _tool_names(await client.list_tools()) == ["t1"]
+        assert _tool_names(await client.list_tools()) == ["t1"]
+
+    assert fetches == [None, None]
+
+
 async def test_an_expired_entry_is_refetched() -> None:
     """Freshness is strict: at exactly `ttlMs` the entry is expired."""
     clock = _ManualClock()
