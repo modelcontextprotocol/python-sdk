@@ -210,7 +210,23 @@ async def stdio_server(stdin: anyio.AsyncFile[str] | None = None, stdout: anyio.
             try:
                 async with write_stream_reader:
                     async for session_message in write_stream_reader:
-                        json = session_message.message.model_dump_json(by_alias=True, exclude_unset=True)
+                        try:
+                            json = session_message.message.model_dump_json(by_alias=True, exclude_unset=True)
+                        except ValueError:
+                            logger.exception("Failed to serialize outgoing message")
+                            message = session_message.message
+                            if isinstance(message, types.JSONRPCResponse):
+                                error_reply_msg = types.JSONRPCError(
+                                    jsonrpc="2.0",
+                                    id=message.id,
+                                    error=types.ErrorData(
+                                        code=types.INTERNAL_ERROR,
+                                        message="Failed to serialize response",
+                                    ),
+                                )
+                                json = error_reply_msg.model_dump_json(by_alias=True, exclude_unset=True)
+                            else:
+                                continue
                         await stdout.write(json + "\n")
                         await stdout.flush()
             except anyio.ClosedResourceError:  # pragma: no cover
