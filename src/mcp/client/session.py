@@ -651,7 +651,8 @@ class ClientSession:
             return await self._dispatcher.send_raw_request(method, params, {**opts, "headers": headers})
 
         raw = await self._run_middleware(method, data.get("params"), opts, write)
-        _clamp_inbound_ttl(raw)
+        if method in _methods.CACHEABLE_METHODS:
+            _clamp_inbound_ttl(raw)
         # Literal fallback covers pre-handshake and stateless; matches runner.py.
         version = self._negotiated_version or "2025-11-25"
         try:

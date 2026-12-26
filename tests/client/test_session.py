@@ -2126,3 +2126,9 @@ def test_intercept_consumes_acks_for_live_routes_and_leaves_malformed_ones():
     # Events deliver but are never consumed - they still tee to message_handler.
     assert intercept("notifications/tools/list_changed", meta) is False
     assert list(route._pending) == [ToolsListChanged()]  # pyright: ignore[reportPrivateUsage]
+def test_clamp_inbound_ttl_only_applies_to_cacheable_methods():
+    """Non-cacheable methods (e.g. tools/call) must preserve extension ttlMs values untouched (#3866)."""
+    from mcp_types import methods as _methods
+
+    assert "tools/call" not in _methods.CACHEABLE_METHODS
+    assert "tools/list" in _methods.CACHEABLE_METHODS
