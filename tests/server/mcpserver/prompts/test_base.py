@@ -13,6 +13,7 @@ from mcp_types import (
     TextContent,
     TextResourceContents,
 )
+from pydantic import Json
 
 from mcp.server.mcpserver import AssistantMessage, Audio, Context, Image, MCPServer, Message, UserMessage
 from mcp.server.mcpserver.prompts.base import Prompt
@@ -47,6 +48,36 @@ class TestRenderPrompt:
         prompt = Prompt.from_function(fn)
         assert await prompt.render({"name": "World"}, Context()) == [
             UserMessage(content=TextContent(type="text", text="Hello, World! You're 30 years old."))
+        ]
+
+    @pytest.mark.anyio
+    async def test_json_array_string_reaches_a_list_parameter(self):
+        def fn(values: list[str], note: str) -> str:
+            return f"{values!r}|{note}"
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render({"values": '["a", "b"]', "note": '["keep"]'}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="['a', 'b']|[\"keep\"]"))
+        ]
+
+    @pytest.mark.anyio
+    async def test_direct_list_argument_still_renders(self):
+        def fn(values: list[str]) -> str:
+            return ",".join(values)
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render({"values": ["a", "b"]}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="a,b"))
+        ]
+
+    @pytest.mark.anyio
+    async def test_json_typed_parameter_keeps_the_raw_json_string(self):
+        def fn(values: Json[list[str]]) -> str:
+            return ",".join(values)
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render({"values": '["a", "b"]'}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="a,b"))
         ]
 
     @pytest.mark.anyio

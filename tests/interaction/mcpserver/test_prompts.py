@@ -76,6 +76,21 @@ async def test_get_prompt_renders_function_return(connect: Connect, unstamped: U
     )
 
 
+@requirement("mcpserver:prompt:decorated")
+async def test_get_prompt_decodes_a_json_array_string_for_a_list_parameter(connect: Connect) -> None:
+    """`prompts/get` arguments are strings, so a `list[str]` parameter receives a JSON array as text."""
+    mcp = MCPServer("prompter")
+
+    @mcp.prompt()
+    def tags(values: list[str], note: str) -> str:
+        return f"{values!r}|{note}"
+
+    async with connect(mcp) as client:
+        result = await client.get_prompt("tags", {"values": '["a", "b"]', "note": '["keep"]'})
+
+    assert result.messages[0].content == TextContent(text="['a', 'b']|[\"keep\"]")
+
+
 @requirement("mcpserver:prompt:unknown-name")
 async def test_get_unknown_prompt_is_error(connect: Connect) -> None:
     """Getting a prompt name that was never registered fails with a JSON-RPC error.

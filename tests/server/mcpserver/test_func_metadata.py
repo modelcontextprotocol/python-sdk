@@ -22,6 +22,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     GetCoreSchemaHandler,
+    Json,
     PlainValidator,
     Tag,
     ValidationError,
@@ -255,6 +256,18 @@ def test_pre_parse_json_leaves_strings_the_json_parser_refuses_untouched():
     assert meta.pre_parse_json({"xs": too_deep}) == {"xs": too_deep}
     with pytest.raises(ValidationError):
         meta.validate_arguments({"xs": too_long})
+
+
+def test_pre_parse_json_leaves_pydantic_json_parameters_as_raw_text():
+    """`Json[...]` parses the original JSON string, so decoding it first would make validation fail."""
+
+    def takes_json(values: Json[list[str]]) -> list[str]:
+        return values
+
+    meta = func_metadata(takes_json)
+    raw = '["a", "b"]'
+    assert meta.pre_parse_json({"values": raw}) == {"values": raw}
+    assert meta.validate_arguments({"values": raw}) == {"values": ["a", "b"]}
 
 
 def test_skip_names():

@@ -18,6 +18,7 @@ from pydantic import (
     ConfigDict,
     Field,
     GetCoreSchemaHandler,
+    Json,
     PrivateAttr,
     PydanticUserError,
     TypeAdapter,
@@ -88,6 +89,13 @@ def _takes_text(field: FieldInfo) -> bool:
         return True
     input_types = _input_types(field.annotation, field.metadata)
     return str in input_types and all(t in (str, int, float, bool, NoneType) for t in input_types)
+
+
+def _expects_raw_json(field: FieldInfo) -> bool:
+    """Whether pydantic's `Json[...]` marker wants the original JSON text, not a decoded value."""
+    # pydantic stores an instance of `Json` on the field; pyright types the exported name as `Annotated`.
+    json_marker = cast(type[Any], Json)
+    return any(isinstance(meta, json_marker) for meta in field.metadata)
 
 
 class UntitledJsonSchema(GenerateJsonSchema):
@@ -304,7 +312,7 @@ class FuncMetadata(BaseModel):
                 continue
 
             field_info = key_to_field_info[data_key]
-            if isinstance(data_value, str) and not _takes_text(field_info):
+            if isinstance(data_value, str) and not _takes_text(field_info) and not _expects_raw_json(field_info):
                 try:
                     pre_parsed = json.loads(data_value)
                 except (ValueError, RecursionError):

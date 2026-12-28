@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, TypeAdapter, validate_call
 from mcp.server.mcpserver.prompts._exceptions import InvalidPromptParamsError
 from mcp.server.mcpserver.utilities._signature import warn_on_unpassable_parameters
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
-from mcp.server.mcpserver.utilities.func_metadata import func_metadata
+from mcp.server.mcpserver.utilities.func_metadata import FuncMetadata, func_metadata
 from mcp.server.mcpserver.utilities.types import Audio, Image
 from mcp.shared._callable_inspection import is_async_callable
 from mcp.shared.exceptions import MCPError
@@ -96,6 +96,7 @@ class Prompt(BaseModel):
     icons: list[Icon] | None = Field(default=None, description="Optional list of icons for this prompt")
     context_kwarg: str | None = Field(None, description="Name of the kwarg that should receive context", exclude=True)
     meta: dict[str, Any] | None = Field(default=None, description="Optional metadata for this prompt")
+    fn_metadata: FuncMetadata | None = Field(default=None, exclude=True)
 
     @classmethod
     def from_function(
@@ -161,6 +162,7 @@ class Prompt(BaseModel):
             icons=icons,
             context_kwarg=context_kwarg,
             meta=meta,
+            fn_metadata=func_arg_metadata,
         )
 
     async def render(
@@ -186,8 +188,13 @@ class Prompt(BaseModel):
                 raise InvalidPromptParamsError(f"Missing required arguments: {missing}")
 
         try:
+            # `prompts/get` arguments are strings. Decode JSON arrays/objects the same
+            # way tools do, while leaving `str` and `Json[...]` parameters as text.
+            render_args = arguments or {}
+            if self.fn_metadata is not None:
+                render_args = self.fn_metadata.pre_parse_json(render_args)
             # Add context to arguments if needed
-            call_args = inject_context(self.fn, arguments or {}, context, self.context_kwarg)
+            call_args = inject_context(self.fn, render_args, context, self.context_kwarg)
 
             fn = self.fn
             if is_async_callable(fn):
