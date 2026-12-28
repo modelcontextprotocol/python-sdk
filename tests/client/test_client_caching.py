@@ -393,6 +393,39 @@ async def test_a_second_list_tools_within_the_ttl_is_served_from_the_cache() -> 
     assert second == first
 
 
+class _MisdecodedToolsStore(InMemoryResponseCacheStore):
+    """Persistent-store stand-in that rehydrates `tools/list` as the wrong result model."""
+
+    async def get(self, key: CacheKey) -> CacheEntry | None:
+        entry = await super().get(key)
+        if entry is not None and key.method == "tools/list":
+            return CacheEntry(
+                value=ListResourcesResult(resources=[]),
+                scope=entry.scope,
+                expires_at=entry.expires_at,
+            )
+        return entry
+
+
+async def test_list_tools_treats_a_misdecoded_cache_entry_as_a_miss() -> None:
+    """A custom store that returns the wrong result model must not raise; the client refetches."""
+    server, fetches = _varying_tools_server()
+    cache = CacheConfig(
+        store=_MisdecodedToolsStore(),
+        partition="local-test",
+        target_id="demo",
+        clock=_ManualClock(),
+    )
+
+    async with Client(server, cache=cache) as client:
+        first = await client.list_tools()
+        second = await client.list_tools()
+
+    assert _tool_names(first) == ["t0"]
+    assert _tool_names(second) == ["t1"]
+    assert fetches == [None, None]
+
+
 async def test_an_expired_entry_is_refetched() -> None:
     """Freshness is strict: at exactly `ttlMs` the entry is expired."""
     clock = _ManualClock()

@@ -14,6 +14,8 @@ import pytest
 from inline_snapshot import snapshot
 from mcp_types import (
     ListPromptsResult,
+    ListResourcesResult,
+    ListResourceTemplatesResult,
     ListToolsResult,
     LoggingMessageNotification,
     LoggingMessageNotificationParams,
@@ -345,6 +347,23 @@ def _wire_result(ttl_ms: int | None = None, cache_scope: str | None = None) -> L
 
 def _read_result(ttl_ms: int) -> ReadResourceResult:
     return ReadResourceResult.model_validate({"contents": [], "ttlMs": ttl_ms})
+
+
+def _seeded_result(
+    method: str,
+) -> ListToolsResult | ListPromptsResult | ListResourcesResult | ListResourceTemplatesResult | ReadResourceResult:
+    """A cacheable result whose model matches `method`, so a typed cache read can serve it."""
+    if method == "tools/list":
+        return _wire_result()
+    if method == "prompts/list":
+        return ListPromptsResult(prompts=[])
+    if method == "resources/list":
+        return ListResourcesResult(resources=[])
+    if method == "resources/templates/list":
+        return ListResourceTemplatesResult(resource_templates=[])
+    if method == "resources/read":
+        return ReadResourceResult(contents=[])
+    raise AssertionError(f"unexpected cacheable method {method!r}")
 
 
 class _ScriptedStore:
@@ -871,6 +890,17 @@ async def test_an_entry_rehydrated_into_the_wrong_shape_is_a_warned_miss(
     assert len(caplog.records) == 1
 
 
+async def test_an_entry_decoded_into_the_wrong_result_model_is_a_miss() -> None:
+    """A store that round-trips `tools/list` into another cacheable result model is a miss, not a hit."""
+    wrong = CacheEntry(
+        value=ListResourcesResult(resources=[]),
+        scope="private",
+        expires_at=2_000_000.0,
+    )
+    cache = _coordinator(_RehydratingStore(wrong))
+    assert await cache.read("tools/list", "") is None
+
+
 async def test_a_raising_opposite_arm_delete_aborts_the_write() -> None:
     """Setting after a failed opposite-arm delete could leave both arms populated."""
     store = _FailingStore(fail_delete=True)
@@ -1074,10 +1104,9 @@ async def test_notifications_evict_exactly_their_mapped_entries(
         ("resources/read", "file:///b"),
     ]
     for method, params_key in seeded:
-        # The value's content is irrelevant to eviction; any cacheable model serves.
         await store.set(
             CacheKey(method, params_key, _private_arm()),
-            CacheEntry(value=_wire_result(), scope="private", expires_at=2_000_000.0),
+            CacheEntry(value=_seeded_result(method), scope="private", expires_at=2_000_000.0),
         )
     await cache.evict_for_notification(notification)
     for method, params_key in seeded:

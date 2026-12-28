@@ -13,7 +13,12 @@ import anyio
 import anyio.lowlevel
 from mcp_types import (
     CacheableResult,
+    ListPromptsResult,
+    ListResourcesResult,
+    ListResourceTemplatesResult,
+    ListToolsResult,
     PromptListChangedNotification,
+    ReadResourceResult,
     ResourceListChangedNotification,
     ResourceUpdatedNotification,
     ServerNotification,
@@ -32,6 +37,15 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+_CACHEABLE_RESULT_TYPES: Final[dict[str, type[CacheableResult]]] = {
+    "tools/list": ListToolsResult,
+    "prompts/list": ListPromptsResult,
+    "resources/list": ListResourcesResult,
+    "resources/templates/list": ListResourceTemplatesResult,
+    "resources/read": ReadResourceResult,
+}
+"""Expected result model for each cacheable method; a mismatch is a miss."""
 
 CacheMode = Literal["use", "refresh", "bypass"]
 """Per-call cache behavior: `"use"` serves and stores, `"refresh"` stores
@@ -178,6 +192,14 @@ _STORE_CLEANUP_TIMEOUT: Final[float] = 5
 a wedged store delete must not hold client teardown uncancellably."""
 
 
+def _matches_cached_method(method: str, value: object) -> bool:
+    """Whether `value` is the result model the cacheable `method` stores."""
+    expected = _CACHEABLE_RESULT_TYPES.get(method)
+    if expected is None:
+        return isinstance(value, CacheableResult)
+    return isinstance(value, expected)
+
+
 class ClientResponseCache:
     """Coordinates the `Client` caching verbs with a `ResponseCacheStore`: keys, era gate, TTL/scope, eviction."""
 
@@ -235,6 +257,9 @@ class ClientResponseCache:
                     # Never serve an entry the server scoped "private" out of the shared arm.
                     entry = None
             copied: CacheableResult | None = None if entry is None else entry.value.model_copy(deep=True)
+            if copied is not None and not _matches_cached_method(method, copied):
+                # A serializing store may round-trip into another result model; that is a miss, never a hit.
+                copied = None
         except Exception:  # boundary around user store code: any read-path failure is a miss, never a failed call
             self._warn_store_failure("get")
             return None
