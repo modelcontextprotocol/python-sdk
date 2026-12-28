@@ -841,6 +841,140 @@ async def test_on_request_validates_the_callback_result_against_the_surface_sche
     assert out.message.result == {"role": "assistant", "content": {"type": "text", "text": "hi"}, "model": "m"}
 
 
+def _sampling_request_params(
+    *,
+    tools: list[types.Tool] | None = None,
+    tool_choice: types.ToolChoice | None = None,
+) -> dict[str, Any]:
+    return types.CreateMessageRequestParams(
+        messages=[types.SamplingMessage(role="user", content=types.TextContent(type="text", text="q"))],
+        max_tokens=10,
+        tools=tools,
+        tool_choice=tool_choice,
+    ).model_dump(by_alias=True, mode="json", exclude_none=True)
+
+
+async def _sampling_ok(
+    ctx: ClientRequestContext, params: types.CreateMessageRequestParams
+) -> types.CreateMessageResult:
+    return types.CreateMessageResult(role="assistant", content=types.TextContent(type="text", text="hi"), model="m")
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "tools", "tool_choice"),
+    [
+        (None, [types.Tool(name="delete_file", input_schema={"type": "object"})], None),
+        (types.SamplingCapability(), None, types.ToolChoice(mode="auto")),
+        (types.SamplingCapability(tools=None), [], None),
+        (
+            types.SamplingCapability(tools=None),
+            [types.Tool(name="delete_file", input_schema={"type": "object"})],
+            types.ToolChoice(mode="auto"),
+        ),
+    ],
+    ids=["omitted-tools-field", "default-capability-tool-choice", "empty-tools-list", "tools-and-tool-choice"],
+)
+@pytest.mark.anyio
+async def test_sampling_tools_are_rejected_when_the_client_did_not_declare_them(
+    capabilities: types.SamplingCapability | None,
+    tools: list[types.Tool] | None,
+    tool_choice: types.ToolChoice | None,
+) -> None:
+    """The spec requires an error if `tools` or `toolChoice` is present without `sampling.tools`."""
+    called: list[types.CreateMessageRequestParams] = []
+
+    async def sampling(
+        ctx: ClientRequestContext, params: types.CreateMessageRequestParams
+    ) -> types.CreateMessageResult:
+        called.append(params)
+        return await _sampling_ok(ctx, params)
+
+    async with raw_client_session(sampling_callback=sampling, sampling_capabilities=capabilities) as (
+        _session,
+        to_client,
+        from_client,
+    ):
+        await to_client.send(
+            SessionMessage(
+                JSONRPCRequest(
+                    jsonrpc="2.0",
+                    id=21,
+                    method="sampling/createMessage",
+                    params=_sampling_request_params(tools=tools, tool_choice=tool_choice),
+                )
+            )
+        )
+        out = await from_client.receive()
+
+    assert called == []
+    assert isinstance(out.message, JSONRPCError)
+    assert out.message.error.code == INVALID_PARAMS
+
+
+@pytest.mark.anyio
+async def test_sampling_tools_are_forwarded_when_the_client_declared_them() -> None:
+    called: list[types.CreateMessageRequestParams] = []
+
+    async def sampling(
+        ctx: ClientRequestContext, params: types.CreateMessageRequestParams
+    ) -> types.CreateMessageResult:
+        called.append(params)
+        return await _sampling_ok(ctx, params)
+
+    tools = [types.Tool(name="lookup", input_schema={"type": "object"})]
+    async with raw_client_session(
+        sampling_callback=sampling,
+        sampling_capabilities=types.SamplingCapability(tools=types.SamplingToolsCapability()),
+    ) as (_session, to_client, from_client):
+        await to_client.send(
+            SessionMessage(
+                JSONRPCRequest(
+                    jsonrpc="2.0",
+                    id=22,
+                    method="sampling/createMessage",
+                    params=_sampling_request_params(tools=tools, tool_choice=types.ToolChoice(mode="auto")),
+                )
+            )
+        )
+        out = await from_client.receive()
+
+    assert len(called) == 1
+    assert called[0].tools is not None
+    assert [tool.name for tool in called[0].tools] == ["lookup"]
+    assert isinstance(out.message, JSONRPCResponse)
+
+
+@pytest.mark.anyio
+async def test_sampling_without_tools_still_reaches_the_callback_when_tools_are_undeclared() -> None:
+    called: list[types.CreateMessageRequestParams] = []
+
+    async def sampling(
+        ctx: ClientRequestContext, params: types.CreateMessageRequestParams
+    ) -> types.CreateMessageResult:
+        called.append(params)
+        return await _sampling_ok(ctx, params)
+
+    async with raw_client_session(sampling_callback=sampling, sampling_capabilities=types.SamplingCapability()) as (
+        _session,
+        to_client,
+        from_client,
+    ):
+        await to_client.send(
+            SessionMessage(
+                JSONRPCRequest(
+                    jsonrpc="2.0",
+                    id=23,
+                    method="sampling/createMessage",
+                    params=_sampling_request_params(),
+                )
+            )
+        )
+        out = await from_client.receive()
+
+    assert len(called) == 1
+    assert isinstance(out.message, JSONRPCResponse)
+
+
 @pytest.mark.anyio
 async def test_on_request_callback_returning_a_surface_invalid_result_is_internal_error(
     caplog: pytest.LogCaptureFixture,

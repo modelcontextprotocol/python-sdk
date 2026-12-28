@@ -1509,11 +1509,21 @@ class ClientSession:
         2026-07-28 multi-round-trip driver, which dispatches the embedded
         `InputRequiredResult.input_requests` through the same callbacks.
 
-        Returns the callback's `InputResponse`, or `ErrorData` when the callback declines
-        or the request uses an elicitation mode this client did not declare.
+        Returns the callback's `InputResponse`, or `ErrorData` when the callback declines,
+        the request uses an elicitation mode this client did not declare, or a sampling
+        request carries `tools`/`toolChoice` without `sampling.tools`.
         """
         match request:
             case types.CreateMessageRequest(params=p):
+                if (
+                    (p.tools is not None or p.tool_choice is not None)
+                    and self._sampling_callback is not _default_sampling_callback
+                    and (self._sampling_capabilities is None or self._sampling_capabilities.tools is None)
+                ):
+                    return types.ErrorData(
+                        code=INVALID_PARAMS,
+                        message="Sampling tools capability not declared",
+                    )
                 return await self._sampling_callback(ctx, p)
             case types.ElicitRequest(params=p):
                 capability = self._elicitation_capabilities
