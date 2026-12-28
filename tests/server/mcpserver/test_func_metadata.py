@@ -1652,6 +1652,49 @@ def test_basemodel_reserved_names_with_json_preparsing():
     assert result["normal"] == "plain string"
 
 
+@pytest.mark.parametrize(
+    "parameter_order",
+    ["schema_first", "field_schema_first"],
+)
+def test_reserved_rename_does_not_collide_with_an_existing_field_name(parameter_order: str) -> None:
+    """Renaming `schema` to `field_schema` must not drop a real `field_schema` parameter."""
+
+    def schema_first(schema: str, field_schema: str) -> str:
+        return f"{schema}|{field_schema}"
+
+    def field_schema_first(field_schema: str, schema: str) -> str:
+        return f"{schema}|{field_schema}"
+
+    func = schema_first if parameter_order == "schema_first" else field_schema_first
+    meta = func_metadata(func)
+    advertised = meta.arg_model.model_json_schema()
+
+    assert set(advertised["properties"]) == {"schema", "field_schema"}
+    assert set(advertised["required"]) == {"schema", "field_schema"}
+    assert meta.validate_arguments({"schema": "doc", "field_schema": "f"}) == {
+        "schema": "doc",
+        "field_schema": "f",
+    }
+
+
+@pytest.mark.anyio
+async def test_tool_keeps_schema_and_field_schema_parameters() -> None:
+    mcp = MCPServer("repro")
+
+    @mcp.tool()
+    def validate_doc(schema: str, field_schema: str) -> str:
+        """Validate a document."""
+        return f"{schema}|{field_schema}"
+
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+        result = await client.call_tool("validate_doc", {"schema": "doc", "field_schema": "f"})
+
+    assert set(tools.tools[0].input_schema["properties"]) == {"schema", "field_schema"}
+    assert result.is_error is False
+    assert result.structured_content == {"result": "doc|f"}
+
+
 def test_disallowed_type_qualifier():
     def func_disallowed_qualifier() -> Final[int]:  # type: ignore
         pass  # pragma: no cover

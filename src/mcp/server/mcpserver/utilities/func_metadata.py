@@ -325,6 +325,18 @@ class FuncMetadata(BaseModel):
     )
 
 
+def _internal_arg_field_name(public_name: str, reserved_names: set[str], assigned_names: set[str]) -> str:
+    """Return a Pydantic field name that does not shadow `BaseModel` or another parameter."""
+    if not (hasattr(BaseModel, public_name) and callable(getattr(BaseModel, public_name))):
+        return public_name
+    candidate = f"field_{public_name}"
+    suffix = 2
+    while candidate in reserved_names or candidate in assigned_names:
+        candidate = f"field_{public_name}_{suffix}"
+        suffix += 1
+    return candidate
+
+
 def func_metadata(
     func: Callable[..., Any],
     skip_names: Sequence[str] = (),
@@ -380,6 +392,10 @@ def func_metadata(
         raise InvalidSignature(f"Unable to evaluate type annotations for callable {func.__name__!r}") from e
     params = sig.parameters
     dynamic_pydantic_model_params: dict[str, Any] = {}
+    reserved_names = {
+        param.name for param in params.values() if not param.name.startswith("_") and param.name not in skip_names
+    }
+    assigned_names: set[str] = set()
     for param in params.values():
         if param.name.startswith("_"):  # pragma: no cover
             raise InvalidSignature(f"Parameter {param.name} of {func.__name__} cannot start with '_'")
@@ -395,12 +411,13 @@ def func_metadata(
             field_metadata.append(WithJsonSchema({"type": "string"}))
         # Check if the parameter name conflicts with BaseModel attributes
         # This is necessary because Pydantic warns about shadowing parent attributes
-        if hasattr(BaseModel, field_name) and callable(getattr(BaseModel, field_name)):
-            # Use an alias to avoid the shadowing warning
+        internal_name = _internal_arg_field_name(field_name, reserved_names, assigned_names)
+        if internal_name != field_name:
+            # Use an alias to keep the original parameter name on the wire
             field_kwargs["alias"] = field_name
-            # Use a prefixed field name
-            field_name = f"field_{field_name}"
+            field_name = internal_name
 
+        assigned_names.add(field_name)
         if param.default is not inspect.Parameter.empty:
             dynamic_pydantic_model_params[field_name] = (
                 Annotated[(annotation, *field_metadata, Field(**field_kwargs))],
