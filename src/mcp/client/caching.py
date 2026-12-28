@@ -256,10 +256,10 @@ class ClientResponseCache:
                 if entry is not None and entry.scope != "public":
                     # Never serve an entry the server scoped "private" out of the shared arm.
                     entry = None
-            copied: CacheableResult | None = None if entry is None else entry.value.model_copy(deep=True)
-            if copied is not None and not _matches_cached_method(method, copied):
+            if entry is not None and not _matches_cached_method(method, entry.value):
                 # A serializing store may round-trip into another result model; that is a miss, never a hit.
-                copied = None
+                raise TypeError("cached value does not match the requested method")
+            copied: CacheableResult | None = None if entry is None else entry.value.model_copy(deep=True)
         except Exception:  # boundary around user store code: any read-path failure is a miss, never a failed call
             self._warn_store_failure("get")
             return None

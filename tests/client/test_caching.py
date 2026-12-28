@@ -890,15 +890,39 @@ async def test_an_entry_rehydrated_into_the_wrong_shape_is_a_warned_miss(
     assert len(caplog.records) == 1
 
 
-async def test_an_entry_decoded_into_the_wrong_result_model_is_a_miss() -> None:
-    """A store that round-trips `tools/list` into another cacheable result model is a miss, not a hit."""
+def _mismatched_result(
+    method: str,
+) -> ListToolsResult | ListPromptsResult | ListResourcesResult | ListResourceTemplatesResult | ReadResourceResult:
+    """A cacheable result whose model does not match `method`."""
+    other = "resources/list" if method != "resources/list" else "tools/list"
+    return _seeded_result(other)
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "tools/list",
+        "prompts/list",
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+    ],
+)
+async def test_an_entry_decoded_into_the_wrong_result_model_is_a_warned_miss(
+    method: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store that round-trips a cacheable method into another result model is a warned miss, not a hit."""
+    params_key = "file://cached" if method == "resources/read" else ""
     wrong = CacheEntry(
-        value=ListResourcesResult(resources=[]),
+        value=_mismatched_result(method),
         scope="private",
         expires_at=2_000_000.0,
     )
     cache = _coordinator(_RehydratingStore(wrong))
-    assert await cache.read("tools/list", "") is None
+    with caplog.at_level(logging.WARNING, logger="mcp.client.caching"):
+        assert await cache.read(method, params_key) is None
+        assert await cache.read(method, params_key) is None
+    assert len(caplog.records) == 1
 
 
 async def test_a_raising_opposite_arm_delete_aborts_the_write() -> None:
