@@ -1,6 +1,6 @@
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 from mcp_types import (
@@ -79,6 +79,50 @@ class TestRenderPrompt:
         assert await prompt.render({"values": '["a", "b"]'}, Context()) == [
             UserMessage(content=TextContent(type="text", text="a,b"))
         ]
+
+    @pytest.mark.anyio
+    async def test_optional_json_typed_parameter_keeps_the_raw_json_string(self):
+        def fn(values: Optional[Json[list[str]]] = None) -> str:  # noqa: UP045
+            return "none" if values is None else ",".join(values)
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render({"values": '["a", "b"]'}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="a,b"))
+        ]
+
+    @pytest.mark.anyio
+    async def test_union_none_json_typed_parameter_keeps_the_raw_json_string(self):
+        def fn(values: Json[list[str]] | None = None) -> str:
+            return "none" if values is None else ",".join(values)
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render({"values": '["a", "b"]'}, Context()) == [
+            UserMessage(content=TextContent(type="text", text="a,b"))
+        ]
+
+    @pytest.mark.anyio
+    async def test_json_array_and_object_strings_reach_structured_parameters(self):
+        def fn(counts: list[int], payload: dict[str, Any], tags: Optional[list[str]] = None) -> str:  # noqa: UP045
+            return f"{counts!r}|{payload!r}|{tags!r}"
+
+        prompt = Prompt.from_function(fn)
+        assert await prompt.render(
+            {"counts": "[1, 2]", "payload": '{"k": 1}', "tags": '["a"]'},
+            Context(),
+        ) == [UserMessage(content=TextContent(type="text", text="[1, 2]|{'k': 1}|['a']"))]
+        assert await prompt.render(
+            {"counts": "[1, 2]", "payload": '{"k": 1}', "tags": "null"},
+            Context(),
+        ) == [UserMessage(content=TextContent(type="text", text="[1, 2]|{'k': 1}|None"))]
+
+    @pytest.mark.anyio
+    async def test_invalid_json_string_for_a_list_parameter_fails_validation(self):
+        def fn(values: list[str]) -> str:  # pragma: no cover
+            return ",".join(values)
+
+        prompt = Prompt.from_function(fn)
+        with pytest.raises(ValueError):
+            await prompt.render({"values": "[not-json"}, Context())
 
     @pytest.mark.anyio
     async def test_fn_with_invalid_kwargs(self):

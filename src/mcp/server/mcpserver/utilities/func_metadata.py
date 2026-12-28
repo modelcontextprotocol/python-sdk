@@ -91,11 +91,25 @@ def _takes_text(field: FieldInfo) -> bool:
     return str in input_types and all(t in (str, int, float, bool, NoneType) for t in input_types)
 
 
-def _expects_raw_json(field: FieldInfo) -> bool:
-    """Whether pydantic's `Json[...]` marker wants the original JSON text, not a decoded value."""
+def _annotation_expects_raw_json(annotation: Any, metadata: Sequence[Any] = (), seen: Sequence[Any] = ()) -> bool:
+    """Whether `Json` metadata appears, looking through `Annotated`, type aliases and unions."""
     # pydantic stores an instance of `Json` on the field; pyright types the exported name as `Annotated`.
     json_marker = cast(type[Any], Json)
-    return any(isinstance(meta, json_marker) for meta in field.metadata)
+    if any(isinstance(meta, json_marker) for meta in metadata):
+        return True
+    if is_typealiastype(annotation) and annotation not in seen:
+        return _annotation_expects_raw_json(annotation.__value__, seen=[*seen, annotation])
+    origin, args = get_origin(annotation), get_args(annotation)
+    if origin is Annotated:
+        return _annotation_expects_raw_json(args[0], args[1:], seen)
+    if is_union_origin(origin):
+        return any(_annotation_expects_raw_json(arg, seen=seen) for arg in args)
+    return False
+
+
+def _expects_raw_json(field: FieldInfo) -> bool:
+    """Whether pydantic's `Json[...]` marker wants the original JSON text, not a decoded value."""
+    return _annotation_expects_raw_json(field.annotation, field.metadata)
 
 
 class UntitledJsonSchema(GenerateJsonSchema):

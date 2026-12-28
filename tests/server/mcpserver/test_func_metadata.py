@@ -8,7 +8,7 @@
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any, Final, NamedTuple, NotRequired, Required, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Final, NamedTuple, NotRequired, Optional, Required, TypedDict
 
 import annotated_types
 import pydantic_core
@@ -268,6 +268,74 @@ def test_pre_parse_json_leaves_pydantic_json_parameters_as_raw_text():
     raw = '["a", "b"]'
     assert meta.pre_parse_json({"values": raw}) == {"values": raw}
     assert meta.validate_arguments({"values": raw}) == {"values": ["a", "b"]}
+
+
+def test_pre_parse_json_leaves_optional_pydantic_json_parameters_as_raw_text():
+    """`Optional[Json[T]]` stores `Json` on the union arm, so the raw JSON text must still be kept."""
+
+    def takes_optional_json(values: Optional[Json[list[str]]] = None) -> list[str] | None:  # noqa: UP045
+        return values
+
+    meta = func_metadata(takes_optional_json)
+    raw = '["a", "b"]'
+    assert meta.pre_parse_json({"values": raw}) == {"values": raw}
+    assert meta.validate_arguments({"values": raw}) == {"values": ["a", "b"]}
+
+
+def test_pre_parse_json_leaves_union_none_pydantic_json_parameters_as_raw_text():
+    """`Json[T] | None` stores `Json` on the union arm, so the raw JSON text must still be kept."""
+
+    def takes_union_json(values: Json[list[str]] | None = None) -> list[str] | None:
+        return values
+
+    meta = func_metadata(takes_union_json)
+    raw = '["a", "b"]'
+    assert meta.pre_parse_json({"values": raw}) == {"values": raw}
+    assert meta.validate_arguments({"values": raw}) == {"values": ["a", "b"]}
+
+
+def test_pre_parse_json_leaves_json_type_aliases_as_raw_text():
+    """A type alias around `Json[T]` still wants the original JSON text."""
+    JsonList = TypeAliasType("JsonList", Json[list[str]])
+
+    def takes_alias(values: JsonList) -> list[str]:
+        return values
+
+    meta = func_metadata(takes_alias)
+    raw = '["a", "b"]'
+    assert meta.pre_parse_json({"values": raw}) == {"values": raw}
+    assert meta.validate_arguments({"values": raw}) == {"values": ["a", "b"]}
+
+
+def test_pre_parse_json_decodes_list_int_dict_and_optional_list_parameters():
+    """JSON array, object, and `null` strings decode for structured prompt/tool parameters."""
+
+    def takes_values(
+        counts: list[int],
+        payload: dict[str, Any],
+        tags: list[str] | None = None,
+    ) -> None: ...  # pragma: no branch
+
+    meta = func_metadata(takes_values)
+    parsed = meta.pre_parse_json({"counts": "[1, 2]", "payload": '{"k": 1}', "tags": '["a"]'})
+    assert parsed == {"counts": [1, 2], "payload": {"k": 1}, "tags": ["a"]}
+    assert meta.validate_arguments(parsed) == {"counts": [1, 2], "payload": {"k": 1}, "tags": ["a"]}
+    null_tags = meta.pre_parse_json({"counts": "[1, 2]", "payload": '{"k": 1}', "tags": "null"})
+    assert null_tags["tags"] is None
+    assert meta.validate_arguments(null_tags) == {"counts": [1, 2], "payload": {"k": 1}, "tags": None}
+
+
+def test_pre_parse_json_leaves_invalid_json_strings_for_validation():
+    """A string that is not valid JSON stays text so validation can reject it."""
+
+    def takes_list(values: list[str]) -> list[str]:
+        return values
+
+    meta = func_metadata(takes_list)
+    raw = "[not-json"
+    assert meta.pre_parse_json({"values": raw}) == {"values": raw}
+    with pytest.raises(ValidationError):
+        meta.validate_arguments({"values": raw})
 
 
 def test_skip_names():
