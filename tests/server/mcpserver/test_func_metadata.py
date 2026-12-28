@@ -294,9 +294,11 @@ def test_pre_parse_json_leaves_union_none_pydantic_json_parameters_as_raw_text()
     assert meta.validate_arguments({"values": raw}) == {"values": ["a", "b"]}
 
 
+JsonList = TypeAliasType("JsonList", Json[list[str]])
+
+
 def test_pre_parse_json_leaves_json_type_aliases_as_raw_text():
     """A type alias around `Json[T]` still wants the original JSON text."""
-    JsonList = TypeAliasType("JsonList", Json[list[str]])
 
     def takes_alias(values: JsonList) -> list[str]:
         return values
