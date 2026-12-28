@@ -1749,6 +1749,46 @@ async def test_handle_sse_event_skips_empty_data() -> None:
 
 
 @pytest.mark.anyio
+async def test_handle_sse_event_closed_read_stream(caplog: pytest.LogCaptureFixture) -> None:
+    """A late SSE response on a closed read stream is dropped without a parse error log."""
+    transport = StreamableHTTPTransport(url="http://localhost:8000/mcp")
+    write_stream, read_stream = create_context_streams[SessionMessage | Exception](1)
+    await read_stream.aclose()
+
+    try:
+        with caplog.at_level(logging.DEBUG, logger="mcp.client.streamable_http"):
+            result = await transport._handle_sse_event(
+                ServerSentEvent(event="message", data='{"jsonrpc":"2.0","id":1,"result":{}}'),
+                write_stream,
+            )
+        assert result is True
+        assert "Error parsing SSE message" not in caplog.text
+        assert "read stream closed" in caplog.text
+    finally:
+        await write_stream.aclose()
+
+
+@pytest.mark.anyio
+async def test_handle_sse_event_parse_error_closed_stream(caplog: pytest.LogCaptureFixture) -> None:
+    """A parse error on a closed read stream keeps the parse label and does not raise."""
+    transport = StreamableHTTPTransport(url="http://localhost:8000/mcp")
+    write_stream, read_stream = create_context_streams[SessionMessage | Exception](1)
+    await read_stream.aclose()
+
+    try:
+        with caplog.at_level(logging.DEBUG, logger="mcp.client.streamable_http"):
+            result = await transport._handle_sse_event(
+                ServerSentEvent(event="message", data="{not json"),
+                write_stream,
+            )
+        assert result is False
+        assert "Error parsing SSE message" in caplog.text
+        assert "dropping parse error" in caplog.text
+    finally:
+        await write_stream.aclose()
+
+
+@pytest.mark.anyio
 async def test_close_sse_stream_callback_not_provided_for_old_protocol_version() -> None:
     """close_sse_stream callbacks are only provided for protocol versions that support polling."""
     # Create a transport with an event store

@@ -206,35 +206,44 @@ class StreamableHTTPTransport:
                 return False
             try:
                 message = jsonrpc_message_adapter.validate_json(sse.data, by_name=False)
-                logger.debug("SSE message: %s", message)
-
-                # If this is a response and we have original_request_id, replace it
-                if original_request_id is not None and isinstance(message, JSONRPCResponse | JSONRPCError):
-                    message.id = original_request_id
-
-                session_message = SessionMessage(message)
-                await read_stream_writer.send(session_message)
-
-                # Call resumption token callback if we have an ID
-                if sse.id and resumption_callback:
-                    await resumption_callback(sse.id)
-
-                # If this is a response or error return True indicating completion
-                # Otherwise, return False to continue listening
-                return isinstance(message, JSONRPCResponse | JSONRPCError)
-
-            # Forwarding to a closed read stream lands here when the caller cancels mid-SSE
-            # (BrokenResourceError, not a parse failure); coverage is timing-dependent in the
-            # streaming story's modern HTTP cancellation leg.
             except Exception as exc:  # pragma: lax no cover
                 logger.exception("Error parsing SSE message")
                 if original_request_id is not None:
                     error_data = ErrorData(code=PARSE_ERROR, message=f"Failed to parse SSE message: {exc}")
                     error_msg = SessionMessage(JSONRPCError(jsonrpc="2.0", id=original_request_id, error=error_data))
-                    await read_stream_writer.send(error_msg)
+                    try:
+                        await read_stream_writer.send(error_msg)
+                    except (anyio.ClosedResourceError, anyio.BrokenResourceError):
+                        logger.debug("SSE read stream closed; dropping parse error response")
                     return True
-                await read_stream_writer.send(exc)
+                try:
+                    await read_stream_writer.send(exc)
+                except (anyio.ClosedResourceError, anyio.BrokenResourceError):
+                    logger.debug("SSE read stream closed; dropping parse error")
                 return False
+
+            logger.debug("SSE message: %s", message)
+
+            # If this is a response and we have original_request_id, replace it
+            if original_request_id is not None and isinstance(message, JSONRPCResponse | JSONRPCError):
+                message.id = original_request_id
+
+            session_message = SessionMessage(message)
+            try:
+                await read_stream_writer.send(session_message)
+            except (anyio.ClosedResourceError, anyio.BrokenResourceError):
+                # Forwarding to a closed read stream is not a parse failure: the message
+                # arrived intact, but the caller cancelled or tore down the stream.
+                logger.debug("SSE message arrived after read stream closed; dropping message")
+                return isinstance(message, JSONRPCResponse | JSONRPCError)
+
+            # Call resumption token callback if we have an ID
+            if sse.id and resumption_callback:
+                await resumption_callback(sse.id)
+
+            # If this is a response or error return True indicating completion
+            # Otherwise, return False to continue listening
+            return isinstance(message, JSONRPCResponse | JSONRPCError)
         else:  # pragma: no cover
             logger.warning(f"Unknown SSE event: {sse.event}")
             return False
