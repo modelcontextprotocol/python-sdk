@@ -105,6 +105,8 @@ The call still returns `is_error=True`, so the model knows it failed and can mov
 
 You get it instead. The server logs the crash at `ERROR` with the full traceback, as `Tool 'get_author' raised an unexpected exception`. A production log at `WARNING` therefore stays quiet through every `ToolError` and speaks up the moment something is actually broken.
 
+When you call the tool in-process with `MCPServer.call_tool()`, that crash arrives as `UnexpectedToolError`, a subclass of `ToolError`. Catch it to tell a crash from a deliberate `ToolError`: you never raise it yourself — the SDK raises it around a crash in the tool (or a resolver), or a return value that fails output conversion, with `__cause__` set to the original exception.
+
 ## A resource that doesn't exist
 
 Resources draw the same line, and ship one named exception for the common case.
@@ -125,7 +127,11 @@ When it can't, raise `ResourceNotFoundError`. The SDK turns it into the protocol
 }
 ```
 
-Notice there is no `is_error=True` half-result here. A resource read either returns contents or fails: resources have only the protocol path. `ResourceError` is the same thing for a failure that isn't "not found" (`-32603`, your message), and both are one `INFO` line in your log. Any other exception bar `MCPError` is a crash: the client gets `-32603` naming only the URI, and the traceback goes to your log at `ERROR`. Templates and everything else about resources live in **[Resources](resources.md)**.
+Notice there is no `is_error=True` half-result here. A resource read either returns contents or fails: resources have only the protocol path. `ResourceError` is the same thing for a failure that isn't "not found" (`-32603`, your message), and both are one `INFO` line in your log. Any other exception bar `MCPError` is a crash: the client gets `-32603` naming only the URI, and the traceback goes to your log at `ERROR`.
+
+When you read in-process with `MCPServer.read_resource()` or `ctx.read_resource()`, that crash arrives as `UnexpectedResourceError`, a subclass of `ResourceError` — so `except ResourceError` catches every read failure, crash or not. You never raise it yourself: the SDK raises it around a crash in the handler, with `__cause__` set to the original exception, and the message names only the URI.
+
+Templates and everything else about resources live in **[Resources](resources.md)**.
 
 ## Errors you never raise
 
@@ -152,7 +158,8 @@ The error names the argument and the rule it broke, and leaves out the value tha
 * Any **other exception** is a crash -> `is_error=True` with only `Error executing tool <name>` for the model, and an `ERROR` record with the traceback for you.
 * `ResourceNotFoundError` from a resource handler -> the protocol's `-32602`, with the URI in `data`.
 * Bad arguments are rejected against the schema before your function runs; you don't `raise` for those.
-* Imports: `from mcp import MCPError`, `from mcp.server.mcpserver.exceptions import ToolError, ResourceError, ResourceNotFoundError`, and the error-code constants from `mcp.types`.
+* A crash you catch in-process arrives as `UnexpectedToolError` (tools) or `UnexpectedResourceError` (resources) — subclasses of `ToolError` / `ResourceError`, with `__cause__` pointing at the original. You never raise them.
+* Imports: `from mcp import MCPError`, `from mcp.server.mcpserver.exceptions import ToolError, ResourceError, ResourceNotFoundError, UnexpectedResourceError, UnexpectedToolError`, and the error-code constants from `mcp.types`.
 
 Errors handled. That is everything a server *exposes*. What every handler can read, and do back to the client while it runs, is the next section: **[Inside your handler](../handlers/index.md)**.
 

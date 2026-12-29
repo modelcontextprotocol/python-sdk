@@ -1024,6 +1024,8 @@ Reading a missing resource now returns JSON-RPC error code `-32602` (invalid par
 
 The underlying lookups now raise typed exceptions instead of `ValueError`. `ResourceManager.get_resource()` raises `ResourceNotFoundError` when no resource or template matches the URI, and `ResourceTemplate.create_resource()` raises `ResourceError` when the template function fails. Neither subclasses `ValueError`, so callers catching `ValueError` should switch to `ResourceNotFoundError` / `ResourceError` (both importable from `mcp.server.mcpserver.exceptions`; `ResourceNotFoundError` subclasses `ResourceError`).
 
+Direct callers see the same change one level up. In v1, `FastMCP.read_resource()` wrapped a handler crash twice (`ResourceError` -> `ValueError` -> the original exception); in v2, `MCPServer.read_resource()` — and `ctx.read_resource()` — single-wraps it in `UnexpectedResourceError`, a subclass of `ResourceError`, with `__cause__` set to the original exception. `except ResourceError` therefore still catches every read failure, crash or not, and `MCPError` passes through unchanged.
+
 ### `Resource` classes reject unknown keyword arguments
 
 The `Resource` base class now sets `extra="forbid"`, so every resource class — `TextResource`, `BinaryResource`, `FunctionResource`, `FileResource`, `HttpResource`, `DirectoryResource`, and your own subclasses — raises `ValidationError` on an unrecognised keyword argument instead of silently dropping it. Previously a typo'd or since-removed parameter (such as `FileResource(is_binary=...)`, below) was accepted and ignored. Remove any stray keyword arguments; if a subclass needs to accept arbitrary extras, set its own `model_config = ConfigDict(extra="allow")`.
