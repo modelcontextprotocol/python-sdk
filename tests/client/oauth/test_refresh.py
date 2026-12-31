@@ -25,6 +25,7 @@ from mcp.client.oauth import (
     Tokens,
     UserAuth,
 )
+from mcp.client.oauth._backoff import _retry_delay
 from tests.client.oauth._harness import (
     CLIENT_METADATA_URL,
     ISSUER,
@@ -216,6 +217,14 @@ async def test_the_retry_delay_has_jitter(
     network.respond(TOKEN_URL, 503)
 
     assert (await error_from(expired_auth.get_access_token())).retry_after == 4
+
+
+@pytest.mark.parametrize("count", [0, -5])
+async def test_retry_delay_clamps_non_positive_count(count: int) -> None:
+    """Non-positive failure counts clamp to the minimum backoff instead of wrapping around or raising."""
+    delay = _retry_delay(OAuthUnavailableError("unavailable"), count)
+    assert delay is not None
+    assert 4.0 <= delay <= 5.0
 
 
 @pytest.mark.parametrize(("header", "delay"), [("120", 120), ("1", 5)])

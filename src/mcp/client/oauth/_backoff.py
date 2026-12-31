@@ -49,7 +49,7 @@ def _retry_delay(error: OAuthError, count: int) -> float | None:
         return None
     if error.retry_after is not None and error.response is None:  # The application chose this delay.
         return error.retry_after
-    backoff = _BACKOFF_SECONDS[min(count, len(_BACKOFF_SECONDS)) - 1] * random.uniform(0.8, 1)
+    backoff = _BACKOFF_SECONDS[max(0, min(count, len(_BACKOFF_SECONDS)) - 1)] * random.uniform(0.8, 1)
     return max(backoff, error.retry_after or 0)
 
 
