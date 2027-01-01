@@ -794,18 +794,19 @@ class StreamableHTTPServerTransport:
             await response(request.scope, request.receive, send)
             return
 
-        # Create SSE stream
         sse_stream_writer, sse_stream_reader = anyio.create_memory_object_stream[SSEEvent](0)
+        # Reserve the slot before the response can yield or schedule its writer.
+        standalone_stream = anyio.create_memory_object_stream[EventMessage](REQUEST_STREAM_BUFFER_SIZE)
+        self._request_streams[GET_STREAM_KEY] = standalone_stream
+        standalone_stream_reader = standalone_stream[1]
 
-        async def standalone_sse_writer():
+        def close_standalone_stream() -> None:
+            # An explicit close can let another GET in before this response finishes.
+            if self._request_streams.get(GET_STREAM_KEY) is standalone_stream:
+                self.close_standalone_sse_stream()
+
+        async def standalone_sse_writer() -> None:
             try:
-                # Create a standalone message stream for server-initiated messages
-
-                self._request_streams[GET_STREAM_KEY] = anyio.create_memory_object_stream[EventMessage](
-                    REQUEST_STREAM_BUFFER_SIZE
-                )
-                standalone_stream_reader = self._request_streams[GET_STREAM_KEY][1]
-
                 async with sse_stream_writer, standalone_stream_reader:
                     # Process messages from the standalone stream
                     async for event_message in standalone_stream_reader:
@@ -824,24 +825,23 @@ class StreamableHTTPServerTransport:
                 logger.exception("Error in standalone SSE writer")  # pragma: no cover
             finally:
                 logger.debug("Closing standalone SSE writer")
-                await self._clean_up_memory_streams(GET_STREAM_KEY)
-
-        # Create and start EventSourceResponse
-        response = EventSourceResponse(
-            content=sse_stream_reader,
-            data_sender_callable=standalone_sse_writer,
-            headers=headers,
-        )
+                close_standalone_stream()
 
         try:
+            response = EventSourceResponse(
+                content=sse_stream_reader,
+                data_sender_callable=standalone_sse_writer,
+                headers=headers,
+            )
             # This will send headers immediately and establish the SSE connection
             await response(request.scope, request.receive, send)
         except Exception:  # pragma: lax no cover
             logger.exception("Error in standalone SSE response")
-            await self._clean_up_memory_streams(GET_STREAM_KEY)
         finally:
-            await sse_stream_writer.aclose()
-            await sse_stream_reader.aclose()
+            # The writer may never have started. Synchronous closes survive cancellation.
+            close_standalone_stream()
+            sse_stream_writer.close()
+            sse_stream_reader.close()
 
     async def _handle_delete_request(self, request: Request, send: Send) -> None:
         """Handle DELETE requests for explicit session termination."""
@@ -1117,13 +1117,14 @@ class StreamableHTTPServerTransport:
                             except Exception:  # user code: a failing store must not stop the session's router
                                 logger.exception("Failed to store event; it cannot be replayed")
 
-                        if request_stream_id in self._request_streams:
+                        if request_stream := self._request_streams.get(request_stream_id):
                             try:
                                 # Send both the message and the event ID
-                                await self._request_streams[request_stream_id][0].send(EventMessage(message, event_id))
+                                await request_stream[0].send(EventMessage(message, event_id))
                             except (anyio.BrokenResourceError, anyio.ClosedResourceError):  # pragma: no cover
-                                # Stream might be closed, remove from registry
-                                self._request_streams.pop(request_stream_id, None)
+                                # A reconnect may have replaced the stream while send() was blocked.
+                                if self._request_streams.get(request_stream_id) is request_stream:
+                                    self._request_streams.pop(request_stream_id)
                         else:
                             logger.debug(
                                 f"""Request stream {request_stream_id} not found

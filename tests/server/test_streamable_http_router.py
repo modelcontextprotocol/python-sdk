@@ -1,11 +1,14 @@
 """Regression coverage for the StreamableHTTP per-session response router."""
 
 import anyio
+import anyio.lowlevel
 import pytest
-from mcp_types import JSONRPCMessage, JSONRPCResponse
-from starlette.types import Message, Scope
+from mcp_types import JSONRPCMessage, JSONRPCNotification, JSONRPCResponse
+from sse_starlette import EventSourceResponse
+from starlette.types import Message, Receive, Scope, Send
 
 from mcp.server.streamable_http import (
+    GET_STREAM_KEY,
     REQUEST_STREAM_BUFFER_SIZE,
     EventCallback,
     EventId,
@@ -23,6 +26,146 @@ class _PrimingFailingStore(EventStore):
 
     async def replay_events_after(self, last_event_id: EventId, send_callback: EventCallback) -> StreamId | None:
         raise NotImplementedError
+
+
+class _AsgiGet:
+    scope: Scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/mcp",
+        "query_string": b"",
+        "headers": [(b"accept", b"text/event-stream"), (b"mcp-session-id", b"sid")],
+    }
+
+    def __init__(self) -> None:
+        self.started = anyio.Event()
+        self.status: int | None = None
+
+    async def receive(self) -> Message:
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    async def send(self, message: Message) -> None:
+        if message["type"] == "http.response.start":
+            self.status = message["status"]
+            self.started.set()
+
+    async def run(self, transport: StreamableHTTPServerTransport) -> None:
+        await transport.handle_request(self.scope, self.receive, self.send)
+
+
+@pytest.fixture
+def delayed_first_response(monkeypatch: pytest.MonkeyPatch) -> tuple[anyio.Event, anyio.Event]:
+    """Pause the first response before it schedules any SSE tasks."""
+    entered, release = anyio.Event(), anyio.Event()
+    respond = EventSourceResponse.__call__
+
+    async def gated(response: EventSourceResponse, scope: Scope, receive: Receive, send: Send) -> None:
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        await respond(response, scope, receive, send)
+
+    monkeypatch.setattr(EventSourceResponse, "__call__", gated)
+    return entered, release
+
+
+@pytest.mark.anyio
+async def test_second_get_conflicts_before_first_writer_starts(
+    delayed_first_response: tuple[anyio.Event, anyio.Event],
+) -> None:
+    """SDK #3891: a GET owns the slot even before the SSE response schedules its writer."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid")
+    first, second = _AsgiGet(), _AsgiGet()
+    entered, release = delayed_first_response
+    async with transport.connect(), anyio.create_task_group() as tg:
+        with anyio.fail_after(5):
+            tg.start_soon(first.run, transport)
+            await entered.wait()
+            tg.start_soon(second.run, transport)
+            await second.started.wait()
+            assert second.status == 409
+            release.set()
+            await first.started.wait()
+            assert first.status == 200
+            transport.close_standalone_sse_stream()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("exit_mode", ["disconnect", "exception", "cancellation"])
+async def test_get_can_reconnect_after_early_exit(monkeypatch: pytest.MonkeyPatch, exit_mode: str) -> None:
+    """SDK #3891: an SSE response that exits before starting its writer releases both stream ends."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid")
+    first, retry = _AsgiGet(), _AsgiGet()
+    respond = EventSourceResponse.__call__
+    streams = transport._request_streams
+    claimed = streams.get(GET_STREAM_KEY)
+    startup = anyio.CancelScope()
+
+    async def early_exit(response: EventSourceResponse, scope: Scope, receive: Receive, send: Send) -> None:
+        nonlocal claimed
+        if claimed is not None:
+            await respond(response, scope, receive, send)
+            return
+        claimed = streams[GET_STREAM_KEY]
+        if exit_mode == "exception":
+            raise RuntimeError("SSE startup failed")
+        if exit_mode == "cancellation":
+            startup.cancel()
+            await anyio.lowlevel.checkpoint()
+
+    monkeypatch.setattr(EventSourceResponse, "__call__", early_exit)
+    async with transport.connect(), anyio.create_task_group() as tg:
+        with anyio.fail_after(5):
+            with startup:
+                await first.run(transport)
+            assert GET_STREAM_KEY not in streams
+            assert claimed is not None
+            sender, receiver = claimed
+            assert sender.statistics().open_send_streams == 0
+            assert receiver.statistics().open_receive_streams == 0
+            tg.start_soon(retry.run, transport)
+            await retry.started.wait()
+            assert retry.status == 200
+            transport.close_standalone_sse_stream()
+
+
+@pytest.mark.anyio
+async def test_old_get_teardown_preserves_replacement(
+    delayed_first_response: tuple[anyio.Event, anyio.Event],
+) -> None:
+    """SDK #3891: closing a pending GET allows a replacement that survives the old writer and response."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid")
+    first, replacement, third = _AsgiGet(), _AsgiGet(), _AsgiGet()
+    entered, release = delayed_first_response
+    finished = anyio.Event()
+
+    async def run_first() -> None:
+        await first.run(transport)
+        finished.set()
+
+    async with transport.connect() as (_, write_stream), anyio.create_task_group() as tg:
+        with anyio.fail_after(5):
+            tg.start_soon(run_first)
+            await entered.wait()
+            # Keep the router blocked on the old stream as well as delaying its SSE writer.
+            notification = JSONRPCNotification(jsonrpc="2.0", method="notifications/initialized")
+            for _ in range(REQUEST_STREAM_BUFFER_SIZE + 1):
+                await write_stream.send(SessionMessage(notification))
+            await anyio.wait_all_tasks_blocked()
+            assert transport._request_streams[GET_STREAM_KEY][0].statistics().tasks_waiting_send == 1
+            # Queue the replacement before waking the blocked sender.
+            tg.start_soon(replacement.run, transport)
+            transport.close_standalone_sse_stream()
+            await replacement.started.wait()
+            assert replacement.status == 200
+            assert GET_STREAM_KEY in transport._request_streams
+            release.set()
+            await finished.wait()
+            tg.start_soon(third.run, transport)
+            await third.started.wait()
+            assert third.status == 409
+            transport.close_standalone_sse_stream()
 
 
 class _AsgiPost:

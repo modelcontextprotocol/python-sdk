@@ -21,7 +21,6 @@ import anyio
 import httpx2
 import mcp_types as types
 import pytest
-from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from httpx2 import ServerSentEvent
 from mcp_types import (
     DEFAULT_NEGOTIATED_VERSION,
@@ -2324,27 +2323,13 @@ async def test_standalone_stream_teardown_between_dequeues_is_not_an_error(
     read_stream_writer, read_stream = create_context_streams[SessionMessage | Exception](0)
     transport._read_stream_writer = read_stream_writer  # pyright: ignore[reportPrivateUsage]
 
-    stream_registered = anyio.Event()
-
-    class SignalingStreams(
-        dict[types.RequestId, tuple[MemoryObjectSendStream[EventMessage], MemoryObjectReceiveStream[EventMessage]]]
-    ):
-        # Only the GET handler inserts here, so any insert is the standalone stream registration.
-        def __setitem__(
-            self,
-            key: types.RequestId,
-            value: tuple[MemoryObjectSendStream[EventMessage], MemoryObjectReceiveStream[EventMessage]],
-        ) -> None:
-            super().__setitem__(key, value)
-            stream_registered.set()
-
-    transport._request_streams = SignalingStreams()  # pyright: ignore[reportPrivateUsage]
-
+    headers_started = anyio.Event()
     gate = anyio.Event()
     sent: list[Message] = []
 
     async def asgi_send(message: Message) -> None:
         sent.append(message)
+        headers_started.set()
         await gate.wait()
 
     # Never delivers anything, parking the response's disconnect listener.
@@ -2366,11 +2351,12 @@ async def test_standalone_stream_teardown_between_dequeues_is_not_an_error(
         with anyio.fail_after(5):
             async with anyio.create_task_group() as tg:  # pragma: no branch
                 tg.start_soon(transport.handle_request, scope, asgi_receive, asgi_send)
-                await stream_registered.wait()
+                await headers_started.wait()
                 standalone_send = transport._request_streams[GET_STREAM_KEY][0]  # pyright: ignore[reportPrivateUsage]
-                # Zero-buffer rendezvous: once send() returns, the writer has dequeued the event
-                # and is blocked forwarding it past the closed gate — the between-dequeues window.
                 await standalone_send.send(EventMessage(notification))
+                # The request stream is buffered. Wait for the writer to block on the
+                # zero-buffer SSE stream while the response is still sending headers.
+                await anyio.wait_all_tasks_blocked()
                 await transport._clean_up_memory_streams(GET_STREAM_KEY)  # pyright: ignore[reportPrivateUsage]
                 # Unblock the response; the writer's next dequeue hits its closed stream.
                 gate.set()
