@@ -2774,6 +2774,36 @@ class TestSEP2207OfflineAccessScope:
         )
         assert scopes == "read write"
 
+    def test_empty_prm_scopes_treated_like_missing(self):
+        """Empty or whitespace-only PRM scopes_supported must not yield a leading-space scope."""
+        prm = self._make_prm(scopes_supported=[])
+        asm = self._make_as_metadata(scopes_supported=["offline_access"])
+
+        scopes = get_client_metadata_scopes(
+            www_authenticate_scope=None,
+            protected_resource_metadata=prm,
+            authorization_server_metadata=asm,
+            client_grant_types=["authorization_code", "refresh_token"],
+        )
+        assert scopes == "offline_access"
+
+        prm_blank = self._make_prm(scopes_supported=["", "   "])
+        scopes_blank = get_client_metadata_scopes(
+            www_authenticate_scope=None,
+            protected_resource_metadata=prm_blank,
+            authorization_server_metadata=asm,
+            client_grant_types=["authorization_code", "refresh_token"],
+        )
+        assert scopes_blank == "offline_access"
+
+        scopes_no_as = get_client_metadata_scopes(
+            www_authenticate_scope=None,
+            protected_resource_metadata=prm,
+            authorization_server_metadata=None,
+            client_grant_types=["authorization_code", "refresh_token"],
+        )
+        assert scopes_no_as is None
+
     def test_default_client_metadata_includes_refresh_token_grant(self):
         """Default OAuthClientMetadata includes refresh_token in grant_types (SEP-2207 guidance)."""
         metadata = OAuthClientMetadata(redirect_uris=[AnyUrl("http://localhost:3030/callback")])

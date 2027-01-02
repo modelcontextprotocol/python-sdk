@@ -98,6 +98,14 @@ def build_protected_resource_metadata_discovery_urls(www_auth_url: str | None, s
     return urls
 
 
+def _normalize_scope_list(scopes: list[str] | None) -> str | None:
+    """Join non-empty scope entries, returning None if none remain."""
+    if not scopes:
+        return None
+    cleaned = [scope.strip() for scope in scopes if scope.strip()]
+    return " ".join(cleaned) or None
+
+
 def get_client_metadata_scopes(
     www_authenticate_scope: str | None,
     protected_resource_metadata: ProtectedResourceMetadata | None,
@@ -113,11 +121,11 @@ def get_client_metadata_scopes(
     #   3. AS scopes_supported (SDK fallback, deprecated: to be removed in 3.0)
     #   4. Omit scope parameter
     if www_authenticate_scope is not None:
-        selected_scope = www_authenticate_scope
-    elif protected_resource_metadata is not None and protected_resource_metadata.scopes_supported is not None:
-        selected_scope = " ".join(protected_resource_metadata.scopes_supported)
-    elif authorization_server_metadata is not None and authorization_server_metadata.scopes_supported is not None:
-        selected_scope = " ".join(authorization_server_metadata.scopes_supported)
+        selected_scope = www_authenticate_scope.strip() or None
+    if selected_scope is None and protected_resource_metadata is not None:
+        selected_scope = _normalize_scope_list(protected_resource_metadata.scopes_supported)
+    if selected_scope is None and authorization_server_metadata is not None:
+        selected_scope = _normalize_scope_list(authorization_server_metadata.scopes_supported)
 
     # SEP-2207: append offline_access when the AS supports it and the client can use refresh tokens
     if (
